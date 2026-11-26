@@ -1,5 +1,10 @@
-using VPet_Simulator.Windows.Interface;
+#if VPET_AVALONIA
+using HostMainWindow = VPet_Simulator.MutiPlatform.MainWindow;
+#else
+using HostMainWindow = VPet_Simulator.Windows.Interface.IMainWindow;
+#endif
 using VPetLLM.Core.Services;
+using VPetLLM.Utils.Plugin;
 
 namespace VPetLLM.Utils.Audio;
 
@@ -11,13 +16,13 @@ namespace VPetLLM.Utils.Audio;
 /// </summary>
 public class VPetTTSCoordinator : IDisposable
 {
-    private readonly IMainWindow _mainWindow;
+    private readonly HostMainWindow _mainWindow;
     private object? _ttsCoordinator;
     private bool _isInitialized;
     private string? _currentSessionId;
     private readonly string _callerId = "VPetLLM";
 
-    public VPetTTSCoordinator(IMainWindow mainWindow)
+    public VPetTTSCoordinator(HostMainWindow mainWindow)
     {
         _mainWindow = mainWindow ?? throw new ArgumentNullException(nameof(mainWindow));
     }
@@ -30,7 +35,7 @@ public class VPetTTSCoordinator : IDisposable
         try
         {
             // 查找 VPetTTS 插件
-            var vpetTTSPlugin = _mainWindow.Plugins.FirstOrDefault(p => p.PluginName == "VPetTTS");
+            var vpetTTSPlugin = TTSPluginDetector.GetPlugins(_mainWindow)?.FirstOrDefault(p => p.PluginName == "VPetTTS");
             if (vpetTTSPlugin == null)
             {
                 Logger.Log("VPetTTSCoordinator.Initialize: 未找到 VPetTTS 插件");

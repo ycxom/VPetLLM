@@ -1,0 +1,108 @@
+<UserControl x:CompileBindings="False" x:Class="VPetLLM.UI.Controls.QuickChannelPanel"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:utils="clr-namespace:VPetLLM.Utils.Localization">
+    <UserControl.Styles>
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/QuickSetupStyles.axaml"/>
+    </UserControl.Styles>
+
+    <StackPanel>
+        <RadioButton x:Name="Rb_Free" GroupName="ChannelMode" Classes="QuickCardRadio" IsCheckedChanged="Mode_Checked">
+            <StackPanel>
+                <TextBlock Classes="QuickCardTitle"
+                           Text="{utils:Localize KeyPath=QuickSetup.FreeTitle, Default=免费体验（推荐）}"/>
+                <TextBlock Classes="QuickHint"
+                           Text="{utils:Localize KeyPath=QuickSetup.FreeDesc, Default=不用注册，也不用填写任何东西，选中就能开始聊天。}"/>
+                <TextBlock x:Name="Tb_FreeInfo" Classes="QuickHint" IsVisible="False"/>
+            </StackPanel>
+        </RadioButton>
+
+        <RadioButton x:Name="Rb_ApiKey" GroupName="ChannelMode" Classes="QuickCardRadio" IsCheckedChanged="Mode_Checked">
+            <StackPanel>
+                <TextBlock Classes="QuickCardTitle"
+                           Text="{utils:Localize KeyPath=QuickSetup.ApiKeyTitle, Default=我有 API Key}"/>
+                <TextBlock Classes="QuickHint"
+                           Text="{utils:Localize KeyPath=QuickSetup.ApiKeyDesc, Default=使用自己购买的 AI 服务，回复质量和速度由所选服务决定。}"/>
+            </StackPanel>
+        </RadioButton>
+
+        <StackPanel x:Name="Panel_ApiKey" IsVisible="False" Margin="30,0,0,12">
+            <TextBlock Classes="QuickFieldLabel"
+                       Text="{utils:Localize KeyPath=QuickSetup.ProviderLabel, Default=服务商}"/>
+            <ComboBox x:Name="Cb_Preset" Classes="ModernComboBox" SelectionChanged="Preset_SelectionChanged"/>
+
+            <StackPanel x:Name="Panel_CustomUrl" IsVisible="False">
+                <TextBlock Classes="QuickFieldLabel"
+                           Text="{utils:Localize KeyPath=QuickSetup.UrlLabel, Default=接口地址}"/>
+                <TextBox x:Name="Tb_Url" Classes="ModernTextBox" TextChanged="Url_TextChanged"/>
+            </StackPanel>
+
+            <TextBlock Classes="QuickFieldLabel"
+                       Text="{utils:Localize KeyPath=QuickSetup.KeyLabel, Default=API Key}"/>
+            <TextBox PasswordChar="●" x:Name="Pb_ApiKey" Classes="QuickPasswordBox" TextChanged="Field_Changed"/>
+            <TextBlock x:Name="Tb_KeySaved" Classes="QuickHint" IsVisible="False"
+                       Text="{utils:Localize KeyPath=QuickSetup.KeySaved, Default=这个服务已经保存过 API Key，留空就继续使用它。}"/>
+
+            <TextBlock Classes="QuickFieldLabel"
+                       Text="{utils:Localize KeyPath=QuickSetup.ModelLabel, Default=模型}"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="Cb_Model" Classes="ModelComboBox" IsEditable="True"/>
+                <Button x:Name="Btn_FetchModels" Grid.Column="1" Margin="8,0,0,0"
+                        Classes="SecondaryButton" Click="FetchModels_Click"
+                        Content="{utils:Localize KeyPath=QuickSetup.FetchModels, Default=获取模型}"/>
+            </Grid>
+
+            <TextBlock Classes="QuickHint" Margin="0,8,0,0"
+                       Text="{utils:Localize KeyPath=QuickSetup.ApiKeyMore, Default=这里支持 OpenAI 格式的服务。Gemini 或多个渠道备用，请到极客界面里配置。}"/>
+        </StackPanel>
+
+        <RadioButton x:Name="Rb_Local" GroupName="ChannelMode" Classes="QuickCardRadio" IsCheckedChanged="Mode_Checked">
+            <StackPanel>
+                <TextBlock Classes="QuickCardTitle"
+                           Text="{utils:Localize KeyPath=QuickSetup.LocalTitle, Default=本地模型}"/>
+                <TextBlock Classes="QuickHint"
+                           Text="{utils:Localize KeyPath=QuickSetup.LocalDesc, Default=使用电脑上的 Ollama 或 LM Studio，对话不离开这台电脑。没有装也行，Ollama 可以一键部署。}"/>
+            </StackPanel>
+        </RadioButton>
+
+        <StackPanel x:Name="Panel_Local" IsVisible="False" Margin="30,0,0,12">
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <RadioButton x:Name="Rb_Ollama" GroupName="LocalProvider" Classes="ModernRadioButton" Margin="0,0,24,0"
+                             Content="Ollama" IsCheckedChanged="LocalKind_Checked"/>
+                <RadioButton x:Name="Rb_LMStudio" GroupName="LocalProvider" Classes="ModernRadioButton"
+                             Content="LM Studio" IsCheckedChanged="LocalKind_Checked"/>
+            </StackPanel>
+
+            <StackPanel x:Name="Panel_OllamaManager" Margin="0,10,0,0" IsVisible="False">
+                <TextBlock Classes="QuickHint"
+                           Text="{utils:Localize KeyPath=QuickSetup.OllamaManagerHint, Default=还没装 Ollama？一键化本地部署可以装好它并下载模型，也能升级和删除模型。}"/>
+                <Button x:Name="Btn_OllamaManager" Classes="PrimaryButton" HorizontalAlignment="Left"
+                        Margin="0,6,0,0" Click="OllamaManager_Click"
+                        Content="{utils:Localize KeyPath=QuickSetup.OllamaManager, Default=打开一键化本地部署}"/>
+            </StackPanel>
+
+            <TextBlock Classes="QuickFieldLabel"
+                       Text="{utils:Localize KeyPath=QuickSetup.UrlLabel, Default=接口地址}"/>
+            <TextBox x:Name="Tb_LocalUrl" Classes="ModernTextBox" TextChanged="Field_Changed"/>
+
+            <TextBlock Classes="QuickFieldLabel"
+                       Text="{utils:Localize KeyPath=QuickSetup.ModelLabel, Default=模型}"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="Cb_LocalModel" Classes="ModelComboBox" IsEditable="True"/>
+                <Button x:Name="Btn_FetchLocalModels" Grid.Column="1" Margin="8,0,0,0"
+                        Classes="SecondaryButton" Click="FetchModels_Click"
+                        Content="{utils:Localize KeyPath=QuickSetup.FetchModels, Default=获取模型}"/>
+            </Grid>
+        </StackPanel>
+
+        <TextBlock x:Name="Tb_Status" Classes="QuickGuideLine" Margin="0,4,0,0" IsVisible="False"/>
+    </StackPanel>
+</UserControl>

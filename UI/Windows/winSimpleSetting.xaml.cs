@@ -1,6 +1,13 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+#endif
 using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.UI.Windows
@@ -27,6 +34,13 @@ namespace VPetLLM.UI.Windows
         private string T(string path, string fallback)
             => LanguageHelper.Get(path, _plugin.Settings.Language, fallback);
 
+#if VPET_AVALONIA
+        public winSimpleSetting()
+            : this(global::VPetLLM.VPetLLM.Instance ?? throw new InvalidOperationException("VPetLLM is not initialized."))
+        {
+        }
+#endif
+
         public winSimpleSetting(global::VPetLLM.VPetLLM plugin)
         {
             _plugin = plugin;
@@ -48,7 +62,11 @@ namespace VPetLLM.UI.Windows
 
             var ttsPlugin = _plugin.IsVPetTTSPluginDetected;
             Cb_ReadAloud.IsEnabled = !ttsPlugin;
+#if VPET_AVALONIA
+            Tb_ReadAloudHint.IsVisible = ttsPlugin;
+#else
             Tb_ReadAloudHint.Visibility = ttsPlugin ? Visibility.Visible : Visibility.Collapsed;
+#endif
             Tb_VoiceInputHint.Text = string.Format(T("QuickSetup.VoiceInputHint", "按一下 {0} 开始说话，再按一下结束。"),
                 $"{settings.ASR.HotkeyModifiers}+{settings.ASR.HotkeyKey}");
 
@@ -56,8 +74,15 @@ namespace VPetLLM.UI.Windows
             RefreshPluginSummary();
             // 还没有能用的服务时直接摊开，保存就是在选服务，不能让用户对着折叠的卡片点保存
             if (ChannelPanel.NeedsApply)
+#if VPET_AVALONIA
+                Host_Channel.IsVisible = true;
+#else
                 Host_Channel.Visibility = Visibility.Visible;
+#endif
 
+#if VPET_AVALONIA
+            Tabs.SelectionChanged += Tabs_SelectionChanged;
+#endif
             Closed += (_, _) => _plugin.SimpleSettingWindow = null;
         }
 
@@ -71,7 +96,11 @@ namespace VPetLLM.UI.Windows
                 _ when !QuickSetupService.IsChannelConfigured(primary) => T("QuickSetup.NoChannel", "还没有选择 AI 服务"),
                 _ => string.IsNullOrWhiteSpace(primary.Model) ? primary.Name : $"{primary.Name} · {primary.Model}"
             };
+#if VPET_AVALONIA
+            Panel_NotDefault.IsVisible = !(_plugin.IsVPetLLMDefaultPlugin());
+#else
             Panel_NotDefault.Visibility = _plugin.IsVPetLLMDefaultPlugin() ? Visibility.Collapsed : Visibility.Visible;
+#endif
         }
 
         private void RefreshPluginSummary()
@@ -110,7 +139,11 @@ namespace VPetLLM.UI.Windows
             _plugin.ApplyQuickSettings(oldProvider);
 
             ChannelPanel.Reload();
+#if VPET_AVALONIA
+            Host_Channel.IsVisible = false;
+#else
             Host_Channel.Visibility = Visibility.Collapsed;
+#endif
             RefreshOverview();
             return true;
         }
@@ -118,7 +151,11 @@ namespace VPetLLM.UI.Windows
         private void ShowStatus(string text, bool ok)
         {
             Tb_Status.Text = text;
+#if VPET_AVALONIA
+            Tb_Status.Foreground = this.FindResource(ok ? "SuccessBrush" : "ErrorBrush") as IBrush;
+#else
             Tb_Status.Foreground = (Brush)FindResource(ok ? "SuccessBrush" : "ErrorBrush");
+#endif
         }
 
         private void Save_Click(object sender, RoutedEventArgs e)
@@ -130,7 +167,11 @@ namespace VPetLLM.UI.Windows
         private void ShowChannelForm()
         {
             Tabs.SelectedItem = Tab_Channel;
+#if VPET_AVALONIA
+            Host_Channel.IsVisible = true;
+#else
             Host_Channel.Visibility = Visibility.Visible;
+#endif
         }
 
         // 部署窗口不挡这里：选用模型时面板可能还折叠着，也可能已切到别的页，由 SelectionChanged 摊开
@@ -142,16 +183,21 @@ namespace VPetLLM.UI.Windows
 
         private void ChangeChannel_Click(object sender, RoutedEventArgs e)
         {
+#if VPET_AVALONIA
+            Host_Channel.IsVisible = !Host_Channel.IsVisible;
+#else
             Host_Channel.Visibility = Host_Channel.Visibility == Visibility.Visible
                 ? Visibility.Collapsed
                 : Visibility.Visible;
+#endif
         }
 
-        // 页内 ComboBox 的 SelectionChanged 也会冒泡到这里，所以只看插件页是否选中
         private async void Tabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            // 切到插件页才加载：要算插件文件的哈希、还要联网，多数人打开设置并不是来看这个
-            if (!Tab_Plugins.IsSelected || _pluginsLoaded) return;
+            // 页内 ComboBox 的 SelectionChanged 也会冒泡到这里。
+            if (sender is not TabControl tabs || !ReferenceEquals(e.Source, tabs)
+                || Tab_Plugins is null || !ReferenceEquals(tabs.SelectedItem, Tab_Plugins) || _pluginsLoaded)
+                return;
             _pluginsLoaded = true;
             await PluginPanel.RefreshAsync();
         }
@@ -194,13 +240,23 @@ namespace VPetLLM.UI.Windows
         }
 
         // 和完整设置的“清空上下文”一致：长上下文模式下总结和重要记忆跟着清
+#if VPET_AVALONIA
+        private async void ClearHistory_Click(object sender, RoutedEventArgs e)
+#else
         private void ClearHistory_Click(object sender, RoutedEventArgs e)
+#endif
         {
+#if VPET_AVALONIA
+            if (!await NativeSettingsConfirm.ShowAsync(this,
+                T("LLM_Settings.ClearContextConfirm", "确认清空聊天上下文？这将同时清空所有聊天历史和溢出总结记忆。"),
+                T("LLM_Settings.ClearContext", "清空上下文"))) return;
+#else
             var confirm = MessageBox.Show(this,
                 T("LLM_Settings.ClearContextConfirm", "确认清空聊天上下文？这将同时清空所有聊天历史和溢出总结记忆。"),
                 T("LLM_Settings.ClearContext", "清空上下文"),
                 MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (confirm != MessageBoxResult.Yes) return;
+#endif
 
             _plugin.ChatCore?.ClearContext();
             if (_plugin.Settings.OverflowMode == Setting.ContextOverflowMode.Overflow)

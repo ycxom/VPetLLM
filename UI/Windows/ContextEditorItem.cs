@@ -1,7 +1,12 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+#if VPET_AVALONIA
+using Avalonia.Media.Imaging;
+using BitmapSource = Avalonia.Media.Imaging.Bitmap;
+#else
 using System.Windows.Media.Imaging;
+#endif
 
 namespace VPetLLM.UI.Windows
 {
@@ -100,8 +105,7 @@ namespace VPetLLM.UI.Windows
             var raw = message.Content ?? "";
             (_content, _emphasisSuffix) = SplitEmphasis(raw);
             _hasImage = message.HasImage;
-            _thumbnailSource = null;
-            _thumbnailAttempted = false;
+            ResetThumbnail();
             IsLoaded = true;
             // 先分类再建片段：分类会重置收纳初值，而 CanCollapse 依赖 IsLoaded
             ClassifySource();
@@ -109,6 +113,7 @@ namespace VPetLLM.UI.Windows
             OnPropertyChanged(nameof(Role));
             OnPropertyChanged(nameof(Content));
             OnPropertyChanged(nameof(HasImage));
+            OnPropertyChanged(nameof(ThumbnailSource));
             OnPropertyChanged(nameof(IsAssistant));
             OnPropertyChanged(nameof(IsUser));
             OnPropertyChanged(nameof(ShowUserAvatar));
@@ -128,8 +133,7 @@ namespace VPetLLM.UI.Windows
             _content = "";
             _hasImage = false;
             Segments.Clear();
-            _thumbnailSource = null;
-            _thumbnailAttempted = false;
+            ResetThumbnail();
             // 卸载后正文为空，判定结果必须一起清掉：否则滚回来的壳子会顶着
             // 上一条的来源名，而正文还没载入
             _isSystemGenerated = false;
@@ -138,6 +142,7 @@ namespace VPetLLM.UI.Windows
             IsLoaded = false;
             OnPropertyChanged(nameof(Content));
             OnPropertyChanged(nameof(HasImage));
+            OnPropertyChanged(nameof(ThumbnailSource));
             OnPropertyChanged(nameof(IsSystemGenerated));
             OnPropertyChanged(nameof(ShowUserAvatar));
             OnPropertyChanged(nameof(RoleDisplay));
@@ -417,6 +422,7 @@ namespace VPetLLM.UI.Windows
                 {
                     _hasImage = value;
                     OnPropertyChanged();
+                    OnPropertyChanged(nameof(ShowImage));
                 }
             }
         }
@@ -436,12 +442,22 @@ namespace VPetLLM.UI.Windows
             ImageRemoved = true;
             _isDirty = true;
             HasImage = false;
-            _thumbnailSource = null;
+            ResetThumbnail();
             OnPropertyChanged(nameof(ThumbnailSource));
         }
 
         private BitmapSource? _thumbnailSource;
         private bool _thumbnailAttempted;
+
+        internal void ResetThumbnail()
+        {
+#if VPET_AVALONIA
+            _thumbnailSource?.Dispose();
+#endif
+            _thumbnailSource = null;
+            _thumbnailAttempted = false;
+        }
+
         /// <summary>
         /// 缩略图按需生成：配合列表虚拟化，只有真正滚到眼前的消息才会读图解码。
         /// </summary>
@@ -472,6 +488,9 @@ namespace VPetLLM.UI.Windows
             try
             {
                 using var ms = new MemoryStream(imageData);
+#if VPET_AVALONIA
+                return Bitmap.DecodeToHeight(ms, maxSize);
+#else
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
@@ -480,6 +499,7 @@ namespace VPetLLM.UI.Windows
                 bitmap.EndInit();
                 bitmap.Freeze();
                 return bitmap;
+#endif
             }
             catch (Exception ex)
             {

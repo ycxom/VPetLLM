@@ -1,4 +1,9 @@
 using VPet_Simulator.Windows.Interface;
+#if VPET_AVALONIA
+using HostWork = VPet_Simulator.Core.MutiPlatform.GraphHelper.Work;
+#else
+using HostWork = VPet_Simulator.Core.GraphHelper.Work;
+#endif
 
 namespace VPetLLM.Handlers.Infrastructure
 {
@@ -41,9 +46,9 @@ namespace VPetLLM.Handlers.Infrastructure
                 try
                 {
                     // Try direct call first
-                    List<VPet_Simulator.Core.GraphHelper.Work> works = null;
-                    List<VPet_Simulator.Core.GraphHelper.Work> studies = null;
-                    List<VPet_Simulator.Core.GraphHelper.Work> plays = null;
+                    List<HostWork> works = null;
+                    List<HostWork> studies = null;
+                    List<HostWork> plays = null;
 
                     mainWindow.Main.WorkList(out works, out studies, out plays);
 
@@ -203,10 +208,10 @@ namespace VPetLLM.Handlers.Infrastructure
                 var workName = GetWorkProperty(work, "NameTrans") ?? GetWorkProperty(work, "Name");
                 Logger.Log($"WorkManager: Starting work: {workName}");
 
-                // Try direct call first (if work is of type VPet_Simulator.Core.GraphHelper.Work)
+                // Try direct call first (if work is of type HostWork)
                 try
                 {
-                    if (work is VPet_Simulator.Core.GraphHelper.Work vpetWork)
+                    if (work is HostWork vpetWork)
                     {
                         bool directResult = mainWindow.Main.StartWork(vpetWork);
                         if (directResult)
@@ -449,7 +454,7 @@ namespace VPetLLM.Handlers.Infrastructure
             try
             {
                 // Create doubled work using VPet's Work.Double extension
-                if (work is VPet_Simulator.Core.GraphHelper.Work vpetWork)
+                if (work is HostWork vpetWork)
                 {
                     var doubledWork = VPet_Simulator.Windows.Interface.ExtensionFunction.Double(vpetWork, clampedRate);
                     Logger.Log($"WorkManager: Starting work '{workName}' with rate {clampedRate}");
@@ -467,7 +472,7 @@ namespace VPetLLM.Handlers.Infrastructure
                 else
                 {
                     // Fallback: try reflection for Work.Double
-                    Logger.Log($"WorkManager: Work is not VPet_Simulator.Core.GraphHelper.Work type, trying reflection");
+                    Logger.Log($"WorkManager: Work is not HostWork type, trying reflection");
                     var extensionType = typeof(VPet_Simulator.Windows.Interface.ExtensionFunction);
                     var doubleMethod = extensionType.GetMethod("Double", new[] { work.GetType(), typeof(int) });
 

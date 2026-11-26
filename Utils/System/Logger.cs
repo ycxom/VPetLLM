@@ -1,9 +1,18 @@
 using System.Collections.ObjectModel;
-using System.Windows.Controls;
 using VPetLLM.UI.Windows;
 using SystemDateTime = System.DateTime;
 using SystemText = System.Text;
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Application = Avalonia.Application;
+#else
+using System.Windows.Controls;
 using SystemWindows = System.Windows;
+using Application = System.Windows.Application;
+#endif
 
 namespace VPetLLM.Utils.System
 {
@@ -32,13 +41,19 @@ namespace VPetLLM.Utils.System
         public static void Log(string message)
         {
             // 使用 BeginInvoke 异步调度，避免阻塞调用线程
-            var app = SystemWindows.Application.Current;
+            var app = Application.Current;
             if (app is null) return; // 应用程序未初始化时跳过
 
             // 预先格式化消息，避免在 UI 线程中进行
             var formattedMessage = FormatLogMessage(message);
 
-            app.Dispatcher.BeginInvoke(new Action(() =>
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(AddLog);
+#else
+            app.Dispatcher.BeginInvoke(new Action(AddLog));
+#endif
+
+            void AddLog()
             {
                 Logs.Add(formattedMessage);
 
@@ -62,10 +77,10 @@ namespace VPetLLM.Utils.System
 
                 if (settings?.LogAutoScroll == true && Logs.Count > 0)
                     TryScrollLogBox(app);
-            }));
+            }
         }
 
-        private static void TryScrollLogBox(SystemWindows.Application app)
+        private static void TryScrollLogBox(Application app)
         {
             var now = DateTime.UtcNow;
             if (now - _lastScrollUtc < ScrollThrottle)
@@ -81,13 +96,24 @@ namespace VPetLLM.Utils.System
             }
 
             ScrollViewer? scrollViewer = null;
-            foreach (SystemWindows.Window window in app.Windows)
+#if VPET_AVALONIA
+            if (app.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+                return;
+            foreach (var window in desktop.Windows)
+#else
+            foreach (var window in app.Windows)
+#endif
             {
                 if (window is not winSettingNew settingWindow || !settingWindow.IsLoaded)
                     continue;
 
+#if VPET_AVALONIA
+                if (settingWindow.FindControl<ListBox>("LogBox") is { } logBox)
+                    scrollViewer = logBox.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+#else
                 if (settingWindow.FindName("LogBox") is ListBox logBox)
                     scrollViewer = FindScrollViewer(logBox);
+#endif
 
                 if (scrollViewer is not null)
                     break;
@@ -104,15 +130,19 @@ namespace VPetLLM.Utils.System
         /// 必须等布局跑完再滚：此刻刚 Add 进 Logs 的那条还没被 ItemsPanel 实现，
         /// ScrollToEnd 读到的 ExtentHeight 是旧值，直接调会永远停在倒数第二条。
         /// </summary>
-        private static void ScrollAfterLayout(SystemWindows.Application app, ScrollViewer scrollViewer)
+        private static void ScrollAfterLayout(Application app, ScrollViewer scrollViewer)
         {
-            app.Dispatcher.BeginInvoke(
-                SystemWindows.Threading.DispatcherPriority.Background,
-                new Action(() =>
-                {
-                    if (Logs.Count > 0)
-                        scrollViewer.ScrollToEnd();
-                }));
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(Scroll, DispatcherPriority.Background);
+#else
+            app.Dispatcher.BeginInvoke(SystemWindows.Threading.DispatcherPriority.Background, new Action(Scroll));
+#endif
+
+            void Scroll()
+            {
+                if (Logs.Count > 0)
+                    scrollViewer.ScrollToEnd();
+            }
         }
 
         /// <summary>
@@ -149,6 +179,7 @@ namespace VPetLLM.Utils.System
             return (DateTime.MinValue, formattedMessage);
         }
 
+#if !VPET_AVALONIA
         /// <summary>
         /// 查找控件内部的 ScrollViewer
         /// </summary>
@@ -173,16 +204,18 @@ namespace VPetLLM.Utils.System
 
             return null;
         }
+#endif
 
         public static void Clear()
         {
-            var app = SystemWindows.Application.Current;
+            var app = Application.Current;
             if (app is null) return;
 
-            app.Dispatcher.BeginInvoke(new Action(() =>
-            {
-                Logs.Clear();
-            }));
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(Logs.Clear);
+#else
+            app.Dispatcher.BeginInvoke(new Action(Logs.Clear));
+#endif
         }
     }
 }

@@ -1,15 +1,44 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using CardVisibility = System.Boolean;
+#else
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using CardVisibility = System.Windows.Visibility;
+#endif
 using VPetLLM.Services;
 
 namespace VPetLLM.UI.Windows
 {
+    internal static class WindowControlVisibility
+    {
+#if VPET_AVALONIA
+        public static void SetShown(this Control control, bool shown) => control.IsVisible = shown;
+        public static bool IsShown(this Control control) => control.IsVisible;
+#else
+        public static void SetShown(this UIElement control, bool shown) =>
+            control.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        public static bool IsShown(this UIElement control) => control.Visibility == Visibility.Visible;
+#endif
+    }
+
     public class ChannelCardViewModel : INotifyPropertyChanged
     {
+#if VPET_AVALONIA
+        internal const CardVisibility CardHidden = false;
+        internal const CardVisibility CardVisible = true;
+#else
+        internal const CardVisibility CardHidden = Visibility.Collapsed;
+        internal const CardVisibility CardVisible = Visibility.Visible;
+#endif
+
         public string ChannelType { get; set; } = "";
         public string ChannelName { get; set; } = "";
         public string ApiUrl { get; set; } = "";
@@ -25,12 +54,12 @@ namespace VPetLLM.UI.Windows
         public string ProxyLabel { get; set; } = "";
 
         public Brush StatusColor { get; set; } = new SolidColorBrush(Color.FromRgb(0xA1, 0x9F, 0x9D));
-        public Visibility HasDirectTest { get; set; } = Visibility.Collapsed;
-        public Visibility HasDirectFail { get; set; } = Visibility.Collapsed;
-        public Visibility HasProxyTest { get; set; } = Visibility.Collapsed;
-        public Visibility HasProxyFail { get; set; } = Visibility.Collapsed;
-        public Visibility HasModels { get; set; } = Visibility.Collapsed;
-        public Visibility HasLLMResult { get; set; } = Visibility.Collapsed;
+        public CardVisibility HasDirectTest { get; set; } = CardHidden;
+        public CardVisibility HasDirectFail { get; set; } = CardHidden;
+        public CardVisibility HasProxyTest { get; set; } = CardHidden;
+        public CardVisibility HasProxyFail { get; set; } = CardHidden;
+        public CardVisibility HasModels { get; set; } = CardHidden;
+        public CardVisibility HasLLMResult { get; set; } = CardHidden;
 
 #pragma warning disable CS0067
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -62,6 +91,11 @@ namespace VPetLLM.UI.Windows
         private static readonly SolidColorBrush OrangeBrush = new(Color.FromRgb(0xFF, 0x8C, 0x00));
         private static readonly SolidColorBrush GrayBrush = new(Color.FromRgb(0xA1, 0x9F, 0x9D));
 
+#if VPET_AVALONIA
+        // Avalonia's compiled XAML loader requires a public parameterless constructor.
+        public winDiagnosticReport() => InitializeComponent();
+#endif
+
         public winDiagnosticReport(
             string title,
             DiagnosticResult result,
@@ -88,17 +122,17 @@ namespace VPetLLM.UI.Windows
             InitCommon(title, status, onTestLLM, onApplyRecommendations, onOpenSettings);
 
             TxtDetailReport.Text = report;
-            TxtDetailReport.Visibility = Visibility.Visible;
+            TxtDetailReport.SetShown(true);
             BtnToggleDetails.Content = "▼ " + L("Diagnostic.UiHideDetail", "收起详细文本报告", UiLanguage);
             BtnToggleDetails.IsEnabled = false;
 
-            CardNetwork.Visibility = Visibility.Collapsed;
-            CardProxy.Visibility = Visibility.Collapsed;
-            ItemsChannels.Visibility = Visibility.Collapsed;
-            TxtChannelSection.Visibility = Visibility.Collapsed;
-            CardStore.Visibility = Visibility.Collapsed;
-            CardTTS.Visibility = Visibility.Collapsed;
-            BorderOverall.Visibility = Visibility.Collapsed;
+            CardNetwork.SetShown(false);
+            CardProxy.SetShown(false);
+            ItemsChannels.SetShown(false);
+            TxtChannelSection.SetShown(false);
+            CardStore.SetShown(false);
+            CardTTS.SetShown(false);
+            BorderOverall.SetShown(false);
         }
 
         /// <summary>
@@ -141,40 +175,46 @@ namespace VPetLLM.UI.Windows
             _onApplyRecommendations = onApplyRecommendations;
             _onOpenSettings = onOpenSettings;
 
-            BtnTestLLM.Visibility = onTestLLM != null ? Visibility.Visible : Visibility.Collapsed;
-            BtnApplyRecs.Visibility = onApplyRecommendations != null ? Visibility.Visible : Visibility.Collapsed;
+            BtnTestLLM.SetShown(onTestLLM != null);
+            BtnApplyRecs.SetShown(onApplyRecommendations != null);
 
-            PreviewKeyDown += (s, e) =>
+#if VPET_AVALONIA
+            AddHandler(KeyDownEvent, HandleEscape, RoutingStrategies.Tunnel);
+#else
+            PreviewKeyDown += HandleEscape;
+#endif
+        }
+
+        private void HandleEscape(object? sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
             {
-                if (e.Key == Key.Escape)
+                if (_recommendationsCallback != null)
                 {
-                    if (_recommendationsCallback != null)
+                    var cb = _recommendationsCallback;
+                    HideRecommendations();
+                    cb(false);
+                }
+                else if (_confirmCallback != null || _infoCallback != null)
+                {
+                    if (_confirmCallback != null)
                     {
-                        var cb = _recommendationsCallback;
-                        HideRecommendations();
+                        var cb = _confirmCallback;
+                        HideConfirm();
                         cb(false);
                     }
-                    else if (_confirmCallback != null || _infoCallback != null)
+                    else if (_infoCallback != null)
                     {
-                        if (_confirmCallback != null)
-                        {
-                            var cb = _confirmCallback;
-                            HideConfirm();
-                            cb(false);
-                        }
-                        else if (_infoCallback != null)
-                        {
-                            var cb = _infoCallback;
-                            HideConfirm();
-                            cb();
-                        }
-                    }
-                    else
-                    {
-                        Close();
+                        var cb = _infoCallback;
+                        HideConfirm();
+                        cb();
                     }
                 }
-            };
+                else
+                {
+                    Close();
+                }
+            }
         }
 
         private void RenderVisualReport(DiagnosticResult result, string detailReport)
@@ -297,14 +337,14 @@ namespace VPetLLM.UI.Windows
                     if (cr.DirectOk)
                     {
                         vm.DirectStatus = L("Diagnostic.UiSuccess", "成功", lang);
-                        vm.HasDirectTest = Visibility.Visible;
-                        vm.HasDirectFail = Visibility.Collapsed;
+                        vm.HasDirectTest = ChannelCardViewModel.CardVisible;
+                        vm.HasDirectFail = ChannelCardViewModel.CardHidden;
                     }
                     else
                     {
                         vm.DirectStatus = L("Diagnostic.UiFailedPrefix", "失败: ", lang) + Truncate(cr.DirectMessage, 60);
-                        vm.HasDirectTest = Visibility.Collapsed;
-                        vm.HasDirectFail = Visibility.Visible;
+                        vm.HasDirectTest = ChannelCardViewModel.CardHidden;
+                        vm.HasDirectFail = ChannelCardViewModel.CardVisible;
                     }
                 }
 
@@ -313,14 +353,14 @@ namespace VPetLLM.UI.Windows
                     if (cr.ProxyConnectionOk)
                     {
                         vm.ProxyStatus = L("Diagnostic.UiSuccess", "成功", lang);
-                        vm.HasProxyTest = Visibility.Visible;
-                        vm.HasProxyFail = Visibility.Collapsed;
+                        vm.HasProxyTest = ChannelCardViewModel.CardVisible;
+                        vm.HasProxyFail = ChannelCardViewModel.CardHidden;
                     }
                     else
                     {
                         vm.ProxyStatus = L("Diagnostic.UiFailedPrefix", "失败: ", lang) + Truncate(cr.ProxyConnectionMessage, 60);
-                        vm.HasProxyTest = Visibility.Collapsed;
-                        vm.HasProxyFail = Visibility.Visible;
+                        vm.HasProxyTest = ChannelCardViewModel.CardHidden;
+                        vm.HasProxyFail = ChannelCardViewModel.CardVisible;
                     }
                 }
 
@@ -329,11 +369,11 @@ namespace VPetLLM.UI.Windows
                     vm.LLMStatus = cr.LlmResponded
                         ? L("Diagnostic.UiLlmOk", "LLM: 正常", lang)
                         : L("Diagnostic.UiLlmNoResponse", "LLM: 无响应", lang);
-                    vm.HasLLMResult = Visibility.Visible;
+                    vm.HasLLMResult = ChannelCardViewModel.CardVisible;
                 }
 
                 if (!string.IsNullOrEmpty(vm.ModelCount))
-                    vm.HasModels = Visibility.Visible;
+                    vm.HasModels = ChannelCardViewModel.CardVisible;
 
                 if (cr.Enabled && !cr.ApiAvailable && !string.IsNullOrEmpty(cr.ApiMessage))
                 {
@@ -352,7 +392,7 @@ namespace VPetLLM.UI.Windows
             var ps = result.PluginStoreResult;
             if (ps == null)
             {
-                CardStore.Visibility = Visibility.Collapsed;
+                CardStore.SetShown(false);
                 return;
             }
 
@@ -399,7 +439,7 @@ namespace VPetLLM.UI.Windows
             var tts = result.TTSResult;
             if (tts == null)
             {
-                CardTTS.Visibility = Visibility.Collapsed;
+                CardTTS.SetShown(false);
                 return;
             }
 
@@ -407,9 +447,9 @@ namespace VPetLLM.UI.Windows
             {
                 DotTTS.Background = GrayBrush;
                 TxtTTSMain.Text = tts.Summary;
-                TxtTTSEndpoint.Visibility = Visibility.Collapsed;
-                TxtTTSDirect.Visibility = Visibility.Collapsed;
-                TxtTTSProxy.Visibility = Visibility.Collapsed;
+                TxtTTSEndpoint.SetShown(false);
+                TxtTTSDirect.SetShown(false);
+                TxtTTSProxy.SetShown(false);
                 return;
             }
 
@@ -485,8 +525,8 @@ namespace VPetLLM.UI.Windows
         public void OnRecommendationsApplied()
         {
             _recommendationsApplied = true;
-            BtnApplyRecs.Visibility = Visibility.Collapsed;
-            BtnTestLLM.Visibility = Visibility.Collapsed;
+            BtnApplyRecs.SetShown(false);
+            BtnTestLLM.SetShown(false);
         }
 
         public bool RecommendationsApplied => _recommendationsApplied;
@@ -495,12 +535,12 @@ namespace VPetLLM.UI.Windows
         {
             _confirmCallback = onResult;
             _infoCallback = null;
-            BorderConfirm.Visibility = Visibility.Visible;
+            BorderConfirm.SetShown(true);
             TxtConfirmTitle.Text = title;
             TxtConfirmMessage.Text = message;
-            BtnConfirmYes.Visibility = Visibility.Visible;
-            BtnConfirmNo.Visibility = Visibility.Visible;
-            BtnConfirmOk.Visibility = Visibility.Collapsed;
+            BtnConfirmYes.SetShown(true);
+            BtnConfirmNo.SetShown(true);
+            BtnConfirmOk.SetShown(false);
             SetActionsEnabled(false);
         }
 
@@ -508,18 +548,18 @@ namespace VPetLLM.UI.Windows
         {
             _infoCallback = onDismiss;
             _confirmCallback = null;
-            BorderConfirm.Visibility = Visibility.Visible;
+            BorderConfirm.SetShown(true);
             TxtConfirmTitle.Text = title;
             TxtConfirmMessage.Text = message;
-            BtnConfirmOk.Visibility = Visibility.Visible;
-            BtnConfirmYes.Visibility = Visibility.Collapsed;
-            BtnConfirmNo.Visibility = Visibility.Collapsed;
+            BtnConfirmOk.SetShown(true);
+            BtnConfirmYes.SetShown(false);
+            BtnConfirmNo.SetShown(false);
             SetActionsEnabled(false);
         }
 
         public void HideConfirm()
         {
-            BorderConfirm.Visibility = Visibility.Collapsed;
+            BorderConfirm.SetShown(false);
             _confirmCallback = null;
             _infoCallback = null;
             SetActionsEnabled(true);
@@ -549,7 +589,7 @@ namespace VPetLLM.UI.Windows
             }
 
             ItemsRecommendations.ItemsSource = cards;
-            PanelRecommendations.Visibility = Visibility.Visible;
+            PanelRecommendations.SetShown(true);
 
             var criticalCount = recommendations.Count(r => r.Category == "critical");
             var recCount = recommendations.Count(r => r.Category == "recommended");
@@ -564,12 +604,12 @@ namespace VPetLLM.UI.Windows
 
         public void HideRecommendations()
         {
-            PanelRecommendations.Visibility = Visibility.Collapsed;
+            PanelRecommendations.SetShown(false);
             _recommendationsCallback = null;
             SetActionsEnabled(true);
         }
 
-        public bool IsRecommendationsVisible => PanelRecommendations.Visibility == Visibility.Visible;
+        public bool IsRecommendationsVisible => PanelRecommendations.IsShown();
 
         private static string HumanizeValue(string value, string lang)
         {
@@ -604,7 +644,7 @@ namespace VPetLLM.UI.Windows
         private static string L(string key, string fallback, string lang)
             => Utils.Localization.LanguageHelper.Get(key, lang, fallback);
 
-        public bool IsConfirmVisible => BorderConfirm.Visibility == Visibility.Visible;
+        public bool IsConfirmVisible => BorderConfirm.IsShown();
 
         private void SetActionsEnabled(bool enabled)
         {
@@ -674,14 +714,14 @@ namespace VPetLLM.UI.Windows
 
         private void BtnToggleDetails_Click(object sender, RoutedEventArgs e)
         {
-            if (TxtDetailReport.Visibility == Visibility.Visible)
+            if (TxtDetailReport.IsShown())
             {
-                TxtDetailReport.Visibility = Visibility.Collapsed;
+                TxtDetailReport.SetShown(false);
                 BtnToggleDetails.Content = "▶ " + L("Diagnostic.UiShowDetail", "查看详细文本报告", UiLanguage);
             }
             else
             {
-                TxtDetailReport.Visibility = Visibility.Visible;
+                TxtDetailReport.SetShown(true);
                 BtnToggleDetails.Content = "▼ " + L("Diagnostic.UiHideDetail", "收起详细文本报告", UiLanguage);
             }
         }

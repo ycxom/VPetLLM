@@ -99,7 +99,7 @@ namespace VPetLLM.Core.Services
 
         public GitHubProxyPool(string catalogUrl)
             : this(
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VPetLLM", "settings.db"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify), "VPetLLM", "settings.db"),
                 catalogUrl, DefaultListUrls, FetchAsync, () => DateTime.UtcNow)
         {
         }

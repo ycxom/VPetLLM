@@ -1,9 +1,16 @@
+#if VPET_AVALONIA
+using Avalonia.Data;
+using Avalonia.Markup.Xaml;
+#else
 using System.Windows.Data;
 using System.Windows.Markup;
+#endif
 
 namespace VPetLLM.Utils.Localization
 {
+#if !VPET_AVALONIA
     [MarkupExtensionReturnType(typeof(string))]
+#endif
     public class LocalizeExtension : MarkupExtension
     {
         public string KeyPath { get; set; }
@@ -17,12 +24,18 @@ namespace VPetLLM.Utils.Localization
             if (string.IsNullOrWhiteSpace(KeyPath))
                 return Default ?? $"[{KeyPath}]";
 
+#if VPET_AVALONIA
+            var binding = new ReflectionBinding($"[{KeyPath}]")
+#else
             var binding = new Binding($"[{KeyPath}]")
+#endif
             {
                 Source = LocalizationService.Instance,
                 Mode = BindingMode.OneWay,
+#if !VPET_AVALONIA
                 UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged,
                 IsAsync = false,
+#endif
                 TargetNullValue = Default ?? $"[{KeyPath}]",
                 FallbackValue = Default ?? $"[{KeyPath}]",
             };
@@ -34,7 +47,11 @@ namespace VPetLLM.Utils.Localization
                 binding.StringFormat = $"{prefix}{{0}}{suffix}";
             }
 
+#if VPET_AVALONIA
+            return binding;
+#else
             return binding.ProvideValue(serviceProvider);
+#endif
         }
     }
 }

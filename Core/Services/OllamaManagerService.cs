@@ -155,6 +155,11 @@ namespace VPetLLM.Core.Services
         /// <summary>下载并安装最新版。也用于升级：官方安装包会沿用原来的安装目录。</summary>
         public async Task InstallLatestAsync(IProgress<OllamaTaskProgress>? progress, CancellationToken token)
         {
+            if (!IsLocal)
+                throw new OllamaOperationException(OllamaFailure.ServerStart, Url);
+            if (!OllamaInstaller.SupportsAutomaticSetup)
+                throw new OllamaOperationException(OllamaFailure.ManualSetup, OllamaInstaller.SetupInstructionsUrl);
+
             var version = await _installer.GetLatestVersionAsync(token).ConfigureAwait(false)
                           ?? throw new OllamaOperationException(OllamaFailure.VersionLookup);
             var setup = await _installer.DownloadAsync(version, progress, token).ConfigureAwait(false);

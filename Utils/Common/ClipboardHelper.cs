@@ -1,5 +1,9 @@
-﻿using System.Runtime.InteropServices;
+#if VPET_AVALONIA
+using Avalonia.Input.Platform;
+#else
+using System.Runtime.InteropServices;
 using System.Windows;
+#endif
 
 namespace VPetLLM.Utils.Common
 {
@@ -21,6 +25,23 @@ namespace VPetLLM.Utils.Common
     /// </summary>
     public static class ClipboardHelper
     {
+#if VPET_AVALONIA
+        public static async Task<bool> TrySetTextAsync(IClipboard clipboard, string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return true;
+
+            try
+            {
+                await clipboard.SetTextAsync(text);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"ClipboardHelper: 写入剪贴板失败: {ex.Message}");
+                return false;
+            }
+        }
+#else
         /// <summary>
         /// 把文本放上剪贴板。返回是否成功；失败只记日志，不抛。
         ///
@@ -79,5 +100,6 @@ namespace VPetLLM.Utils.Common
                 return $"{ex.GetType().Name} 0x{com.HResult:X8}: {ex.Message}";
             return $"{ex.GetType().Name}: {ex.Message}";
         }
+#endif
     }
 }

@@ -44,7 +44,7 @@ https://raw.githubusercontent.com/ycxom/VPetLLM/main/3000_VPetLLM/info.lps
 
 ## 开发与构建
 
-需要安装 .NET 8 SDK。项目目标框架为 `net8.0-windows`，仅支持 Windows。
+使用 .NET 10 SDK 构建。默认构建面向 Windows WPF 宿主，目标框架为 `net10.0-windows`。
 
 ```powershell
 dotnet restore VPetLLM.csproj
@@ -53,7 +53,28 @@ dotnet build VPetLLM.csproj -p:SkipPluginCopy=true
 
 省略 `SkipPluginCopy` 时，构建产物会复制到 `3000_VPetLLM/plugin`，用于本地加载测试。
 
-独立回归检查：
+### 跨平台候选目录
+
+跨平台入口使用 Unified 1.0.0，根据实际 VPet 宿主选择原 WPF 后端或 Avalonia 兼容后端。两个后端由同一项目构建，沿用原聊天调度、设置和历史存储。Windows 上使用 Avalonia 宿主时也会选择 Avalonia 后端。
+
+从本项目目录运行以下命令。将 `$avaloniaHostOutput` 设为 VPet Avalonia 宿主 `97ef3447` 的构建输出，将 `$modRoot` 设为包含现有 `info.lps` 的工坊模组目录。`$destination` 应为尚不存在的候选目录。
+
+```powershell
+dotnet build VPetLLM.csproj -c Release -p:UseUnifiedWpfHost=true
+dotnet build VPetLLM.csproj -c Release -p:UseAvaloniaHost=true "-p:AvaloniaHostOutputPath=$avaloniaHostOutput"
+dotnet build HostLauncher/VPetLLM.HostLauncher.csproj -c Release
+./HostLauncher/Stage-WorkshopMod.ps1 -ModRoot $modRoot `
+    -WpfBuild bin/UnifiedWpf/Release/net10.0-windows `
+    -AvaloniaBuild bin/Avalonia/Release/net10.0 -Destination $destination
+```
+
+候选目录沿用现有 `info.lps` 中的工坊条目。Windows WPF 宿主须支持扫描 Avalonia 12 资源，才能加载包含两个后端的目录。Linux 和 macOS 的 Free 渠道等待独立设计。
+
+- Linux 和 macOS 的语音输入依赖可从 `PATH` 找到的 FFmpeg。macOS 还需要系统麦克风权限。
+- Linux X11 截图使用 `xrandr` 和支持 `x11grab` 的 FFmpeg。Wayland 截图和全局快捷键分别依赖当前桌面的 Screenshot 和 GlobalShortcuts 门户。macOS 截图需要系统屏幕录制权限。
+- Linux 和 macOS 通过系统安装 Ollama。VPetLLM 可以检测本地安装、启动服务并管理模型。
+
+### 独立回归检查
 
 ```powershell
 dotnet run --project Tests/VPetLLM.MovementChecks --no-restore

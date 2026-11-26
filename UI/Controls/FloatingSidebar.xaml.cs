@@ -1,8 +1,24 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using UIElement = Avalonia.Controls.Control;
+using MouseEventArgs = Avalonia.Input.PointerEventArgs;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+#endif
 using VPetLLM.UI.Controls;
 using VPetLLM.Utils.Localization;
 
@@ -42,6 +58,14 @@ namespace VPetLLMPlugin.UI.Controls
     public partial class FloatingSidebar : UserControl
     {
         private global::VPetLLM.VPetLLM _master;
+#if VPET_AVALONIA
+        private Grid? FrontLayer => _master?.MW.Main.FindControl<Grid>("UIGrid");
+        private Grid? BackLayer => _master?.MW.Main.FindControl<Grid>("UIGrid_Back");
+        private CancellationTokenSource? _statusPulse;
+#else
+        private Grid? FrontLayer => _master?.MW.Main.UIGrid;
+        private Grid? BackLayer => _master?.MW.Main.UIGrid_Back;
+#endif
         private readonly Dictionary<string, SidebarButton> _buttons = new();
         private System.Timers.Timer _closeTimer;
         private bool _isClosing = false;
@@ -92,7 +116,9 @@ namespace VPetLLMPlugin.UI.Controls
         public FloatingSidebar()
         {
             InitializeComponent();
+#if !VPET_AVALONIA
             Resources = Application.Current.Resources;
+#endif
 
             // 初始化关闭定时器 (参考 DemoClock 的 CloseTimer)
             _closeTimer = new System.Timers.Timer()
@@ -130,12 +156,17 @@ namespace VPetLLMPlugin.UI.Controls
                 _master = master;
 
                 // 插入控件到 VPet 主界面 (参考 DemoClock/TimeClock.xaml.cs)
-                _master.MW.Main.UIGrid.Children.Insert(0, this);
+                FrontLayer!.Children.Insert(0, this);
                 _isInFrontLayer = true; // 初始状态在前层
 
                 // 监听主界面的鼠标事件
+#if VPET_AVALONIA
+                _master.MW.Main.PointerEntered += Main_MouseEnter;
+                _master.MW.Main.PointerExited += Main_MouseLeave;
+#else
                 _master.MW.Main.MouseEnter += Main_MouseEnter;
                 _master.MW.Main.MouseLeave += Main_MouseLeave;
+#endif
 
                 Logger.Log("FloatingSidebar inserted into VPet UIGrid");
             }
@@ -152,7 +183,11 @@ namespace VPetLLMPlugin.UI.Controls
         private void ErrorResetTimer_Elapsed(object sender, System.Timers.ElapsedEventArgs e)
         {
             // 使用 BeginInvoke 避免阻塞
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(new Action(() =>
+#else
             Dispatcher.BeginInvoke(new Action(() =>
+#endif
             {
                 try
                 {
@@ -231,7 +266,11 @@ namespace VPetLLMPlugin.UI.Controls
                 }
 
                 // 使用异步调度更新UI，完全不阻塞
-                Dispatcher.BeginInvoke(new Action(() =>
+    #if VPET_AVALONIA
+            Dispatcher.UIThread.Post(new Action(() =>
+#else
+            Dispatcher.BeginInvoke(new Action(() =>
+#endif
                 {
                     try
                     {
@@ -247,7 +286,11 @@ namespace VPetLLMPlugin.UI.Controls
 
                         // 只更新填充色和发光效果，不改变 Opacity，保持白色边框始终可见
                         StatusLight.Fill = new SolidColorBrush(lightColor);
+#if VPET_AVALONIA
+                        StatusLight.Effect = new DropShadowEffect { Color = glowColor, BlurRadius = 6, Opacity = 0.9 };
+#else
                         StatusLightGlow.Color = glowColor;
+#endif
 
                         // 同步中断按钮的可点击状态（忙碌时才是"中断"，其余时候只是状态指示）
                         ApplyInterruptAffordance(status);
@@ -258,7 +301,11 @@ namespace VPetLLMPlugin.UI.Controls
                     {
                         Logger.Log($"Error setting status light colors: {ex.Message}");
                     }
+#if VPET_AVALONIA
+                }), DispatcherPriority.Background);
+#else
                 }), System.Windows.Threading.DispatcherPriority.Background);
+#endif
             }
             catch (Exception ex)
             {
@@ -292,6 +339,18 @@ namespace VPetLLMPlugin.UI.Controls
         {
             bool busy = IsBusyStatus(status);
 
+#if VPET_AVALONIA
+            StopGlyph.IsVisible = busy;
+            StatusButton.Cursor = new Cursor(busy ? StandardCursorType.Hand : StandardCursorType.Arrow);
+            ToolTip.SetTip(StatusButton, GetStatusToolTip(status, busy));
+            _statusPulse?.Cancel();
+            _statusPulse = null;
+            if (status == VPetLLMStatus.Processing)
+            {
+                _statusPulse = new CancellationTokenSource();
+                _ = PulseStatusLightAsync(_statusPulse);
+            }
+#else
             StopGlyph.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             StatusButton.Cursor = busy ? Cursors.Hand : Cursors.Arrow;
             StatusButton.ToolTip = GetStatusToolTip(status, busy);
@@ -315,7 +374,34 @@ namespace VPetLLMPlugin.UI.Controls
                 StatusLight.BeginAnimation(OpacityProperty, null);
                 StatusLight.Opacity = 1.0;
             }
+#endif
         }
+
+#if VPET_AVALONIA
+        private async Task PulseStatusLightAsync(CancellationTokenSource pulse)
+        {
+            try
+            {
+                var animation = new Animation
+                {
+                    Duration = TimeSpan.FromMilliseconds(1400),
+                    IterationCount = IterationCount.Infinite,
+                    Children =
+                    {
+                        new KeyFrame { Cue = new Cue(0), Setters = { new Setter(OpacityProperty, 1d) } },
+                        new KeyFrame { Cue = new Cue(0.5), Setters = { new Setter(OpacityProperty, 0.45d) } },
+                        new KeyFrame { Cue = new Cue(1), Setters = { new Setter(OpacityProperty, 1d) } },
+                    }
+                };
+                await animation.RunAsync(StatusLight, pulse.Token);
+            }
+            finally
+            {
+                if (ReferenceEquals(_statusPulse, pulse)) _statusPulse = null;
+                pulse.Dispose();
+            }
+        }
+#endif
 
         /// <summary>
         /// 状态按钮的提示文本：说明当前状态，忙碌时附带"点击中断"
@@ -381,7 +467,11 @@ namespace VPetLLMPlugin.UI.Controls
         private void CloseTimer_Elapsed(object sender, System.Timers.ElapsedEventArgs e)
         {
             // 使用 Invoke 确保操作同步完成，避免位置跳动
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Invoke(new Action(() =>
+#else
             Dispatcher.Invoke(new Action(() =>
+#endif
             {
                 try
                 {
@@ -408,10 +498,10 @@ namespace VPetLLMPlugin.UI.Controls
                             Opacity = DefaultOpacity;
 
                             // 切换到后层 (参考 DemoClock)
-                            if (_master?.MW?.Main?.UIGrid?.Children.Contains(this) == true)
+                            if (FrontLayer?.Children.Contains(this) == true)
                             {
-                                _master.MW.Main.UIGrid.Children.Remove(this);
-                                _master.MW.Main.UIGrid_Back.Children.Add(this);
+                                FrontLayer!.Children.Remove(this);
+                                BackLayer!.Children.Add(this);
                                 _isInFrontLayer = false;
                                 Logger.Log("FloatingSidebar moved to UIGrid_Back");
                             }
@@ -492,18 +582,18 @@ namespace VPetLLMPlugin.UI.Controls
                     try
                     {
                         // 如果控件在后层，移动到前层
-                        if (_master?.MW?.Main?.UIGrid_Back?.Children.Contains(this) == true)
+                        if (BackLayer?.Children.Contains(this) == true)
                         {
-                            _master.MW.Main.UIGrid_Back.Children.Remove(this);
-                            _master.MW.Main.UIGrid.Children.Insert(0, this);
+                            BackLayer!.Children.Remove(this);
+                            FrontLayer!.Children.Insert(0, this);
                             _isInFrontLayer = true;
                             Logger.Log("FloatingSidebar moved to UIGrid (front)");
                         }
                         // 如果控件不在任何 Grid 中，添加到前层
-                        else if (_master?.MW?.Main?.UIGrid?.Children.Contains(this) == false &&
-                                 _master?.MW?.Main?.UIGrid_Back?.Children.Contains(this) == false)
+                        else if (FrontLayer?.Children.Contains(this) == false &&
+                                 BackLayer?.Children.Contains(this) == false)
                         {
-                            _master.MW.Main.UIGrid.Children.Insert(0, this);
+                            FrontLayer!.Children.Insert(0, this);
                             _isInFrontLayer = true;
                             Logger.Log("FloatingSidebar added to UIGrid (front)");
                         }
@@ -567,7 +657,9 @@ namespace VPetLLMPlugin.UI.Controls
 
                 var button = new Button
                 {
+#if !VPET_AVALONIA
                     ToolTip = sidebarButton.ToolTip,
+#endif
                     IsEnabled = sidebarButton.IsEnabled,
                     Tag = sidebarButton.ButtonId,
                     Width = 36,
@@ -576,20 +668,34 @@ namespace VPetLLMPlugin.UI.Controls
                     Margin = _currentOrientation == Orientation.Horizontal
                         ? new Thickness(2, 0, 2, 0)
                         : new Thickness(0, 2, 0, 2),
+#if VPET_AVALONIA
+                    Cursor = new Cursor(StandardCursorType.Hand),
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+#else
                     Cursor = Cursors.Hand,
+#endif
                     Padding = new Thickness(0)
                 };
 
                 // 使用 DynamicResource 适应 VPet 主题颜色（与 DemoClock 一致）
+#if VPET_AVALONIA
+                ToolTip.SetTip(button, sidebarButton.ToolTip);
+                button.Bind(BackgroundProperty, new DynamicResourceExtension("DARKPrimaryLighter"));
+                button.Bind(BorderBrushProperty, new DynamicResourceExtension("DARKPrimaryDark"));
+#else
                 button.SetResourceReference(BackgroundProperty, "DARKPrimaryLighter");
                 button.SetResourceReference(BorderBrushProperty, "DARKPrimaryDark");
+#endif
                 button.BorderThickness = new Thickness(1);
 
                 // 创建按钮内容，使用主题文本颜色
                 var content = sidebarButton.GetContent();
                 if (content is TextBlock textBlock)
                 {
+#if !VPET_AVALONIA
                     textBlock.SetResourceReference(TextBlock.ForegroundProperty, "DARKPrimaryText");
+#endif
                     textBlock.FontSize = 14;
                 }
                 button.Content = content;
@@ -698,6 +804,13 @@ namespace VPetLLMPlugin.UI.Controls
                 if (_isClosing) return;
 
                 double safeOpacity = Math.Max(0.1, Math.Min(1.0, opacity));
+#if VPET_AVALONIA
+                Transitions ??= new Transitions
+                {
+                    new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(300), Easing = new QuadraticEaseOut() }
+                };
+                Opacity = safeOpacity;
+#else
                 var animation = new DoubleAnimation
                 {
                     To = safeOpacity,
@@ -705,6 +818,7 @@ namespace VPetLLMPlugin.UI.Controls
                     EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
                 };
                 BeginAnimation(OpacityProperty, animation);
+#endif
             }
             catch (Exception ex)
             {
@@ -815,17 +929,21 @@ namespace VPetLLMPlugin.UI.Controls
         {
             try
             {
+#if VPET_AVALONIA
+                IsVisible = true;
+#else
                 Visibility = Visibility.Visible;
+#endif
 
                 // 确保状态正确初始化
                 lock (_layerSwitchLock)
                 {
                     // 检查当前实际位置并更新状态
-                    if (_master?.MW?.Main?.UIGrid?.Children.Contains(this) == true)
+                    if (FrontLayer?.Children.Contains(this) == true)
                     {
                         _isInFrontLayer = true;
                     }
-                    else if (_master?.MW?.Main?.UIGrid_Back?.Children.Contains(this) == true)
+                    else if (BackLayer?.Children.Contains(this) == true)
                     {
                         _isInFrontLayer = false;
                     }
@@ -847,7 +965,11 @@ namespace VPetLLMPlugin.UI.Controls
         {
             try
             {
+#if VPET_AVALONIA
+                IsVisible = false;
+#else
                 Visibility = Visibility.Collapsed;
+#endif
                 _closeTimer.Enabled = false;
                 SidebarClosed?.Invoke(this, EventArgs.Empty);
                 Logger.Log("FloatingSidebar hidden");
@@ -909,13 +1031,13 @@ namespace VPetLLMPlugin.UI.Controls
                 lock (_layerSwitchLock)
                 {
                     // 从 UIGrid 移除控件
-                    if (_master?.MW?.Main?.UIGrid?.Children.Contains(this) == true)
+                    if (FrontLayer?.Children.Contains(this) == true)
                     {
-                        _master.MW.Main.UIGrid.Children.Remove(this);
+                        FrontLayer!.Children.Remove(this);
                     }
-                    if (_master?.MW?.Main?.UIGrid_Back?.Children.Contains(this) == true)
+                    if (BackLayer?.Children.Contains(this) == true)
                     {
-                        _master.MW.Main.UIGrid_Back.Children.Remove(this);
+                        BackLayer!.Children.Remove(this);
                     }
 
                     // 重置状态
@@ -926,8 +1048,14 @@ namespace VPetLLMPlugin.UI.Controls
                 // 取消事件订阅
                 if (_master?.MW?.Main is not null)
                 {
+#if VPET_AVALONIA
+                    _master.MW.Main.PointerEntered -= Main_MouseEnter;
+                    _master.MW.Main.PointerExited -= Main_MouseLeave;
+                    _statusPulse?.Cancel();
+#else
                     _master.MW.Main.MouseEnter -= Main_MouseEnter;
                     _master.MW.Main.MouseLeave -= Main_MouseLeave;
+#endif
                 }
 
                 _buttons.Clear();

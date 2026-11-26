@@ -40,6 +40,22 @@ namespace VPetLLM.Utils.Data
                     return false;
                 }
 
+                if (!OperatingSystem.IsWindows())
+                {
+                    var nativeName = OperatingSystem.IsMacOS() ? "libe_sqlite3.dylib" : "libe_sqlite3.so";
+                    var library = Path.Combine(dllPath, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", nativeName);
+                    if (File.Exists(library))
+                    {
+                        // The host's dependency graph does not include native assets of separately loaded mods.
+                        var handle = NativeLibrary.Load(library);
+                        NativeLibrary.SetDllImportResolver(typeof(SQLitePCL.SQLite3Provider_e_sqlite3).Assembly,
+                            (name, _, _) => name == "e_sqlite3" ? handle : IntPtr.Zero);
+                    }
+                    SQLitePCL.Batteries.Init();
+                    _loadSuccess = true;
+                    return true;
+                }
+
                 // 确定架构
                 var architecture = Environment.Is64BitProcess ? "win-x64" : "win-x86";
                 var nativePath = Path.Combine(dllPath, "runtimes", architecture, "native");

@@ -1,4 +1,10 @@
+#if VPET_AVALONIA
+using Avalonia.Threading;
+using VPetLLM.Core.Interaction;
+#else
 using System.Windows;
+using System.Windows.Threading;
+#endif
 
 namespace VPetLLM.Services
 {
@@ -18,6 +24,13 @@ namespace VPetLLM.Services
         private byte[]? _currentImage;
         private const int SCREENSHOT_HOTKEY_ID = 9002;
         private bool _disposed;
+
+#if VPET_AVALONIA
+        private CancellationTokenSource? _portalCapture;
+        private static Dispatcher UiDispatcher => Dispatcher.UIThread;
+#else
+        private static Dispatcher UiDispatcher => Application.Current.Dispatcher;
+#endif
 
         /// <summary>
         /// 前置多模态处理完成事件
@@ -51,51 +64,68 @@ namespace VPetLLM.Services
         }
 
         /// <inheritdoc/>
-        public void InitializeHotkey()
+        public void InitializeHotkey() => _ = InitializeHotkeyAsync();
+
+        private async Task InitializeHotkeyAsync()
         {
             try
             {
-                if (!_settings.Screenshot.IsEnabled)
+                var attempt = UiDispatcher.Invoke<(GlobalHotkey Hotkey, Task<bool> Registration, string Shortcut)?>(() =>
                 {
-                    Logger.Log("Screenshot is disabled, skipping hotkey registration");
-                    return;
-                }
+                    if (_disposed) return null;
+                    var settings = _settings.Screenshot;
+                    string keyName = settings.HotkeyKey;
+                    string modifierNames = settings.HotkeyModifiers;
+                    uint key = settings.IsEnabled ? GlobalHotkey.ParseKey(keyName) : 0;
+                    uint modifiers = settings.IsEnabled ? GlobalHotkey.ParseModifiers(modifierNames) : 0;
+                    if (key != 0 && _screenshotHotkey?.HasCurrentWaylandRegistration(modifiers, key) == true)
+                        return null;
 
-                var mainWindow = Application.Current.MainWindow;
-                if (mainWindow is null)
+                    _screenshotHotkey?.Dispose();
+                    _screenshotHotkey = null;
+                    if (!settings.IsEnabled)
+                    {
+                        Logger.Log("Screenshot is disabled, skipping hotkey registration");
+                        return null;
+                    }
+                    if (key == 0)
+                    {
+                        Logger.Log($"Invalid hotkey key: {keyName}");
+                        return null;
+                    }
+
+#if VPET_AVALONIA
+                    var mainWindow = _plugin.MW;
+#else
+                    var mainWindow = Application.Current.MainWindow;
+#endif
+                    if (mainWindow is null)
+                    {
+                        Logger.Log("Main window not found, cannot register screenshot hotkey");
+                        return null;
+                    }
+
+                    var hotkey = new GlobalHotkey(mainWindow, SCREENSHOT_HOTKEY_ID);
+                    hotkey.HotkeyPressed += OnScreenshotHotkeyPressed;
+                    _screenshotHotkey = hotkey;
+                    var registration = hotkey.RegisterAsync(modifiers, key, "VPetLLM Screenshot");
+                    return (hotkey, registration, $"{modifierNames}+{keyName}");
+                });
+                if (attempt is not { } pending) return;
+
+                bool registered = await pending.Registration;
+                UiDispatcher.Invoke(() =>
                 {
-                    Logger.Log("Main window not found, cannot register screenshot hotkey");
-                    return;
-                }
-
-                var windowHandle = new System.Windows.Interop.WindowInteropHelper(mainWindow).Handle;
-                if (windowHandle == IntPtr.Zero)
-                {
-                    Logger.Log("Window handle is zero, cannot register screenshot hotkey");
-                    return;
-                }
-
-                _screenshotHotkey = new GlobalHotkey(windowHandle, SCREENSHOT_HOTKEY_ID);
-
-                uint modifiers = GlobalHotkey.ParseModifiers(_settings.Screenshot.HotkeyModifiers);
-                uint key = GlobalHotkey.ParseKey(_settings.Screenshot.HotkeyKey);
-
-                if (key == 0)
-                {
-                    Logger.Log($"Invalid hotkey key: {_settings.Screenshot.HotkeyKey}");
-                    return;
-                }
-
-                bool registered = _screenshotHotkey.Register(modifiers, key);
-                if (registered)
-                {
-                    _screenshotHotkey.HotkeyPressed += OnScreenshotHotkeyPressed;
-                    Logger.Log($"Screenshot hotkey registered: {_settings.Screenshot.HotkeyModifiers}+{_settings.Screenshot.HotkeyKey}");
-                }
-                else
-                {
-                    Logger.Log($"Failed to register screenshot hotkey: {_settings.Screenshot.HotkeyModifiers}+{_settings.Screenshot.HotkeyKey}");
-                }
+                    if (!ReferenceEquals(_screenshotHotkey, pending.Hotkey)) return;
+                    if (registered && pending.Hotkey.IsRegistered)
+                        Logger.Log($"Screenshot hotkey registered: {pending.Shortcut}");
+                    else
+                    {
+                        _screenshotHotkey = null;
+                        pending.Hotkey.Dispose();
+                        Logger.Log($"Failed to register screenshot hotkey: {pending.Shortcut}");
+                    }
+                });
             }
             catch (Exception ex)
             {
@@ -108,7 +138,7 @@ namespace VPetLLM.Services
             try
             {
                 Logger.Log($"Screenshot hotkey pressed, current state: {_currentState}");
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     if (_currentState == ScreenshotState.Idle)
                     {
@@ -127,12 +157,7 @@ namespace VPetLLM.Services
         }
 
         /// <inheritdoc/>
-        public void UpdateHotkey()
-        {
-            _screenshotHotkey?.Dispose();
-            _screenshotHotkey = null;
-            InitializeHotkey();
-        }
+        public void UpdateHotkey() => InitializeHotkey();
 
         /// <summary>
         /// 唯一的抓图内核。两个公开入口（用户手动 / AI 请求）都从这里走，
@@ -146,11 +171,15 @@ namespace VPetLLM.Services
         /// <param name="timeoutSeconds">等待用户操作的上限；null 表示不设上限（手动截图）。</param>
         private async Task<byte[]?> CaptureCoreAsync(string? reason, int? timeoutSeconds)
         {
+#if VPET_AVALONIA
+            if (ScreenCapture.RequiresDesktopPortal)
+                return await CaptureWithDesktopPortalAsync(reason, timeoutSeconds);
+#endif
             var tcs = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             try
             {
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await UiDispatcher.InvokeAsync(() =>
                 {
                     // 上一个窗口还开着就先关掉，别叠出两层选区遮罩
                     if (_captureWindow is not null)
@@ -196,7 +225,7 @@ namespace VPetLLM.Services
                 catch (TimeoutException)
                 {
                     Logger.Log($"ScreenshotService: 截图请求等待超时（{timeoutSeconds}s），自动取消");
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    await UiDispatcher.InvokeAsync(() =>
                     {
                         try { _captureWindow?.Close(); } catch { }
                     });
@@ -218,6 +247,68 @@ namespace VPetLLM.Services
             }
         }
 
+#if VPET_AVALONIA
+        private async Task<byte[]?> CaptureWithDesktopPortalAsync(string? reason, int? timeoutSeconds)
+        {
+            using var capture = new CancellationTokenSource();
+            var timeout = TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds ?? 120));
+            try
+            {
+                if (!await UiDispatcher.InvokeAsync(() =>
+                {
+                    if (_disposed || _portalCapture is not null || _currentState != ScreenshotState.Idle)
+                        return false;
+
+                    _portalCapture = capture;
+                    SetState(ScreenshotState.Capturing);
+                    return true;
+                }))
+                    return null;
+
+                if (timeoutSeconds.HasValue)
+                    capture.CancelAfter(timeout);
+
+                if (reason is not null)
+                {
+                    var confirmation = await _plugin.Interaction.RequestAsync(new InteractionRequest
+                    {
+                        Source = "VPetLLM",
+                        Title = "VPetLLM",
+                        Message = reason,
+                        AllowRemote = false,
+                        Timeout = timeout
+                    }, capture.Token);
+                    if (!confirmation.Confirmed)
+                        return null;
+                }
+
+                return await ScreenCapture.CaptureDesktopPortalAsync(capture.Token);
+            }
+            catch (OperationCanceledException) when (capture.IsCancellationRequested)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"ScreenshotService: 抓图失败: {ex.Message}");
+                ErrorOccurred?.Invoke(this, $"启动截图失败: {ex.Message}");
+                return null;
+            }
+            finally
+            {
+                await UiDispatcher.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(_portalCapture, capture))
+                    {
+                        _portalCapture = null;
+                        if (_currentState == ScreenshotState.Capturing)
+                            SetState(ScreenshotState.Idle);
+                    }
+                });
+            }
+        }
+#endif
+
         /// <inheritdoc/>
         public void StartCapture()
         {
@@ -231,7 +322,7 @@ namespace VPetLLM.Services
                     return;
                 }
 
-                await Application.Current.Dispatcher.InvokeAsync(() => OnCaptureCompleted(this, data));
+                await UiDispatcher.InvokeAsync(() => OnCaptureCompleted(this, data));
             });
         }
 
@@ -285,12 +376,18 @@ namespace VPetLLM.Services
             try
             {
                 Logger.Log("Canceling screenshot capture...");
-                if (_captureWindow is not null)
+                UiDispatcher.Invoke(() =>
                 {
-                    _captureWindow.Close();
-                    _captureWindow = null;
-                }
-                SetState(ScreenshotState.Idle);
+#if VPET_AVALONIA
+                    _portalCapture?.Cancel();
+#endif
+                    if (_captureWindow is not null)
+                    {
+                        _captureWindow.Close();
+                        _captureWindow = null;
+                    }
+                    SetState(ScreenshotState.Idle);
+                });
             }
             catch (Exception ex)
             {
@@ -321,7 +418,7 @@ namespace VPetLLM.Services
                             var analysis = await _analyzer.AnalyzeAsync(imageData);
                             var text = analysis.Success ? analysis.Text : "";
 
-                            Application.Current.Dispatcher.Invoke(() =>
+                            UiDispatcher.Invoke(() =>
                             {
                                 if (analysis.Success)
                                 {
@@ -337,7 +434,7 @@ namespace VPetLLM.Services
                         }
                         catch (Exception ex)
                         {
-                            Application.Current.Dispatcher.Invoke(() =>
+                            UiDispatcher.Invoke(() =>
                             {
                                 ErrorOccurred?.Invoke(this, $"OCR 处理失败: {ex.Message}");
                                 SetState(ScreenshotState.Idle);
@@ -426,7 +523,7 @@ namespace VPetLLM.Services
                     ? MessageCombiner.Combine(result.ImageDescription, userQuestion)
                     : "";
 
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     PreprocessingCompleted?.Invoke(this, new PreprocessingCompletedEventArgs
                     {
@@ -454,7 +551,7 @@ namespace VPetLLM.Services
 
                 var errorResult = PreprocessingResult.CreateFailure($"前置处理异常: {ex.Message}");
 
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     PreprocessingCompleted?.Invoke(this, new PreprocessingCompletedEventArgs
                     {
@@ -521,18 +618,20 @@ namespace VPetLLM.Services
             if (_disposed) return;
             _disposed = true;
 
-            _screenshotHotkey?.Dispose();
-            _screenshotHotkey = null;
-
-            if (_captureWindow is not null)
+            UiDispatcher.Invoke(() =>
             {
-                try
+                _screenshotHotkey?.Dispose();
+                _screenshotHotkey = null;
+#if VPET_AVALONIA
+                _portalCapture?.Cancel();
+#endif
+                if (_captureWindow is not null)
                 {
-                    _captureWindow.Close();
+                    try { _captureWindow.Close(); }
+                    catch { }
+                    _captureWindow = null;
                 }
-                catch { }
-                _captureWindow = null;
-            }
+            });
 
             _currentImage = null;
             Logger.Log("ScreenshotService disposed");

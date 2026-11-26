@@ -331,7 +331,7 @@ namespace VPetLLM.Handlers.UI
 
                 // 通过现有的聊天系统处理触摸交互
                 // 这样可以保持对话上下文的连续性
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await VPetLLM.UiDispatcher.InvokeAsync(() =>
                 {
                     _plugin.TalkBox.Responded(touchPrompt);
                 });

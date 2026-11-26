@@ -1,5 +1,9 @@
+#if VPET_AVALONIA
+using Avalonia.Threading;
+#else
 using System.Windows;
 using System.Windows.Threading;
+#endif
 using VPetLLMUtils = VPetLLM.Utils.System;
 
 namespace VPetLLM.Utils.Plugin
@@ -57,6 +61,17 @@ namespace VPetLLM.Utils.Plugin
         /// </summary>
         private static bool WaitWithoutFreezingUi(Task work, int timeoutMs)
         {
+#if VPET_AVALONIA
+            var dispatcher = Dispatcher.UIThread;
+            var completion = Task.WhenAny(work, Task.Delay(timeoutMs));
+            if (!dispatcher.CheckAccess() || completion.IsCompleted)
+                return completion.GetAwaiter().GetResult() == work;
+
+            var frame = new DispatcherFrame();
+            _ = completion.ContinueWith(_ => dispatcher.Post(() => frame.Continue = false), TaskScheduler.Default);
+            dispatcher.PushFrame(frame);
+            return completion.IsCompletedSuccessfully && completion.Result == work;
+#else
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher is null || !dispatcher.CheckAccess())
                 return work.Wait(timeoutMs);
@@ -77,6 +92,7 @@ namespace VPetLLM.Utils.Plugin
             try { Dispatcher.PushFrame(frame); }
             finally { timer.Stop(); }
             return work.IsCompleted;
+#endif
         }
 
         private static bool Report(string pluginName, string stage, Task work, bool finished)

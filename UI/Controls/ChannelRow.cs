@@ -1,6 +1,12 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+#if VPET_AVALONIA
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Brush = Avalonia.Media.IBrush;
+#else
 using System.Windows.Media;
+#endif
 using VPetLLM.Core.Routing;
 
 namespace VPetLLM.UI.Controls
@@ -75,7 +81,11 @@ namespace VPetLLM.UI.Controls
         public string StatusText => Node.Enabled ? _t("Status.Enabled", "已启用") : _t("Status.Disabled", "已禁用");
         public Brush StatusForeground => BrushOf(Node.Enabled ? "#107C10" : "#D13438");
         public Brush StatusBackground => BrushOf(Node.Enabled ? "#E7F4E7" : "#FBEAEA");
+#if VPET_AVALONIA
+        public string ToggleGlyph => "\uF126"; // Remix Icon shut-down-line
+#else
         public string ToggleGlyph => ""; // Power
+#endif
         public Brush ToggleBrush => BrushOf(Node.Enabled ? "#D13438" : "#107C10");
         public string ToggleTip => Node.Enabled ? _t("Action.Disable", "停用") : _t("Action.Enable", "启用");
 
@@ -226,7 +236,11 @@ namespace VPetLLM.UI.Controls
             _ => n.ToString()
         };
 
+#if VPET_AVALONIA
+        private static readonly Dictionary<string, ImmutableSolidColorBrush> BrushCache = new();
+#else
         private static readonly Dictionary<string, SolidColorBrush> BrushCache = new();
+#endif
 
         private static Brush BrushOf(string hex)
         {
@@ -234,8 +248,12 @@ namespace VPetLLM.UI.Controls
             {
                 if (!BrushCache.TryGetValue(hex, out var brush))
                 {
+#if VPET_AVALONIA
+                    brush = new ImmutableSolidColorBrush(Color.Parse(hex));
+#else
                     brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
                     brush.Freeze();
+#endif
                     BrushCache[hex] = brush;
                 }
                 return brush;

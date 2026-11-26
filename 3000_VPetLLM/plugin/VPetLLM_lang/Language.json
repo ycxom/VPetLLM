@@ -5290,6 +5290,42 @@
       "zh-hant": "升級到 {0}",
       "jp": "{0} にアップグレード"
     },
+    "ManualUpgrade": {
+      "en": "View upgrade instructions",
+      "zh-hans": "查看升级说明",
+      "zh-hant": "查看升級說明",
+      "jp": "アップグレード手順を表示"
+    },
+    "ManualInstall": {
+      "en": "View installation instructions",
+      "zh-hans": "查看安装说明",
+      "zh-hant": "查看安裝說明",
+      "jp": "インストール手順を表示"
+    },
+    "ManualInstallPlan": {
+      "en": "Install Ollama using the official instructions, then return here, click Refresh, and deploy a model.",
+      "zh-hans": "请按官方说明安装 Ollama，完成后回到这里点刷新，再一键部署模型。",
+      "zh-hant": "請依官方說明安裝 Ollama，完成後回到這裡按重新整理，再一鍵部署模型。",
+      "jp": "公式手順に従って Ollama をインストールし、この画面に戻って更新してからモデルをデプロイしてください。"
+    },
+    "ErrorManualInstall": {
+      "en": "Open the Deploy tab for Ollama installation instructions, then click Refresh after installing.",
+      "zh-hans": "请先到“部署”页查看 Ollama 安装说明，安装后再点刷新。",
+      "zh-hant": "請先到「部署」頁查看 Ollama 安裝說明，安裝後再按重新整理。",
+      "jp": "「デプロイ」タブで Ollama のインストール手順を確認し、インストール後に更新してください。"
+    },
+    "ErrorStartUnix": {
+      "en": "Ollama failed to start. Follow the official instructions to start it manually, then click Refresh.",
+      "zh-hans": "Ollama 启动失败。请按官方说明手动启动 Ollama，再点刷新。",
+      "zh-hant": "Ollama 啟動失敗。請依官方說明手動啟動 Ollama，再按重新整理。",
+      "jp": "Ollama を起動できませんでした。公式手順に従って手動で起動し、更新してください。"
+    },
+    "ErrorOpenSetupInstructions": {
+      "en": "Open {0} in your browser for Ollama installation or upgrade instructions.",
+      "zh-hans": "请在浏览器中打开 {0} 查看 Ollama 安装或升级说明。",
+      "zh-hant": "請在瀏覽器中開啟 {0} 查看 Ollama 安裝或升級說明。",
+      "jp": "ブラウザーで {0} を開き、Ollama のインストールまたはアップグレード手順を確認してください。"
+    },
     "Checking": {
       "en": "Checking…",
       "zh-hans": "正在检查…",

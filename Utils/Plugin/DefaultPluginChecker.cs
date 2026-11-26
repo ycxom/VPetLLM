@@ -1,5 +1,5 @@
-using System.Windows;
 using VPetLLM.Utils.Localization;
+using VPet_Simulator.Windows.Interface;
 
 namespace VPetLLM.Utils.Plugin
 {
@@ -110,7 +110,7 @@ namespace VPetLLM.Utils.Plugin
         {
             try
             {
-                var cGPTConfig = _plugin.MW?.Set?["CGPT"];
+                var cGPTConfig = ((IMainWindow?)_plugin.MW)?.Set?["CGPT"];
                 if (cGPTConfig is null) return false;
 
                 var typeValue = cGPTConfig[(LinePutScript.gstr)"type"] as string;
@@ -131,7 +131,7 @@ namespace VPetLLM.Utils.Plugin
             {
                 // 方法1：直接从配置中读取DIY设置值（最可靠）
                 // 这避免了依赖TalkAPIIndex可能未正确更新的问题
-                var cGPTConfig = _plugin.MW?.Set?["CGPT"];
+                var cGPTConfig = ((IMainWindow?)_plugin.MW)?.Set?["CGPT"];
                 if (cGPTConfig is not null)
                 {
                     var diyValue = cGPTConfig[(LinePutScript.gstr)"DIY"] as string;
@@ -168,14 +168,13 @@ namespace VPetLLM.Utils.Plugin
         {
             try
             {
-                if (_plugin?.SettingWindow is not null)
+                if (_plugin.SettingWindow is { } window)
                 {
-                    _plugin.SettingWindow.Dispatcher.Invoke(() =>
+                    window.Dispatcher.Invoke(() =>
                     {
-                        var window = _plugin.SettingWindow as Window;
-                        if (window is not null && window.IsLoaded)
+                        if (window.IsLoaded)
                         {
-                            window.Title = _plugin.SettingWindow.WindowTitle;
+                            window.Title = window.WindowTitle;
                             Logger.Log($"窗口标题已更新: {window.Title}");
                         }
                     });

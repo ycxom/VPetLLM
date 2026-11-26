@@ -2,11 +2,20 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+#endif
 using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.UI.Windows
@@ -14,12 +23,20 @@ namespace VPetLLM.UI.Windows
     public sealed record OllamaCatalogRow(OllamaModelInfo Model, string Name, string Size, OllamaFit Fit, string Badge, string Description, string ActionText, bool CanAct, bool Installed, string StateText, int Rank)
     {
         public string Initial => Name[..1].ToUpperInvariant();
+#if VPET_AVALONIA
+        public bool IsSlow => Fit == OllamaFit.Slow;
+        public bool IsTooLarge => Fit == OllamaFit.TooLarge;
+#endif
         public bool Highlighted => Rank < 0;
     }
 
     public sealed record OllamaLocalRow(string Name, long SizeBytes, string Size, OllamaFit Fit, string Badge, string Series, string UseText, bool CanUse, bool IsChat, bool Highlighted)
     {
         public string Initial => Name[..1].ToUpperInvariant();
+#if VPET_AVALONIA
+        public bool IsSlow => Fit == OllamaFit.Slow;
+        public bool IsTooLarge => Fit == OllamaFit.TooLarge;
+#endif
     }
 
     public sealed record OllamaRowAction(string Text, bool Enabled, bool Installed);
@@ -59,6 +76,10 @@ namespace VPetLLM.UI.Windows
         public string Name => Model.Name;
         public string Description => Model.Description;
         public string Initial => Name[..1].ToUpperInvariant();
+#if VPET_AVALONIA
+        public bool IsSlow => Fit == OllamaFit.Slow;
+        public bool IsTooLarge => Fit == OllamaFit.TooLarge;
+#endif
         public string Series { get; }
         public string CapabilityText { get; }
         public string Pulls => Model.Pulls.Length > 0 ? Model.Pulls : "—";
@@ -106,6 +127,10 @@ namespace VPetLLM.UI.Windows
             Raise(nameof(Selected));
             Raise(nameof(SizeText));
             Raise(nameof(Fit));
+#if VPET_AVALONIA
+            Raise(nameof(IsSlow));
+            Raise(nameof(IsTooLarge));
+#endif
             Raise(nameof(FitText));
             RefreshAction();
         }
@@ -139,7 +164,10 @@ namespace VPetLLM.UI.Windows
         private readonly OllamaModelInfo _recommended;
         private readonly CancellationTokenSource _lifetime = new();
         private readonly Stopwatch _speedClock = new();
-        private readonly Func<string, MessageBoxImage, bool> _confirm;
+#if VPET_AVALONIA
+        private enum MessageBoxImage { Warning, Question }
+#endif
+        private readonly Func<string, MessageBoxImage, Task<bool>> _confirm;
         private readonly LocalProxyDetector _proxyDetector;
         private readonly Action? _saveSettings;
         private bool _loadingContext;
@@ -205,8 +233,15 @@ namespace VPetLLM.UI.Windows
             }
 
             _instance = new winOllamaManager(settings, OllamaManagerService.Create(settings, url), currentModel, onChosen,
-                saveSettings: settings.Save) { Owner = owner };
+                saveSettings: settings.Save);
+#if VPET_AVALONIA
+            _instance.FitWorkArea(owner);
+            if (owner != null) _instance.Show(owner);
+            else _instance.Show();
+#else
+            _instance.Owner = owner;
             _instance.Show();
+#endif
         }
 
         /// <summary>快速滚动时划过去的行不发请求，停够这么久才查体积。</summary>
@@ -218,8 +253,21 @@ namespace VPetLLM.UI.Windows
         /// <summary>平均速度低于它就提示，剩下的量一段时间内就能下完时不提示。</summary>
         public long SlowBytesPerSecond { get; set; } = 512 * 1024;
 
+#if VPET_AVALONIA
+        public static readonly StyledProperty<int> CardGridColumnsProperty =
+            AvaloniaProperty.Register<winOllamaManager, int>(nameof(CardGridColumns), 1);
+
+        private void FitWorkArea(Window? owner)
+        {
+            var screen = owner == null ? Screens.Primary : owner.Screens.ScreenFromWindow(owner) ?? Screens.Primary;
+            if (screen == null) return;
+            Width = Math.Min(Width, screen.WorkingArea.Width / screen.Scaling);
+            Height = Math.Min(Height, screen.WorkingArea.Height / screen.Scaling);
+        }
+#else
         public static readonly DependencyProperty CardGridColumnsProperty =
             DependencyProperty.Register(nameof(CardGridColumns), typeof(int), typeof(winOllamaManager), new PropertyMetadata(1));
+#endif
 
         /// <summary>推荐页和我的模型的列数，两页一样宽，共用一个值。</summary>
         public int CardGridColumns
@@ -228,28 +276,50 @@ namespace VPetLLM.UI.Windows
             set => SetValue(CardGridColumnsProperty, value);
         }
 
+#if VPET_AVALONIA
+        // Avalonia requires a public parameterless constructor to compile the XAML root.
+        // The live manager needs the calling panel's settings and model-selection callback.
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public winOllamaManager() => throw new InvalidOperationException("Open the manager with its settings and model-selection callback.");
+#endif
+
         /// <param name="confirm">升级、删除前的确认，返回 true 才继续。不传时弹系统确认框。</param>
         public winOllamaManager(Setting settings, OllamaManagerService service, string? currentModel, Func<string, string, bool> onChosen,
-            Func<string, MessageBoxImage, bool>? confirm = null, OllamaLibrary? library = null, OllamaHardware? hardware = null,
+#if VPET_AVALONIA
+            Func<string, Task<bool>>? confirm = null,
+#else
+            Func<string, MessageBoxImage, bool>? confirm = null,
+#endif
+            OllamaLibrary? library = null, OllamaHardware? hardware = null,
             LocalProxyDetector? proxyDetector = null, Action? saveSettings = null)
         {
             InitializeComponent();
             // 小屏幕上窗口不能比屏幕还大
+#if !VPET_AVALONIA
             Width = Math.Min(Width, SystemParameters.WorkArea.Width);
             Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+#endif
             _settings = settings;
             _library = library ?? OllamaLibrary.Shared;
             _hardware = hardware ?? OllamaHardware.Detect();
             _service = service;
             _currentModel = currentModel?.Trim() ?? "";
             _onChosen = onChosen;
-            _confirm = confirm ?? ((text, image) => MessageBox.Show(this, text, Title, MessageBoxButton.YesNo, image) == MessageBoxResult.Yes);
+#if VPET_AVALONIA
+            _confirm = (text, _) => confirm?.Invoke(text) ?? NativeSettingsConfirm.ShowAsync(this, text, Title ?? "");
+#else
+            _confirm = (text, image) => Task.FromResult(confirm?.Invoke(text, image)
+                ?? MessageBox.Show(this, text, Title, MessageBoxButton.YesNo, image) == MessageBoxResult.Yes);
+#endif
             _recommended = OllamaModelCatalog.Recommend(_hardware);
             _proxyDetector = proxyDetector ?? new LocalProxyDetector();
             _service.UseDownloadProxy(_downloadProxy);
             // 不传就只改内存里的设置：测试不能碰真实的 settings.db
             _saveSettings = saveSettings;
             LoadContext();
+#if VPET_AVALONIA
+            Tabs.SelectionChanged += Tabs_SelectionChanged;
+#endif
             Loaded += Window_Loaded;
         }
 
@@ -293,7 +363,7 @@ namespace VPetLLM.UI.Windows
                 }
                 Cb_Context.Items.Add(new ComboBoxItem { Content = T("ContextCustom", "自定义…"), Tag = CustomContextTag });
                 Cb_Context.SelectedItem = Cb_Context.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == current);
-                Panel_ContextCustom.Visibility = Visibility.Collapsed;
+                Panel_ContextCustom.SetShown(false);
             }
             finally
             {
@@ -310,13 +380,13 @@ namespace VPetLLM.UI.Windows
                 // 只展开输入框，点了「应用」才算数
                 var current = _settings.Ollama.GetContextLength(_service.Url);
                 Tb_ContextCustom.Text = (current > 0 ? current : ContextChoices[0]).ToString();
-                Panel_ContextCustom.Visibility = Visibility.Visible;
+                Panel_ContextCustom.SetShown(true);
                 Tb_ContextCustom.Focus();
                 Tb_ContextCustom.SelectAll();
                 ShowContextHint(string.Format(T("ContextCustomHint", "填 {0}～{1} 之间的整数，然后点「应用」。"), MinContextLength, MaxContextLength), warn: false);
                 return;
             }
-            Panel_ContextCustom.Visibility = Visibility.Collapsed;
+            Panel_ContextCustom.SetShown(false);
             ApplyContext(tokens);
         }
 
@@ -331,7 +401,7 @@ namespace VPetLLM.UI.Windows
 
         private void ApplyCustomContext()
         {
-            var raw = Tb_ContextCustom.Text.Trim().Replace(",", "").Replace("，", "");
+            var raw = (Tb_ContextCustom.Text ?? "").Trim().Replace(",", "").Replace("，", "");
             if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var tokens) ||
                 tokens < MinContextLength || tokens > MaxContextLength)
             {
@@ -372,7 +442,7 @@ namespace VPetLLM.UI.Windows
             if (tokens <= 0)
             {
                 text = T("ContextDefaultWarning", "Ollama 默认通常只有 4096，装不下桌宠的角色设定和插件说明，对话时会报“上下文装不下”。建议选 8192。");
-                Tb_ContextState.Foreground = (Brush)FindResource("WarningBrush");
+                Tb_ContextState.Foreground = (Brush)this.FindResource("WarningBrush");
             }
             else
             {
@@ -388,7 +458,7 @@ namespace VPetLLM.UI.Windows
 
         private void ShowContextHint(string text, bool warn)
         {
-            Tb_ContextState.Foreground = (Brush)FindResource(warn ? "WarningBrush" : "SecondaryTextBrush");
+            Tb_ContextState.Foreground = (Brush)this.FindResource(warn ? "WarningBrush" : "SecondaryTextBrush");
             Tb_ContextState.Text = text;
         }
 
@@ -461,12 +531,14 @@ namespace VPetLLM.UI.Windows
             var local = _service.IsLocal;
             var running = status?.IsRunning == true;
             var installed = status?.Installation is not null;
-            var upgrade = installed && status!.IsUpgradeAvailable(_latest);
+            var upgrade = local && installed && status!.IsUpgradeAvailable(_latest);
+            var missing = local && status is { Installation: null, IsRunning: false };
+            var automaticSetup = OllamaInstaller.SupportsAutomaticSetup;
             // 已经能用时不再给部署按钮，否则会把用户自己选的模型换掉
             var ready = running && _models.Any(m => m.Name == _currentModel);
 
             Tb_State.Text = status is null ? T("Checking", "正在检查…") : DescribeState(status);
-            Tb_State.Foreground = (Brush)FindResource(running ? "SuccessBrush" : "PrimaryTextBrush");
+            Tb_State.Foreground = (Brush)this.FindResource(running ? "SuccessBrush" : "PrimaryTextBrush");
             Tb_Version.Text = DescribeVersions(status);
             Tb_Plan.Text = status is null ? ""
                 : ready ? string.Format(T("Ready", "已经部署好了，正在使用 {0}。"), _currentModel)
@@ -477,18 +549,22 @@ namespace VPetLLM.UI.Windows
             Tb_SlowWarning.Text = fit == OllamaFit.TooLarge
                 ? T("TooWeakWarning", "这台电脑的内存不够运行本地模型，下载了也可能跑不起来。建议改用免费渠道或 API Key。")
                 : T("SlowWarning", "这台电脑配置偏低，本地模型回复可能比较慢。想要流畅体验可以改用免费渠道或 API Key。");
-            Tb_SlowWarning.Visibility = fit is OllamaFit.Slow or OllamaFit.TooLarge ? Visibility.Visible : Visibility.Collapsed;
+            Tb_SlowWarning.SetShown(fit is OllamaFit.Slow or OllamaFit.TooLarge);
 
-            Btn_Deploy.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+            Btn_Deploy.SetShown(!ready && (automaticSetup || !missing));
             Btn_Deploy.IsEnabled = !busy && status is not null && (local || running);
             Btn_Refresh.IsEnabled = !busy;
             Btn_Start.IsEnabled = !busy;
-            Btn_Start.Visibility = local && installed && !running ? Visibility.Visible : Visibility.Collapsed;
+            Btn_Start.SetShown(local && installed && !running);
             Btn_Install.IsEnabled = !busy;
-            Btn_Install.Visibility = (local && status is { Installation: null, IsRunning: false }) || upgrade ? Visibility.Visible : Visibility.Collapsed;
-            Btn_Install.Content = upgrade
-                ? string.Format(T("Upgrade", "升级到 {0}"), _latest)
-                : string.Format(T("Install", "只安装 Ollama（{0}）"), SetupSize);
+            Btn_Install.SetShown(missing || upgrade);
+            Btn_Install.Content = (automaticSetup, upgrade) switch
+            {
+                (true, true) => string.Format(T("Upgrade", "升级到 {0}"), _latest),
+                (true, false) => string.Format(T("Install", "只安装 Ollama（{0}）"), SetupSize),
+                (false, true) => T("ManualUpgrade", "查看升级说明"),
+                _ => T("ManualInstall", "查看安装说明")
+            };
 
             Items_Catalog.IsEnabled = !busy;
             Items_Local.IsEnabled = !busy;
@@ -528,14 +604,14 @@ namespace VPetLLM.UI.Windows
             {
                 apply();
                 ShowCatalog();
-                Scroll_Catalog.ScrollToTop();
+                ScrollCardsToTop(Scroll_Catalog);
             });
 
             // 每组的数字不算本组的条件
             var byFit = rows.Where(r => !_catalogDownloaded || r.Installed).ToList();
             var byState = rows.Where(r => fit is null || r.Fit == fit).ToList();
 
-            Panel_CatalogFit.Visibility = Hardware is null ? Visibility.Collapsed : Visibility.Visible;
+            Panel_CatalogFit.SetShown(Hardware is not null);
             Items_CatalogFitChips.ItemsSource = FitChips(byFit.Select(r => r.Fit).ToList(), fit, Chip, f => _catalogFit = f);
             Items_CatalogStateChips.ItemsSource = new[]
             {
@@ -561,13 +637,13 @@ namespace VPetLLM.UI.Windows
         {
             var rows = _models.Select(BuildLocalRow).OrderByDescending(r => r.Highlighted).ToList();
             var fit = Hardware is null ? null : _localFit;
-            var keyword = Tb_LocalSearch.Text.Trim();
+            var keyword = (Tb_LocalSearch.Text ?? "").Trim();
 
             OllamaFilterChip Chip(string text, int count, bool selected, Action apply) => new(text, count, selected, () =>
             {
                 apply();
                 ShowLocal();
-                Scroll_Local.ScrollToTop();
+                ScrollCardsToTop(Scroll_Local);
             });
 
             // 每组的数字不算本组的条件
@@ -575,7 +651,7 @@ namespace VPetLLM.UI.Windows
             var byFit = searched.Where(r => _localChat is null || r.IsChat == _localChat).ToList();
             var byPurpose = searched.Where(r => fit is null || r.Fit == fit).ToList();
 
-            Panel_LocalFit.Visibility = Hardware is null ? Visibility.Collapsed : Visibility.Visible;
+            Panel_LocalFit.SetShown(Hardware is not null);
             Items_LocalFitChips.ItemsSource = FitChips(byFit.Select(r => r.Fit).ToList(), fit, Chip, f => _localFit = f);
             Items_LocalPurposeChips.ItemsSource = new[]
             {
@@ -596,7 +672,7 @@ namespace VPetLLM.UI.Windows
         private void LocalSearch_TextChanged(object sender, TextChangedEventArgs e)
         {
             ShowLocal();
-            Scroll_Local.ScrollToTop();
+            ScrollCardsToTop(Scroll_Local);
         }
 
         private void LocalReset_Click(object sender, RoutedEventArgs e)
@@ -605,7 +681,7 @@ namespace VPetLLM.UI.Windows
             _localChat = null;
             Tb_LocalSearch.Clear();
             ShowLocal();
-            Scroll_Local.ScrollToTop();
+            ScrollCardsToTop(Scroll_Local);
         }
 
         private void CardScroll_SizeChanged(object sender, SizeChangedEventArgs e) => CardGridColumns = CardColumns(e.NewSize.Width);
@@ -615,7 +691,7 @@ namespace VPetLLM.UI.Windows
             _catalogFit = null;
             _catalogDownloaded = false;
             ShowCatalog();
-            Scroll_Catalog.ScrollToTop();
+            ScrollCardsToTop(Scroll_Catalog);
         }
 
         private OllamaRowAction DescribeAction(string model)
@@ -664,6 +740,8 @@ namespace VPetLLM.UI.Windows
         private string DescribePlan(OllamaStatus status)
         {
             if (!status.IsLocal && !status.IsRunning) return "";
+            if (!OllamaInstaller.SupportsAutomaticSetup && status is { IsRunning: false, Installation: null })
+                return T("ManualInstallPlan", "请按官方说明安装 Ollama，完成后回到这里点刷新，再一键部署模型。");
 
             var steps = new List<string>();
             if (!status.IsRunning)
@@ -734,9 +812,13 @@ namespace VPetLLM.UI.Windows
                 OllamaFailure.DiskSpace => string.Format(T("ErrorDisk", "磁盘空间不足：需要 {0}，只剩 {1}。"), FormatSize(failure.Required), FormatSize(failure.Available)),
                 OllamaFailure.Signature => T("ErrorSignature", "安装包没有通过校验，不是 Ollama 官方签名的文件，已经删除。请重试，或到 ollama.com 手动下载。"),
                 OllamaFailure.Setup => string.Format(T("ErrorSetup", "安装失败（{0}）。可以重试，或到 ollama.com 手动下载安装。"), failure.Message),
+                OllamaFailure.ManualSetup or OllamaFailure.NotInstalled when !OllamaInstaller.SupportsAutomaticSetup
+                    => T("ErrorManualInstall", "请先到“部署”页查看 Ollama 安装说明，安装后再点刷新。"),
                 OllamaFailure.NotInstalled => T("ErrorNotInstalled", "还没有安装 Ollama，请先到“部署”页点一键部署。"),
                 OllamaFailure.ServerStart when !_service.IsLocal
                     => string.Format(T("StateRemoteDown", "连不上 {0}。这个地址不在本机，安装和启动要到那台电脑上操作。"), _service.Url),
+                OllamaFailure.ServerStart when !OllamaInstaller.SupportsAutomaticSetup
+                    => T("ErrorStartUnix", "Ollama 启动失败。请按官方说明手动启动 Ollama，再点刷新。"),
                 OllamaFailure.ServerStart => T("ErrorStart", "Ollama 启动失败。可以从开始菜单手动打开 Ollama，再点刷新。"),
                 _ when failure.Message.Contains("newer version", StringComparison.OrdinalIgnoreCase)
                     => T("ErrorOutdated", "这个模型需要更新版本的 Ollama，请到“部署”页升级。"),
@@ -754,8 +836,8 @@ namespace VPetLLM.UI.Windows
         private void ShowStatus(string? text, bool? ok)
         {
             Tb_Status.Text = text ?? "";
-            Tb_Status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
-            Tb_Status.Foreground = (Brush)FindResource(ok switch
+            Tb_Status.SetShown(!string.IsNullOrEmpty(text));
+            Tb_Status.Foreground = (Brush)this.FindResource(ok switch
             {
                 true => "SuccessBrush",
                 false => "ErrorBrush",
@@ -766,7 +848,7 @@ namespace VPetLLM.UI.Windows
         /// <summary>同一时间只跑一个操作：装、拉、删互相之间都会打架。</summary>
         private async Task RunAsync(string title, Func<IProgress<OllamaTaskProgress>, CancellationToken, Task> work)
         {
-            if (_running is not null) return;
+            if (_running is not null || _lifetime.IsCancellationRequested) return;
 
             using var running = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _running = running;
@@ -779,14 +861,18 @@ namespace VPetLLM.UI.Windows
             Tb_TaskDetail.Text = "";
             Bar_Task.IsIndeterminate = true;
             Btn_Cancel.IsEnabled = true;
-            Panel_Progress.Visibility = Visibility.Visible;
+            Panel_Progress.SetShown(true);
             ApplyState();
 
             _lastProgress = null;
             _slowDismissed = false;
             ResetSlowWindow(null, 0);
             // 进度只在收到数据时才报，完全卡住时靠它发现
+#if VPET_AVALONIA
+            var slowTimer = new DispatcherTimer(DispatcherPriority.Background)
+#else
             var slowTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+#endif
             {
                 Interval = TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(1).Ticks, Math.Max(SlowPeriod.Ticks / 4, 1)))
             };
@@ -811,8 +897,8 @@ namespace VPetLLM.UI.Windows
                 _running = null;
                 slowTimer.Stop();
                 _proxyScan?.Cancel();
-                Panel_Slow.Visibility = Visibility.Collapsed;
-                Panel_Progress.Visibility = Visibility.Collapsed;
+                Panel_Slow.SetShown(false);
+                Panel_Progress.SetShown(false);
             }
 
             if (!_lifetime.IsCancellationRequested) await RefreshAsync();
@@ -827,7 +913,7 @@ namespace VPetLLM.UI.Windows
             if (progress.Phase != _slowPhase || progress.Completed < _slowStartBytes)
             {
                 ResetSlowWindow(progress.Phase, progress.Completed);
-                if (!IsSlowWatched(progress.Phase)) Panel_Slow.Visibility = Visibility.Collapsed;
+                if (!IsSlowWatched(progress.Phase)) Panel_Slow.SetShown(false);
             }
 
             Tb_TaskTitle.Text = DescribePhase(progress.Phase);
@@ -865,15 +951,16 @@ namespace VPetLLM.UI.Windows
         }
 
         /// <summary>明显带不动的模型先问一句，下完几个 GB 才发现跑不起来太亏了。</summary>
-        private bool ConfirmFit(string model, long size)
+        private async Task<bool> ConfirmFitAsync(string model, long size)
             => OllamaModelCatalog.Assess(size, Hardware) != OllamaFit.TooLarge
-               || _confirm(string.Format(T("TooLargeConfirm", "{0} 大约 {1}，这台电脑的内存和显存放不下，下载了也可能跑不起来。还要继续吗？"), model, FormatSize(size)), MessageBoxImage.Warning);
+               || await _confirm(string.Format(T("TooLargeConfirm", "{0} 大约 {1}，这台电脑的内存和显存放不下，下载了也可能跑不起来。还要继续吗？"), model, FormatSize(size)), MessageBoxImage.Warning);
 
         private Task PullAsync(string model, long size) => RunAsync(T("Preparing", "正在准备…"), async (progress, token) =>
         {
             // 手填的名字不知道体积。查到了磁盘检查和配置判断才有依据，查不到也照样下载
             if (size <= 0) size = await _library.GetSizeAsync(model, token) ?? 0;
-            if (!ConfirmFit(model, size)) return;
+            if (!await ConfirmFitAsync(model, size)) return;
+            token.ThrowIfCancellationRequested();
 
             await _service.EnsureRunningAsync(progress, token);
             await _service.PullModelAsync(model, size, progress, token);
@@ -884,7 +971,7 @@ namespace VPetLLM.UI.Windows
 
         private async void Deploy_Click(object sender, RoutedEventArgs e)
         {
-            if (!_models.Any(m => m.IsChatModel) && !ConfirmFit(_recommended.Name, _recommended.SizeBytes)) return;
+            if (!_models.Any(m => m.IsChatModel) && !await ConfirmFitAsync(_recommended.Name, _recommended.SizeBytes)) return;
 
             await RunAsync(T("Preparing", "正在准备…"), async (progress, token) =>
                 Choose(await _service.DeployAsync(_recommended, progress, token)));
@@ -892,8 +979,26 @@ namespace VPetLLM.UI.Windows
 
         private async void Install_Click(object sender, RoutedEventArgs e)
         {
+            if (!_service.IsLocal) return;
+            if (!OllamaInstaller.SupportsAutomaticSetup)
+            {
+                var url = OperatingSystem.IsMacOS() && _status?.Installation is not null
+                    ? "https://docs.ollama.com/faq#how-can-i-upgrade-ollama"
+                    : OllamaInstaller.SetupInstructionsUrl;
+                try
+                {
+                    using var browser = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                }
+                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+                {
+                    Logger.Log($"打开 Ollama 安装说明失败: {ex.Message}");
+                    ShowStatus(string.Format(T("ErrorOpenSetupInstructions", "请在浏览器中打开 {0} 查看 Ollama 安装或升级说明。"), url), false);
+                }
+                return;
+            }
+
             if (_status?.Installation is not null
-                && !_confirm(T("UpgradeConfirm", "升级时 Ollama 会先关闭，正在进行的聊天会中断。现在升级吗？"), MessageBoxImage.Question))
+                && !await _confirm(T("UpgradeConfirm", "升级时 Ollama 会先关闭，正在进行的聊天会中断。现在升级吗？"), MessageBoxImage.Question))
                 return;
 
             await RunAsync(T("Preparing", "正在准备…"), async (progress, token) =>
@@ -947,7 +1052,7 @@ namespace VPetLLM.UI.Windows
             if (perSecond >= SlowBytesPerSecond || remaining <= SlowBytesPerSecond * SlowPeriod.TotalSeconds)
             {
                 // 正在填代理时不收，免得字打到一半框没了
-                if (!Panel_Slow.IsKeyboardFocusWithin) Panel_Slow.Visibility = Visibility.Collapsed;
+                if (!Panel_Slow.IsKeyboardFocusWithin) Panel_Slow.SetShown(false);
                 return;
             }
 
@@ -955,14 +1060,14 @@ namespace VPetLLM.UI.Windows
             Tb_SlowHint.Text = setup
                 ? string.Format(T("SlowSetup", "安装包下载很慢（{0}）。有代理的话可以填在这里，改经代理从 GitHub 下载，已下载的部分不会丢。"), FormatSpeed(perSecond))
                 : string.Format(T("SlowPull", "模型下载很慢（{0}）。可以断开重连：Ollama 会留着已下载的部分，重新建立下载连接，速度通常能恢复。"), FormatSpeed(perSecond));
-            if (Panel_Slow.Visibility == Visibility.Visible) return;
+            if (Panel_Slow.IsShown()) return;
 
-            Panel_Proxy.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
-            Btn_UseProxy.Visibility = setup ? Visibility.Visible : Visibility.Collapsed;
-            Btn_Reconnect.Visibility = setup ? Visibility.Collapsed : Visibility.Visible;
-            Tb_ProxyFound.Visibility = Visibility.Collapsed;
+            Panel_Proxy.SetShown(setup);
+            Btn_UseProxy.SetShown(setup);
+            Btn_Reconnect.SetShown(!setup);
+            Tb_ProxyFound.SetShown(false);
             if (setup && string.IsNullOrWhiteSpace(Tb_Proxy.Text)) Tb_Proxy.Text = DefaultProxyText();
-            Panel_Slow.Visibility = Visibility.Visible;
+            Panel_Slow.SetShown(true);
             // 不会填代理的用户也能点一下就用上
             if (setup && string.IsNullOrWhiteSpace(Tb_Proxy.Text)) _ = DetectProxyAsync(false);
         }
@@ -1001,7 +1106,7 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"查找本机代理失败: {ex.Message}");
-                Tb_ProxyFound.Visibility = Visibility.Collapsed;
+                Tb_ProxyFound.SetShown(false);
             }
             finally
             {
@@ -1016,7 +1121,7 @@ namespace VPetLLM.UI.Windows
         private void ShowProxyFound(string text)
         {
             Tb_ProxyFound.Text = text;
-            Tb_ProxyFound.Visibility = Visibility.Visible;
+            Tb_ProxyFound.SetShown(true);
         }
 
         private void DetectProxy_Click(object sender, RoutedEventArgs e) => _ = DetectProxyAsync(true);
@@ -1047,7 +1152,7 @@ namespace VPetLLM.UI.Windows
 
             _downloadProxy = proxy;
             _service.UseDownloadProxy(proxy);
-            Panel_Slow.Visibility = Visibility.Collapsed;
+            Panel_Slow.SetShown(false);
             ResetSlowWindow(_lastProgress?.Phase, _lastProgress?.Completed ?? 0);
             // Authority 不带用户名密码
             ShowStatus(string.Format(T("ProxyApplied", "已改用代理 {0} 下载，接着已下载的部分继续。"), proxy.Authority), null);
@@ -1056,7 +1161,7 @@ namespace VPetLLM.UI.Windows
         private void Reconnect_Click(object sender, RoutedEventArgs e)
         {
             _service.ReconnectPull();
-            Panel_Slow.Visibility = Visibility.Collapsed;
+            Panel_Slow.SetShown(false);
             ResetSlowWindow(_lastProgress?.Phase, _lastProgress?.Completed ?? 0);
             ShowStatus(T("Reconnected", "已断开重连，接着已下载的部分继续。"), null);
         }
@@ -1064,7 +1169,7 @@ namespace VPetLLM.UI.Windows
         private void SlowDismiss_Click(object sender, RoutedEventArgs e)
         {
             _slowDismissed = true;
-            Panel_Slow.Visibility = Visibility.Collapsed;
+            Panel_Slow.SetShown(false);
         }
 
         private async void CatalogAction_Click(object sender, RoutedEventArgs e)
@@ -1076,7 +1181,7 @@ namespace VPetLLM.UI.Windows
 
         private async void PullCustom_Click(object sender, RoutedEventArgs e)
         {
-            var model = Tb_CustomModel.Text.Trim();
+            var model = (Tb_CustomModel.Text ?? "").Trim();
             if (!OllamaClient.IsValidModelName(model))
             {
                 ShowStatus(T("InvalidName", "模型名不对。要填 ollama.com 上的名字，比如 qwen3:4b。"), false);
@@ -1157,7 +1262,7 @@ namespace VPetLLM.UI.Windows
 
         private void ApplyLibraryFilter()
         {
-            var keyword = Tb_LibrarySearch.Text.Trim();
+            var keyword = (Tb_LibrarySearch.Text ?? "").Trim();
             var searched = _libraryRows.Where(r => r.Model.Matches(keyword)).ToList();
 
             bool InState(OllamaLibraryRow r) => !_filterDownloaded || _downloaded.Contains(r.Name);
@@ -1196,9 +1301,17 @@ namespace VPetLLM.UI.Windows
             ShowLibraryState(_shownRows.Count);
         }
 
-        private static int CardColumns(double width) => Math.Max(1, (int)((width - SystemParameters.VerticalScrollBarWidth) / (MinCardWidth + CardGap)));
-
+#if VPET_AVALONIA
+        // Avalonia's Fluent scrollbars reserve up to 12 device-independent pixels.
+        private const double VerticalScrollBarWidth = 12;
+        private int LibraryColumns() => CardColumns(Items_Library.Bounds.Width);
+        private static void ScrollCardsToTop(ScrollViewer scroll) => scroll.ScrollToHome();
+#else
+        private static double VerticalScrollBarWidth => SystemParameters.VerticalScrollBarWidth;
         private int LibraryColumns() => CardColumns(Items_Library.ActualWidth);
+        private static void ScrollCardsToTop(ScrollViewer scroll) => scroll.ScrollToTop();
+#endif
+        private static int CardColumns(double width) => Math.Max(1, (int)((width - VerticalScrollBarWidth) / (MinCardWidth + CardGap)));
 
         private void ShowLibraryCards()
         {
@@ -1228,7 +1341,7 @@ namespace VPetLLM.UI.Windows
                 : shown == 0 ? T("LibraryNoMatch", "没有找到匹配的模型。")
                 : _libraryOffline ? T("LibraryStale", "暂时连不上 ollama.com，显示的是上次保存的列表。")
                 : string.Format(T("LibraryCount", "共 {0} 个模型，数据来自 ollama.com，说明只有英文。"), shown);
-            Btn_LibraryRetry.Visibility = _libraryOffline ? Visibility.Visible : Visibility.Collapsed;
+            Btn_LibraryRetry.SetShown(_libraryOffline);
         }
 
         private void LibrarySearch_TextChanged(object sender, TextChangedEventArgs e) => FilterLibrary();
@@ -1284,9 +1397,22 @@ namespace VPetLLM.UI.Windows
             }
         }
 
+#if VPET_AVALONIA
+        private void LibraryRow_DataContextChanged(object? sender, EventArgs e)
+        {
+            if (sender is Control { IsLoaded: true } element) _ = LoadLibraryRowAsync(element);
+        }
+
+        private void LibraryRow_Loaded(object? sender, RoutedEventArgs e)
+            => _ = LoadLibraryRowAsync((Control)sender!);
+
+        private async Task LoadLibraryRowAsync(Control element)
+        {
+#else
         private async void LibraryRow_Loaded(object sender, RoutedEventArgs e)
         {
             var element = (FrameworkElement)sender;
+#endif
             if (element.DataContext is not OllamaLibraryRow row) return;
 
             try
@@ -1295,7 +1421,7 @@ namespace VPetLLM.UI.Windows
                 do
                 {
                     await Task.Delay(SizeLookupDelay, _lifetime.Token);
-                    if (!element.IsLoaded) return;
+                    if (!element.IsLoaded || !ReferenceEquals(element.DataContext, row)) return;
                 } while (!IsOnScreen(element));
 
                 var sizes = await _library.GetSizesAsync(row.Model, _lifetime.Token);
@@ -1307,6 +1433,14 @@ namespace VPetLLM.UI.Windows
             }
         }
 
+#if VPET_AVALONIA
+        private bool IsOnScreen(Control element)
+        {
+            var viewport = Items_Library.Scroll as ScrollViewer;
+            return viewport != null && element.TranslatePoint(default, viewport) is { } top
+                && top.Y < viewport.Viewport.Height && top.Y + element.Bounds.Height > 0;
+        }
+#else
         private bool IsOnScreen(FrameworkElement element)
         {
             // 已经从列表上摘下来、Unloaded 还没轮到时算不了坐标
@@ -1315,6 +1449,7 @@ namespace VPetLLM.UI.Windows
             var top = element.TranslatePoint(new Point(0, 0), Items_Library).Y;
             return top < Items_Library.ActualHeight && top + element.ActualHeight > 0;
         }
+#endif
 
         private async void LibraryAction_Click(object sender, RoutedEventArgs e)
         {
@@ -1339,7 +1474,7 @@ namespace VPetLLM.UI.Windows
                 ? T("DeleteInUseConfirm", "{0} 正在使用，删除后聊天会报错，需要重新选模型。确定删除吗？")
                 : T("DeleteConfirm", "确定删除 {0} 吗？之后要用还得重新下载。");
 
-            if (!_confirm(string.Format(question, row.Name), MessageBoxImage.Warning)) return;
+            if (!await _confirm(string.Format(question, row.Name), MessageBoxImage.Warning)) return;
 
             await RunAsync(string.Format(T("Deleting", "正在删除 {0}…"), row.Name), async (_, token) =>
             {

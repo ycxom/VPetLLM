@@ -1,7 +1,12 @@
 using System.Reflection;
-using System.Windows;
 using HarmonyLib;
+#if VPET_AVALONIA
+using Avalonia.Interactivity;
+using VPet_Simulator.Core.MutiPlatform.Display;
+#else
+using System.Windows;
 using VPet_Simulator.Core;
+#endif
 
 namespace VPetLLM.Utils.UI
 {

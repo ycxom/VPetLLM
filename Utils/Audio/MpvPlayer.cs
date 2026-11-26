@@ -38,6 +38,26 @@ namespace VPetLLM.Utils.Audio
             }
         }
 
+        internal static string GetDefaultExecutablePath()
+        {
+            var pluginDirectory = Path.GetDirectoryName(typeof(MpvPlayer).Assembly.Location) ?? "";
+            if (OperatingSystem.IsWindows())
+                return Path.Combine(pluginDirectory, "mpv", "mpv.exe");
+
+            var bundled = Path.Combine(pluginDirectory, "mpv", "mpv");
+            if (File.Exists(bundled))
+                return bundled;
+
+            foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var executable = Path.GetFullPath(Path.Combine(directory, "mpv"));
+                if (File.Exists(executable))
+                    return executable;
+            }
+
+            return bundled;
+        }
+
         public MpvPlayer(string mpvExePath)
         {
             _mpvExePath = mpvExePath;

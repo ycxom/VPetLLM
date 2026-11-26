@@ -1,5 +1,10 @@
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+#else
 using System.Windows;
 using System.Windows.Controls;
+#endif
 using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.UI.Controls

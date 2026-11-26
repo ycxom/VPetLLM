@@ -1,5 +1,6 @@
 using System.Threading;
 using VPetLLM.Utils.Audio;
+using VPetLLM.Utils.Plugin;
 using VPetLLM.Configuration;
 
 namespace VPetLLM.Handlers.TTS;
@@ -323,7 +324,7 @@ public class VPetTTSIntegrationManager
     {
         try
         {
-            return _plugin.MW.Plugins.FirstOrDefault(p => p.PluginName == "VPetTTS");
+            return TTSPluginDetector.GetPlugins(_plugin.MW)?.FirstOrDefault(p => p.PluginName == "VPetTTS");
         }
         catch (Exception ex)
         {

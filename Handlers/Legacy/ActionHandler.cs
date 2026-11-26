@@ -4,6 +4,11 @@ using VPetLLM.Handlers.Animation;
 using VPetLLM.Handlers.Infrastructure;
 using VPetLLM.Handlers.State;
 using static VPet_Simulator.Core.GraphInfo;
+#if VPET_AVALONIA
+using WorkStopReason = VPet_Simulator.Core.MutiPlatform.Display.WorkTimer.FinishWorkInfo.StopReason;
+#else
+using WorkStopReason = VPet_Simulator.Core.WorkTimer.FinishWorkInfo.StopReason;
+#endif
 
 namespace VPetLLM.Handlers.Legacy
 {
@@ -78,7 +83,7 @@ namespace VPetLLM.Handlers.Legacy
             if (action.Equals("stopaction", StringComparison.OrdinalIgnoreCase))
             {
                 Logger.Log("ActionHandler: Executing stopaction - forcing stop");
-                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                await VPetLLM.UiDispatcher.InvokeAsync(() =>
                 {
                     try
                     {
@@ -107,7 +112,7 @@ namespace VPetLLM.Handlers.Legacy
                                     var workTimer = mainWindow.Main.WorkTimer;
                                     if (workTimer is not null)
                                     {
-                                        workTimer.Stop(reason: VPet_Simulator.Core.WorkTimer.FinishWorkInfo.StopReason.MenualStop);
+                                        workTimer.Stop(reason: WorkStopReason.MenualStop);
                                         Logger.Log("ActionHandler: stopaction completed - work stopped with proper animation");
                                         return;
                                     }
@@ -245,7 +250,7 @@ namespace VPetLLM.Handlers.Legacy
             var category = GetActionCategory(action);
             Logger.Log($"ActionHandler: Action '{action}' categorized as {category}");
 
-            await System.Windows.Application.Current.Dispatcher.InvokeAsync(async () =>
+            await VPetLLM.UiDispatcher.InvokeAsync(async () =>
             {
                 bool actionTriggered = false;
 
@@ -456,7 +461,7 @@ namespace VPetLLM.Handlers.Legacy
         /// <param name="rate">The rate/intensity of the work (default 1)</param>
         private async Task HandleWorkAction(IMainWindow mainWindow, string workName, string workType, int rate = 1)
         {
-            await System.Windows.Application.Current.Dispatcher.InvokeAsync(async () =>
+            await VPetLLM.UiDispatcher.InvokeAsync(async () =>
             {
                 Logger.Log($"ActionHandler: Processing {workType} action with name: {workName}, requested rate: {rate}");
 

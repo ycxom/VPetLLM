@@ -41,7 +41,7 @@ namespace VPetLLM.Utils.Data
 
         static ApiPresetManager()
         {
-            var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify);
             PresetDirectory = Path.Combine(documentsPath, "VPetLLM", "ApiPresets");
             PresetCachePath = Path.Combine(PresetDirectory, ConfigFileName);
             VersionCachePath = Path.Combine(PresetDirectory, VersionCacheFileName);

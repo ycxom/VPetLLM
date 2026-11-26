@@ -2,7 +2,9 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+#if !VPET_AVALONIA
 using System.Windows;
+#endif
 
 namespace VPetLLM.Utils.UI
 {
@@ -35,7 +37,7 @@ namespace VPetLLM.Utils.UI
         /// </summary>
         private static string GetDatabasePath()
         {
-            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify);
             return Path.Combine(docPath, "VPetLLM", "settings.db");
         }
 
@@ -760,7 +762,11 @@ namespace VPetLLM.Utils.UI
                 return;
             }
 
+#if VPET_AVALONIA
+            var dispatcher = VPetLLM.UiDispatcher;
+#else
             var dispatcher = Application.Current?.Dispatcher;
+#endif
             if (dispatcher is not null && dispatcher.CheckAccess())
             {
                 // UI 线程上 Sleep 会整窗卡顿，延迟的本意是错开瞬时压力，不能堵 Dispatcher
@@ -831,7 +837,7 @@ namespace VPetLLM.Utils.UI
         /// </summary>
         private static async Task<bool> ShowBubbleInternal(VPetLLM plugin, string text, string animation)
         {
-            return await Application.Current.Dispatcher.InvokeAsync(() =>
+            return await VPetLLM.UiDispatcher.InvokeAsync(() =>
             {
                 try
                 {
@@ -858,7 +864,7 @@ namespace VPetLLM.Utils.UI
         /// </summary>
         private static async Task<bool> ShowThinkingBubbleInternal(VPetLLM plugin, string thinkingText)
         {
-            return await Application.Current.Dispatcher.InvokeAsync(() =>
+            return await VPetLLM.UiDispatcher.InvokeAsync(() =>
             {
                 try
                 {

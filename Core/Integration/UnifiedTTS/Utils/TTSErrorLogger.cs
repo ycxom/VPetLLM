@@ -242,7 +242,7 @@ namespace VPetLLM.Core.Integration.UnifiedTTS.Utils
         public TTSErrorLogger(string logDirectory = null, int maxMemoryLogs = 1000, bool enableFileLogging = true)
         {
             _logQueue = new ConcurrentQueue<LogEntry>();
-            _logDirectory = logDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VPetLLM", "Logs", "TTS");
+            _logDirectory = logDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify), "VPetLLM", "Logs", "TTS");
             _maxMemoryLogs = maxMemoryLogs;
             _enableFileLogging = enableFileLogging;
 

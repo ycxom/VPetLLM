@@ -1,4 +1,15 @@
 using System.Text.RegularExpressions;
+#if VPET_AVALONIA
+using Main = VPet_Simulator.Core.MutiPlatform.Display.Main;
+using IGraph = VPet_Simulator.Core.MutiPlatform.Graph.IAvaloniaGraph;
+using GraphCore = VPet_Simulator.Core.MutiPlatform.Graph.GraphCore;
+using Function = VPet_Simulator.Core.MutiPlatform.Function;
+#else
+using Main = VPet_Simulator.Core.Main;
+using IGraph = VPet_Simulator.Core.IGraph;
+using GraphCore = VPet_Simulator.Core.GraphCore;
+using Function = VPet_Simulator.Core.Function;
+#endif
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
 using VPetLLM.Handlers.Animation;
@@ -311,7 +322,7 @@ namespace VPetLLM.Handlers.Actions
         /// </summary>
         private async Task ShowBubbleOnlyAsync(IMainWindow mainWindow, string text)
         {
-            await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+            await mainWindow.Dispatcher.InvokeAsync(() =>
             {
                 try
                 {
@@ -352,8 +363,8 @@ namespace VPetLLM.Handlers.Actions
         /// 用同一心情的开始段接循环段，全程不碰 Core.Save.Mode。
         /// 新动画接手时宿主会 Stop(true) 丢弃本动画的结束回调，循环自然停止。
         /// </summary>
-        private static void PlayOwnLoop(VPet_Simulator.Core.Main main, string animName,
-            List<VPet_Simulator.Core.IGraph> starts, List<VPet_Simulator.Core.IGraph> loops)
+        private static void PlayOwnLoop(Main main, string animName,
+            List<IGraph> starts, List<IGraph> loops)
         {
             var deadline = DateTime.UtcNow + OwnLoopMaxDuration;
 
@@ -372,8 +383,8 @@ namespace VPetLLM.Handlers.Actions
             main.Display(Pick(starts), Loop);
         }
 
-        private static VPet_Simulator.Core.IGraph Pick(List<VPet_Simulator.Core.IGraph> graphs) =>
-            graphs.Count == 1 ? graphs[0] : graphs[VPet_Simulator.Core.Function.Rnd.Next(graphs.Count)];
+        private static IGraph Pick(List<IGraph> graphs) =>
+            graphs.Count == 1 ? graphs[0] : graphs[Function.Rnd.Next(graphs.Count)];
 
         /// <summary>
         /// 按"段 + 心情"精确查动画：只要该心情本身的、已加载好的，不要宿主的跨心情回退结果。
@@ -381,21 +392,21 @@ namespace VPetLLM.Handlers.Actions
         /// </summary>
         private sealed class SayGraphLookup
         {
-            private readonly VPet_Simulator.Core.GraphCore _core;
+            private readonly GraphCore _core;
             private readonly string _name;
-            private readonly Dictionary<(AnimatType, VPet_Simulator.Core.IGameSave.ModeType), List<VPet_Simulator.Core.IGraph>> _cache = new();
+            private readonly Dictionary<(AnimatType, VPet_Simulator.Core.IGameSave.ModeType), List<IGraph>> _cache = new();
 
-            public SayGraphLookup(VPet_Simulator.Core.GraphCore core, string name)
+            public SayGraphLookup(GraphCore core, string name)
             {
                 _core = core;
                 _name = name;
             }
 
-            public List<VPet_Simulator.Core.IGraph> Get(AnimatType animat, VPet_Simulator.Core.IGameSave.ModeType mode)
+            public List<IGraph> Get(AnimatType animat, VPet_Simulator.Core.IGameSave.ModeType mode)
             {
                 if (!_cache.TryGetValue((animat, mode), out var list))
                 {
-                    list = (_core.FindGraphs(_name, animat, mode) ?? new List<VPet_Simulator.Core.IGraph>())
+                    list = (_core.FindGraphs(_name, animat, mode) ?? new List<IGraph>())
                         .Where(g => g.GraphInfo.ModeType == mode && g.IsReady)
                         .ToList();
                     _cache[(animat, mode)] = list;

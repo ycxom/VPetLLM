@@ -1,5 +1,10 @@
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+#else
 using System.Windows;
 using System.Windows.Controls;
+#endif
 
 namespace VPetLLM.UI.Windows
 {
@@ -30,9 +35,9 @@ namespace VPetLLM.UI.Windows
                 var apiV2Panel = (StackPanel)this.FindName("Panel_TTS_GPTSoVITS_ApiV2");
 
                 if (webUIPanel is not null)
-                    webUIPanel.Visibility = isApiV2 ? Visibility.Collapsed : Visibility.Visible;
+                    SetControlVisibility(webUIPanel, !(isApiV2));
                 if (apiV2Panel is not null)
-                    apiV2Panel.Visibility = isApiV2 ? Visibility.Visible : Visibility.Collapsed;
+                    SetControlVisibility(apiV2Panel, isApiV2);
 
                 // 保存设置
                 _plugin.Settings.TTS.GPTSoVITS.ApiMode = isApiV2
@@ -55,7 +60,11 @@ namespace VPetLLM.UI.Windows
                 var weightsPath = ((TextBox)this.FindName("TextBox_TTS_GPTSoVITS_GptWeightsPath"))?.Text;
                 if (string.IsNullOrWhiteSpace(weightsPath))
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("请输入 GPT 模型权重路径", "提示");
+#else
                     MessageBox.Show("请输入 GPT 模型权重路径", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     return;
                 }
 
@@ -66,17 +75,29 @@ namespace VPetLLM.UI.Windows
                 {
                     _plugin.Settings.TTS.GPTSoVITS.GptWeightsPath = weightsPath;
                     ScheduleAutoSave();
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("GPT 模型切换成功", "成功");
+#else
                     MessageBox.Show("GPT 模型切换成功", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                 }
                 else
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("GPT 模型切换失败，请检查路径是否正确", "错误");
+#else
                     MessageBox.Show("GPT 模型切换失败，请检查路径是否正确", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                 }
             }
             catch (Exception ex)
             {
                 Logger.Log($"应用 GPT 模型权重失败: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"应用失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"应用失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -97,7 +118,11 @@ namespace VPetLLM.UI.Windows
                 var weightsPath = ((TextBox)this.FindName("TextBox_TTS_GPTSoVITS_SovitsWeightsPath"))?.Text;
                 if (string.IsNullOrWhiteSpace(weightsPath))
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("请输入 SoVITS 模型权重路径", "提示");
+#else
                     MessageBox.Show("请输入 SoVITS 模型权重路径", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     return;
                 }
 
@@ -108,17 +133,29 @@ namespace VPetLLM.UI.Windows
                 {
                     _plugin.Settings.TTS.GPTSoVITS.SovitsWeightsPath = weightsPath;
                     ScheduleAutoSave();
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("SoVITS 模型切换成功", "成功");
+#else
                     MessageBox.Show("SoVITS 模型切换成功", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                 }
                 else
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("SoVITS 模型切换失败，请检查路径是否正确", "错误");
+#else
                     MessageBox.Show("SoVITS 模型切换失败，请检查路径是否正确", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                 }
             }
             catch (Exception ex)
             {
                 Logger.Log($"应用 SoVITS 模型权重失败: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"应用失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"应用失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -139,7 +176,11 @@ namespace VPetLLM.UI.Windows
                 var baseUrl = ((TextBox)this.FindName("TextBox_TTS_GPTSoVITS_BaseUrl")).Text;
                 if (string.IsNullOrWhiteSpace(baseUrl))
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("请先输入 API 地址", "提示");
+#else
                     MessageBox.Show("请先输入 API 地址", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     return;
                 }
 
@@ -156,7 +197,11 @@ namespace VPetLLM.UI.Windows
 
                 if (versions is null || versions.Count == 0)
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("无法获取版本信息，请检查 API 地址是否正确", "错误");
+#else
                     MessageBox.Show("无法获取版本信息，请检查 API 地址是否正确", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                     return;
                 }
 
@@ -180,12 +225,20 @@ namespace VPetLLM.UI.Windows
                     versionComboBox.SelectedIndex = versionComboBox.Items.Count - 1;
                 }
 
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"检测到 {versions.Count} 个支持的版本", "成功");
+#else
                 MessageBox.Show($"检测到 {versions.Count} 个支持的版本", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
             }
             catch (Exception ex)
             {
                 Logger.Log($"检测版本失败: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"检测版本失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"检测版本失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -272,7 +325,11 @@ namespace VPetLLM.UI.Windows
 
                 if (string.IsNullOrWhiteSpace(baseUrl))
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("请先输入 API 地址", "提示");
+#else
                     MessageBox.Show("请先输入 API 地址", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     return;
                 }
 
@@ -281,7 +338,11 @@ namespace VPetLLM.UI.Windows
                     var version = selectedItem.Tag?.ToString();
                     if (string.IsNullOrWhiteSpace(version))
                     {
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage("请先选择版本", "提示");
+#else
                         MessageBox.Show("请先选择版本", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                         return;
                     }
 
@@ -317,18 +378,30 @@ namespace VPetLLM.UI.Windows
                             modelComboBox.SelectedIndex = 0;
                         }
 
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage($"成功加载 {_currentModels.Count} 个模型", "成功");
+#else
                         MessageBox.Show($"成功加载 {_currentModels.Count} 个模型", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                     }
                     else
                     {
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage("未找到可用模型", "提示");
+#else
                         MessageBox.Show("未找到可用模型", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                     }
                 }
             }
             catch (Exception ex)
             {
                 Logger.Log($"刷新模型失败: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"刷新模型失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"刷新模型失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -484,9 +557,9 @@ namespace VPetLLM.UI.Windows
                 var webUIPanel = (StackPanel)this.FindName("Panel_TTS_GPTSoVITS_WebUI");
                 var apiV2Panel = (StackPanel)this.FindName("Panel_TTS_GPTSoVITS_ApiV2");
                 if (webUIPanel is not null)
-                    webUIPanel.Visibility = isApiV2 ? Visibility.Collapsed : Visibility.Visible;
+                    SetControlVisibility(webUIPanel, !(isApiV2));
                 if (apiV2Panel is not null)
-                    apiV2Panel.Visibility = isApiV2 ? Visibility.Visible : Visibility.Collapsed;
+                    SetControlVisibility(apiV2Panel, isApiV2);
             }
 
             // 加载基本设置

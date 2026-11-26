@@ -1,0 +1,219 @@
+<Window x:Class="VPetLLM.UI.Windows.winSimpleSetting"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:CompileBindings="False"
+        xmlns:utils="clr-namespace:VPetLLM.Utils.Localization"
+        xmlns:controls="clr-namespace:VPetLLM.UI.Controls"
+        Title="{utils:Localize KeyPath=QuickSetup.SimpleTitle, Default=VPetLLM 设置}"
+        Width="640"
+        Height="640"
+        MinWidth="520"
+        MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BackgroundBrush}">
+    <Window.Styles>
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/QuickSetupStyles.axaml"/>
+    </Window.Styles>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Classes="QuickTitle" VerticalAlignment="Center" Margin="0"
+                       Text="{utils:Localize KeyPath=QuickSetup.SimpleTitle, Default=VPetLLM 设置}"/>
+            <Button Grid.Column="1" Classes="SecondaryButton" Click="Advanced_Click"
+                    Content="{utils:Localize KeyPath=QuickSetup.GeekMode, Default=极客界面}"/>
+        </Grid>
+
+        <Border x:Name="Panel_NotDefault" Grid.Row="1" Margin="0,0,0,12" Padding="14,12" CornerRadius="8"
+                Background="{StaticResource QuickNoticeBackgroundBrush}"
+                BorderBrush="{StaticResource WarningBrush}" BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Classes="QuickGuideLine" Margin="0,0,12,0"
+                           VerticalAlignment="Center"
+                           Text="{utils:Localize KeyPath=QuickSetup.NotDefaultNotice, Default=桌宠现在用的不是 VPetLLM，聊天框不会经过 AI。}"/>
+                <Button Grid.Column="1" Classes="PrimaryButton" Click="SetDefault_Click"
+                        Content="{utils:Localize KeyPath=QuickSetup.SetDefaultNow, Default=一键设置}"/>
+            </Grid>
+        </Border>
+
+        <TabControl x:Name="Tabs" Grid.Row="2" Classes="ModernTabControl">
+            <TabItem Classes="ModernTabItem" x:Name="Tab_Channel" Header="{utils:Localize KeyPath=QuickSetup.CardChannel, Default=AI 服务}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" controls:SmoothWheelScroll.Enabled="True">
+                    <StackPanel>
+                        <Button x:Name="Btn_LocalDeploy" Classes="QuickActionCard" Margin="0,12,8,10"
+                                Click="LocalDeploy_Click">
+                            <StackPanel>
+                                <TextBlock Classes="QuickCardTitle"
+                                           Text="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}"/>
+                                <TextBlock Classes="QuickHint"
+                                           Text="{utils:Localize KeyPath=QuickSetup.OllamaDeployDesc, Default=不用 API Key，帮你装好 Ollama 和适合这台电脑的模型，对话不离开这台电脑。}"/>
+                            </StackPanel>
+                        </Button>
+                        <Border Classes="CardContainer" Margin="0,0,8,4" VerticalAlignment="Top">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Classes="QuickCardTitle"
+                                                   Text="{utils:Localize KeyPath=QuickSetup.CardChannel, Default=AI 服务}"/>
+                                        <TextBlock x:Name="Tb_ChannelSummary" Classes="QuickHint"/>
+                                    </StackPanel>
+                                    <Button x:Name="Btn_ChangeChannel" Grid.Column="1" Classes="SecondaryButton"
+                                            VerticalAlignment="Center" Click="ChangeChannel_Click"
+                                            Content="{utils:Localize KeyPath=QuickSetup.ChangeChannel, Default=更换}"/>
+                                </Grid>
+                                <Border x:Name="Host_Channel" Margin="0,12,0,0" IsVisible="False">
+                                    <controls:QuickChannelPanel/>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Classes="ModernTabItem" x:Name="Tab_Profile" Header="{utils:Localize KeyPath=QuickSetup.CardProfile, Default=桌宠设定}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" controls:SmoothWheelScroll.Enabled="True">
+                    <Border Classes="CardContainer" Margin="0,12,8,4" VerticalAlignment="Top">
+                        <Border x:Name="Host_Profile">
+                            <controls:QuickProfilePanel/>
+                        </Border>
+                    </Border>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Classes="ModernTabItem" x:Name="Tab_Features" Header="{utils:Localize KeyPath=QuickSetup.CardFeatures, Default=功能开关}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" controls:SmoothWheelScroll.Enabled="True">
+                    <Border Classes="CardContainer" Margin="0,12,8,4" VerticalAlignment="Top">
+                        <StackPanel>
+                            <CheckBox x:Name="Cb_EnableAction" Classes="ModernCheckBox"
+                                      Content="{utils:Localize KeyPath=QuickSetup.EnableAction, Default=让桌宠根据对话做动作和反应}"/>
+                            <CheckBox x:Name="Cb_EnableBuy" Classes="ModernCheckBox" Margin="0,10,0,0"
+                                      Content="{utils:Localize KeyPath=QuickSetup.EnableBuy, Default=允许桌宠购买物品}"/>
+                            <CheckBox x:Name="Cb_ReadAloud" Classes="ModernCheckBox" Margin="0,10,0,0"
+                                      Content="{utils:Localize KeyPath=QuickSetup.ReadAloud, Default=朗读桌宠的回复}"/>
+                            <TextBlock x:Name="Tb_ReadAloudHint" Classes="QuickHint" Margin="26,3,0,0"
+                                       Text="{utils:Localize KeyPath=QuickSetup.ReadAloudByPlugin, Default=检测到 VPetTTS 插件，朗读由它负责，请在它的设置里修改。}"/>
+                            <CheckBox x:Name="Cb_VoiceInput" Classes="ModernCheckBox" Margin="0,10,0,0"
+                                      Content="{utils:Localize KeyPath=QuickSetup.VoiceInput, Default=语音输入}"/>
+                            <TextBlock x:Name="Tb_VoiceInputHint" Classes="QuickHint" Margin="26,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Classes="ModernTabItem" x:Name="Tab_Plugins" Header="{utils:Localize KeyPath=QuickSetup.CardPlugins, Default=插件}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" controls:SmoothWheelScroll.Enabled="True">
+                    <Border Classes="CardContainer" Margin="0,12,8,4" VerticalAlignment="Top">
+                        <StackPanel>
+                            <TextBlock x:Name="Tb_PluginSummary" Classes="QuickHint"/>
+                            <Border x:Name="Host_Plugins" Margin="0,8,0,0">
+                                <controls:QuickPluginPanel/>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Classes="ModernTabItem" x:Name="Tab_Memory" Header="{utils:Localize KeyPath=QuickSetup.TabMemory, Default=记忆}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" controls:SmoothWheelScroll.Enabled="True">
+                    <StackPanel>
+                        <Border Classes="CardContainer" Margin="0,12,8,10" VerticalAlignment="Top">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Classes="QuickCardTitle"
+                                                   Text="{utils:Localize KeyPath=QuickSetup.CardMemory, Default=桌宠的记忆}"/>
+                                        <TextBlock Classes="QuickHint"
+                                                   Text="{utils:Localize KeyPath=QuickSetup.MemoryDesc, Default=桌宠从聊天里记下的重要事情和人物关系，可以查看、修改或删除。}"/>
+                                    </StackPanel>
+                                    <Button x:Name="Btn_ViewMemory" Grid.Column="1" Classes="SecondaryButton" VerticalAlignment="Center"
+                                            Click="ViewMemory_Click"
+                                            Content="{utils:Localize KeyPath=QuickSetup.ViewMemory, Default=查看记忆}"/>
+                                </Grid>
+                                <CheckBox x:Name="Cb_EnableRecords" Classes="ModernCheckBox" Margin="0,10,0,0"
+                                          Content="{utils:Localize KeyPath=QuickSetup.EnableRecords, Default=让桌宠记住聊天里的重要事情}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Classes="CardContainer" Margin="0,0,8,4" VerticalAlignment="Top">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Classes="QuickCardTitle"
+                                               Text="{utils:Localize KeyPath=QuickSetup.CardHistory, Default=聊天记录}"/>
+                                    <TextBlock Classes="QuickHint"
+                                               Text="{utils:Localize KeyPath=QuickSetup.HistoryDesc, Default=桌宠聊天时能看到的最近对话。}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="Btn_ClearHistory" Classes="SecondaryButton" Margin="0,0,8,0" Click="ClearHistory_Click"
+                                            Content="{utils:Localize KeyPath=QuickSetup.ClearHistory, Default=清空}"/>
+                                    <Button x:Name="Btn_ViewHistory" Classes="SecondaryButton" Click="ViewHistory_Click"
+                                            Content="{utils:Localize KeyPath=QuickSetup.ViewHistory, Default=查看}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Classes="ModernTabItem" x:Name="Tab_Help" Header="{utils:Localize KeyPath=QuickSetup.TabHelp, Default=帮助}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" controls:SmoothWheelScroll.Enabled="True">
+                    <Border Classes="CardContainer" Margin="0,12,8,4" VerticalAlignment="Top">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Classes="QuickCardTitle"
+                                               Text="{utils:Localize KeyPath=QuickSetup.CardHelp, Default=需要帮助？}"/>
+                                    <TextBlock Classes="QuickHint"
+                                               Text="{utils:Localize KeyPath=QuickSetup.HelpDesc, Default=重新走一遍新手引导，一步步检查设置。}"/>
+                                </StackPanel>
+                                <Button Grid.Column="1" Classes="SecondaryButton" VerticalAlignment="Center"
+                                        Click="Onboarding_Click"
+                                        Content="{utils:Localize KeyPath=QuickSetup.RunOnboarding, Default=新手引导}"/>
+                            </Grid>
+                            <CheckBox x:Name="Cb_ShowOnboardingOnStartup" Classes="ModernCheckBox" Margin="0,10,0,0"
+                                      Content="{utils:Localize KeyPath=QuickSetup.ShowOnStartup, Default=启动时打开新手引导}"/>
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <Grid Grid.Row="3" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Tb_Status" Classes="QuickHint" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <Button Grid.Column="1" Classes="PrimaryButton" MinWidth="110" Click="Save_Click"
+                    Content="{utils:Localize KeyPath=QuickSetup.Save, Default=保存}"/>
+        </Grid>
+    </Grid>
+</Window>

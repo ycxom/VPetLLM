@@ -1,5 +1,9 @@
 using System.Globalization;
+#if VPET_AVALONIA
+using Avalonia.Data.Converters;
+#else
 using System.Windows.Data;
+#endif
 using VPetLLM.Utils.System;
 
 namespace VPetLLM.Utils.UI

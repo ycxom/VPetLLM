@@ -1,8 +1,23 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using BitmapSource = Avalonia.Media.Imaging.WriteableBitmap;
+using MouseButtonEventArgs = Avalonia.Input.PointerEventArgs;
+using MouseEventArgs = Avalonia.Input.PointerEventArgs;
+using Int32Rect = Avalonia.PixelRect;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+#endif
 using VPetLLM.Services;
 
 namespace VPetLLM.UI.Windows
@@ -38,10 +53,10 @@ namespace VPetLLM.UI.Windows
         private const double MagnifierBoxSize = 140;
         private const double MagnifierMargin = 24;
 
-        private System.Windows.Point _startPoint;
+        private Point _startPoint;
         // 鼠标最后位置，用于把提示条/放大镜摆到「当前所在的那块屏幕」上
-        private System.Windows.Point _lastMousePoint;
-        private Rect _lastScreenRect = Rect.Empty;
+        private Point _lastMousePoint;
+        private Rect _lastScreenRect = default;
         private bool _isSelecting;
         private bool _hasDragged;
         private double _selectionLeft;
@@ -79,7 +94,7 @@ namespace VPetLLM.UI.Windows
         private WriteableBitmap? _editable;
         private EditTool _activeTool = EditTool.None;
         private bool _toolDragging;
-        private System.Windows.Point _toolStart;
+        private Point _toolStart;
         private double _toolLeft, _toolTop, _toolWidth, _toolHeight;
         // 撤销栈存的是涂抹前的原始像素副本，大区域一笔就是几十 MB，
         // 所以按总字节数封顶，超了就丢最早的几笔
@@ -120,9 +135,12 @@ namespace VPetLLM.UI.Windows
             if (!string.IsNullOrWhiteSpace(reason))
             {
                 ReasonText.Text = reason;
-                ReasonText.Visibility = Visibility.Visible;
+                SetVisible(ReasonText, true);
             }
 
+#if VPET_AVALONIA
+            BindAvaloniaInput();
+#else
             Loaded += OnLoaded;
             // CompositionTarget.Rendering 是静态事件，不摘会把窗口一直吊在内存里
             Closed += (s, e) => StopHoverAnimation();
@@ -131,8 +149,9 @@ namespace VPetLLM.UI.Windows
             MouseMove += OnMouseMove;
             MouseLeftButtonUp += OnMouseLeftButtonUp;
             MouseRightButtonDown += OnMouseRightButtonDown;
-            MouseLeave += (s, e) => Magnifier.Visibility = Visibility.Collapsed;
+            MouseLeave += (s, e) => SetVisible(Magnifier, false);
             KeyDown += OnKeyDown;
+#endif
 
             BtnMosaic.Click += (s, e) => SetTool(_activeTool == EditTool.Mosaic ? EditTool.None : EditTool.Mosaic);
             BtnRect.Click += (s, e) => SetTool(_activeTool == EditTool.Rectangle ? EditTool.None : EditTool.Rectangle);
@@ -167,6 +186,7 @@ namespace VPetLLM.UI.Windows
         /// <summary>
         /// 设置窗口以覆盖整个虚拟桌面
         /// </summary>
+#if !VPET_AVALONIA
         private void SetWindowToVirtualDesktop()
         {
             if (_virtualBounds.Width <= 0 || _virtualBounds.Height <= 0)
@@ -190,7 +210,9 @@ namespace VPetLLM.UI.Windows
 
             Logger.Log($"winScreenshotCapture: 窗口范围 Left={Left}, Top={Top}, Width={Width}, Height={Height}");
         }
+#endif
 
+#if !VPET_AVALONIA
         private static System.Drawing.Rectangle GetVirtualBoundsFallback()
         {
             int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
@@ -205,8 +227,9 @@ namespace VPetLLM.UI.Windows
             if (minX == int.MaxValue) return System.Drawing.Rectangle.Empty;
             return new System.Drawing.Rectangle(minX, minY, maxX - minX, maxY - minY);
         }
+#endif
 
-        private void OnLoaded(object sender, RoutedEventArgs e)
+        private void OnLoaded(object? sender, EventArgs e)
         {
             if (_frozen is null)
             {
@@ -221,7 +244,12 @@ namespace VPetLLM.UI.Windows
             // 提示条会先闪现在虚拟桌面原点那块屏幕上，鼠标一动才跳过来
             try
             {
+#if VPET_AVALONIA
+                if (OperatingSystem.IsWindows() && GetCursorPos(out var cursor))
+                    _lastMousePoint = OverlayCanvas.PointToClient(new PixelPoint(cursor.X, cursor.Y));
+#else
                 _lastMousePoint = Mouse.GetPosition(OverlayCanvas);
+#endif
                 _lastScreenRect = GetScreenRectAt(_lastMousePoint);
             }
             catch (Exception ex)
@@ -240,12 +268,20 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private void StartWindowDetection()
         {
+#if VPET_AVALONIA
+            var self = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+#else
             var self = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+#endif
 
             Task.Run(() =>
             {
                 var windows = WindowDetector.Enumerate(self);
+#if VPET_AVALONIA
+                Dispatcher.UIThread.Post(() => _windows = windows);
+#else
                 Dispatcher.BeginInvoke(new Action(() => _windows = windows));
+#endif
             });
         }
 
@@ -254,8 +290,8 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private void LayoutOverlay()
         {
-            var w = OverlayCanvas.ActualWidth;
-            var h = OverlayCanvas.ActualHeight;
+            var w = CanvasWidth;
+            var h = CanvasHeight;
             if (w <= 0 || h <= 0) return;
 
             FrozenScreen.Width = w;
@@ -271,13 +307,13 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private void PositionHintPanel()
         {
-            var w = OverlayCanvas.ActualWidth;
-            var h = OverlayCanvas.ActualHeight;
+            var w = CanvasWidth;
+            var h = CanvasHeight;
             if (w <= 0 || h <= 0) return;
 
             var screen = GetScreenRectAt(_lastMousePoint);
 
-            HintPanel.Measure(new System.Windows.Size(screen.Width, screen.Height));
+            HintPanel.Measure(new Size(screen.Width, screen.Height));
             var size = HintPanel.DesiredSize;
 
             Canvas.SetLeft(HintPanel, Math.Max(screen.Left, screen.Left + ((screen.Width - size.Width) / 2)));
@@ -290,18 +326,18 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private void UpdateDimMask()
         {
-            var w = OverlayCanvas.ActualWidth;
-            var h = OverlayCanvas.ActualHeight;
+            var w = CanvasWidth;
+            var h = CanvasHeight;
             if (w <= 0 || h <= 0) return;
 
             var full = new RectangleGeometry(new Rect(0, 0, w, h));
             Rect? hole = null;
 
-            if (SelectionRect.Visibility == Visibility.Visible && _selectionWidth > 0 && _selectionHeight > 0)
+            if (IsShown(SelectionRect) && _selectionWidth > 0 && _selectionHeight > 0)
             {
                 hole = new Rect(_selectionLeft, _selectionTop, _selectionWidth, _selectionHeight);
             }
-            else if (WindowHighlight.Visibility == Visibility.Visible && _highlightRect.Width > 0 && _highlightRect.Height > 0)
+            else if (IsShown(WindowHighlight) && _highlightRect.Width > 0 && _highlightRect.Height > 0)
             {
                 hole = _highlightRect;
             }
@@ -311,10 +347,14 @@ namespace VPetLLM.UI.Windows
                 : new CombinedGeometry(GeometryCombineMode.Exclude, full, new RectangleGeometry(hole.Value));
         }
 
-        private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        private void OnMouseLeftButtonDown(object? sender, MouseButtonEventArgs e)
         {
             // 点在功能栏上时不要当成「重新框选」——按钮的点击事件会照常冒泡到窗口
+#if VPET_AVALONIA
+            if (IsWithinToolbar(e.Source as Visual)) return;
+#else
             if (IsWithinToolbar(e.OriginalSource as DependencyObject)) return;
+#endif
 
             // 马赛克模式下，拖动是涂抹而不是重新框选
             if (_activeTool != EditTool.None)
@@ -326,15 +366,15 @@ namespace VPetLLM.UI.Windows
             // 停掉过渡动画并隐藏高亮框，但保留 _hoverWindow：
             // 如果这一下只是单击没拖动，抬手时还要靠它把整窗采纳下来
             StopHoverAnimation();
-            WindowHighlight.Visibility = Visibility.Collapsed;
-            _highlightRect = Rect.Empty;
+            SetVisible(WindowHighlight, false);
+            _highlightRect = default;
 
             _startPoint = e.GetPosition(OverlayCanvas);
-            Toolbar.Visibility = Visibility.Collapsed;
+            SetVisible(Toolbar, false);
             _isSelecting = true;
             _hasDragged = false;
 
-            SelectionRect.Visibility = Visibility.Visible;
+            SetVisible(SelectionRect, true);
             Canvas.SetLeft(SelectionRect, _startPoint.X);
             Canvas.SetTop(SelectionRect, _startPoint.Y);
             SelectionRect.Width = 0;
@@ -342,11 +382,11 @@ namespace VPetLLM.UI.Windows
             _selectionWidth = 0;
             _selectionHeight = 0;
 
-            HintPanel.Visibility = Visibility.Collapsed;
+            SetVisible(HintPanel, false);
             CaptureMouse();
         }
 
-        private void OnMouseMove(object sender, MouseEventArgs e)
+        private void OnMouseMove(object? sender, MouseEventArgs e)
         {
             var currentPoint = e.GetPosition(OverlayCanvas);
             _lastMousePoint = currentPoint;
@@ -356,13 +396,13 @@ namespace VPetLLM.UI.Windows
             if (screenNow != _lastScreenRect)
             {
                 _lastScreenRect = screenNow;
-                if (HintPanel.Visibility == Visibility.Visible) PositionHintPanel();
+                if (IsShown(HintPanel)) PositionHintPanel();
             }
 
             if (_toolDragging)
             {
                 UpdateToolPreview(currentPoint);
-                Magnifier.Visibility = Visibility.Collapsed;
+                SetVisible(Magnifier, false);
                 return;
             }
 
@@ -381,7 +421,11 @@ namespace VPetLLM.UI.Windows
                 double dy = currentPoint.Y - _startPoint.Y;
 
                 // 按住 Shift 约束为正方形，方向仍跟随光标所在象限
+#if VPET_AVALONIA
+                if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+#else
                 if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+#endif
                 {
                     double side = Math.Min(Math.Abs(dx), Math.Abs(dy));
                     dx = Math.Sign(dx) * side;
@@ -400,23 +444,23 @@ namespace VPetLLM.UI.Windows
 
                 UpdateDimMask();
             }
-            else if (_activeTool == EditTool.None && Toolbar.Visibility != Visibility.Visible)
+            else if (_activeTool == EditTool.None && !IsShown(Toolbar))
             {
                 // 还没框选时，跟随光标高亮光标下的窗口
                 UpdateWindowHover(currentPoint);
             }
 
             // 选区已定、功能栏出来之后就收起放大镜：此时用户是在够按钮，不是在对准像素
-            if (_activeTool != EditTool.None || (!_isSelecting && Toolbar.Visibility == Visibility.Visible))
+            if (_activeTool != EditTool.None || (!_isSelecting && IsShown(Toolbar)))
             {
-                Magnifier.Visibility = Visibility.Collapsed;
+                SetVisible(Magnifier, false);
                 return;
             }
 
             UpdateMagnifier(currentPoint);
         }
 
-        private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        private void OnMouseLeftButtonUp(object? sender, MouseButtonEventArgs e)
         {
             if (_toolDragging)
             {
@@ -468,7 +512,7 @@ namespace VPetLLM.UI.Windows
 
                 ClearHighlight();
                 ApplySelectionRect(adopted);
-                SelectionRect.Visibility = Visibility.Visible;
+                SetVisible(SelectionRect, true);
                 Logger.Log($"winScreenshotCapture: 单击采纳窗口「{title}」{(isClient ? "（客户区）" : "")}");
                 ShowToolbar();
                 return;
@@ -483,10 +527,10 @@ namespace VPetLLM.UI.Windows
         private void FlashHint(string message)
         {
             HintText.Text = message;
-            HintPanel.Visibility = Visibility.Visible;
+            SetVisible(HintPanel, true);
             LayoutOverlay();
 
-            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
             timer.Tick += (s, e) =>
             {
                 timer.Stop();
@@ -504,7 +548,7 @@ namespace VPetLLM.UI.Windows
         /// <summary>
         /// 命中光标下最上层的窗口并高亮。切换目标时走过渡动画，而不是硬切。
         /// </summary>
-        private void UpdateWindowHover(System.Windows.Point canvasPoint)
+        private void UpdateWindowHover(Point canvasPoint)
         {
             if (_windows is null) return;
 
@@ -527,7 +571,7 @@ namespace VPetLLM.UI.Windows
             _hoverWindow = found;
             _hoverRect = ScreenRectToCanvas(found.Bounds);
 
-            WindowHighlight.Visibility = Visibility.Visible;
+            SetVisible(WindowHighlight, true);
             // 从当前正在显示的矩形出发，动画中途换目标也能接得上
             StartHoverAnimation(previous.Width > 0 ? (_animRunning ? _animCurrent : previous) : _hoverRect, _hoverRect);
 
@@ -543,14 +587,21 @@ namespace VPetLLM.UI.Windows
         /// 画布覆盖的是整个虚拟桌面，直接拿画布尺寸当边界会让浮层被推到
         /// 「虚拟桌面之内、但当前物理屏幕之外」的位置——多屏时就看不见了。
         /// </summary>
-        private Rect GetScreenRectAt(System.Windows.Point canvasPoint)
+        private Rect GetScreenRectAt(Point canvasPoint)
         {
             try
             {
                 var (px, py) = CanvasToPixel(canvasPoint);
+#if VPET_AVALONIA
+                var screen = Screens.ScreenFromPoint(new PixelPoint(_virtualBounds.Left + px, _virtualBounds.Top + py));
+                var bounds = screen?.Bounds;
+                if (bounds is not { } b) return new Rect(0, 0, CanvasWidth, CanvasHeight);
+                var rect = ScreenRectToCanvas(new System.Drawing.Rectangle(b.X, b.Y, b.Width, b.Height));
+#else
                 var screen = System.Windows.Forms.Screen.FromPoint(
                     new System.Drawing.Point(_virtualBounds.Left + px, _virtualBounds.Top + py));
                 var rect = ScreenRectToCanvas(screen.Bounds);
+#endif
                 if (rect.Width > 0 && rect.Height > 0) return rect;
             }
             catch (Exception ex)
@@ -559,13 +610,13 @@ namespace VPetLLM.UI.Windows
             }
 
             // 兜底：整块画布
-            return new Rect(0, 0, OverlayCanvas.ActualWidth, OverlayCanvas.ActualHeight);
+            return new Rect(0, 0, CanvasWidth, CanvasHeight);
         }
 
         private Rect ScreenRectToCanvas(System.Drawing.Rectangle bounds)
         {
             double scaleX = ScaleX(), scaleY = ScaleY();
-            if (scaleX <= 0 || scaleY <= 0) return Rect.Empty;
+            if (scaleX <= 0 || scaleY <= 0) return default;
 
             double left = (bounds.Left - _virtualBounds.Left) / scaleX;
             double top = (bounds.Top - _virtualBounds.Top) / scaleY;
@@ -573,8 +624,8 @@ namespace VPetLLM.UI.Windows
             double height = bounds.Height / scaleY;
 
             // 夹到画布内：窗口可能有一部分在虚拟桌面之外
-            double right = Math.Min(left + width, OverlayCanvas.ActualWidth);
-            double bottom = Math.Min(top + height, OverlayCanvas.ActualHeight);
+            double right = Math.Min(left + width, CanvasWidth);
+            double bottom = Math.Min(top + height, CanvasHeight);
             left = Math.Max(0, left);
             top = Math.Max(0, top);
 
@@ -597,7 +648,11 @@ namespace VPetLLM.UI.Windows
             if (!_animRunning)
             {
                 _animRunning = true;
+#if VPET_AVALONIA
+                _hoverTimer.Start();
+#else
                 CompositionTarget.Rendering += OnHoverAnimationTick;
+#endif
             }
         }
 
@@ -605,7 +660,11 @@ namespace VPetLLM.UI.Windows
         {
             if (!_animRunning) return;
             _animRunning = false;
+#if VPET_AVALONIA
+            _hoverTimer.Stop();
+#else
             CompositionTarget.Rendering -= OnHoverAnimationTick;
+#endif
         }
 
         private void OnHoverAnimationTick(object? sender, EventArgs e)
@@ -654,9 +713,9 @@ namespace VPetLLM.UI.Windows
         {
             StopHoverAnimation();
             _hoverWindow = null;
-            _hoverRect = Rect.Empty;
-            _highlightRect = Rect.Empty;
-            WindowHighlight.Visibility = Visibility.Collapsed;
+            _hoverRect = default;
+            _highlightRect = default;
+            SetVisible(WindowHighlight, false);
             UpdateDimMask();
         }
 
@@ -684,6 +743,7 @@ namespace VPetLLM.UI.Windows
         /// <summary>
         /// 元素出现时的淡入，避免功能栏/放大镜"啪"地弹出来
         /// </summary>
+#if !VPET_AVALONIA
         private static void FadeIn(UIElement element, double milliseconds = 140)
         {
             element.BeginAnimation(OpacityProperty, null);
@@ -699,6 +759,7 @@ namespace VPetLLM.UI.Windows
                 }
             });
         }
+#endif
 
         /// <summary>
         /// 回到「等待框选」状态
@@ -712,12 +773,12 @@ namespace VPetLLM.UI.Windows
             _isSelecting = false;
             _selectionWidth = 0;
             _selectionHeight = 0;
-            SelectionRect.Visibility = Visibility.Collapsed;
-            Toolbar.Visibility = Visibility.Collapsed;
+            SetVisible(SelectionRect, false);
+            SetVisible(Toolbar, false);
             UpdateDimMask();
 
             HintText.Text = DefaultHint;
-            HintPanel.Visibility = Visibility.Visible;
+            SetVisible(HintPanel, true);
             LayoutOverlay();
         }
 
@@ -726,20 +787,20 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private void ShowToolbar()
         {
-            HintPanel.Visibility = Visibility.Collapsed;
+            SetVisible(HintPanel, false);
             ToolbarSizeText.Text = $"{PixelLength(_selectionWidth, true)} × {PixelLength(_selectionHeight, false)}";
 
-            bool wasHidden = Toolbar.Visibility != Visibility.Visible;
-            Toolbar.Visibility = Visibility.Visible;
+            bool wasHidden = !IsShown(Toolbar);
+            SetVisible(Toolbar, true);
             if (wasHidden) FadeIn(Toolbar);
-            Toolbar.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             var size = Toolbar.DesiredSize;
 
             const double gap = 8;
 
             // 以选区右下角所在的那块屏幕为界，而不是整个虚拟桌面：
             // 否则多屏时功能栏会被摆到相邻屏幕上，甚至落在物理屏幕之外
-            var screen = GetScreenRectAt(new System.Windows.Point(
+            var screen = GetScreenRectAt(new Point(
                 _selectionLeft + _selectionWidth, _selectionTop + _selectionHeight));
 
             double x = _selectionLeft + _selectionWidth - size.Width;
@@ -761,6 +822,7 @@ namespace VPetLLM.UI.Windows
             Canvas.SetTop(Toolbar, y);
         }
 
+#if !VPET_AVALONIA
         private bool IsWithinToolbar(DependencyObject? source)
         {
             while (source is not null)
@@ -772,8 +834,9 @@ namespace VPetLLM.UI.Windows
             }
             return false;
         }
+#endif
 
-        private void OnMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        private void OnMouseRightButtonDown(object? sender, MouseButtonEventArgs e)
         {
             // 右键取消，和 ShareX 一致
             Cancel("用户右键取消");
@@ -803,7 +866,7 @@ namespace VPetLLM.UI.Windows
 
             _activeTool = tool;
             _toolDragging = false;
-            ShapePreview.Visibility = Visibility.Collapsed;
+            SetVisible(ShapePreview, false);
 
             // ToolButton 模板把 Background 做了 TemplateBinding，直接改属性即可当作选中态
             BtnMosaic.Background = tool == EditTool.Mosaic
@@ -827,7 +890,11 @@ namespace VPetLLM.UI.Windows
                 ShapePreview.StrokeThickness = 1;
             }
 
+#if VPET_AVALONIA
+            Cursor = tool == EditTool.None ? CrossCursor : AnnotationCursor;
+#else
             Cursor = tool == EditTool.None ? Cursors.Cross : Cursors.Pen;
+#endif
 
             HintText.Text = tool switch
             {
@@ -835,11 +902,11 @@ namespace VPetLLM.UI.Windows
                 EditTool.Rectangle => "在选区内拖动画出标记框，Ctrl+Z 撤销；再次点击「画框」退出",
                 _ => DefaultHint
             };
-            HintPanel.Visibility = tool == EditTool.None ? Visibility.Collapsed : Visibility.Visible;
+            SetVisible(HintPanel, tool != EditTool.None);
             if (tool != EditTool.None) LayoutOverlay();
         }
 
-        private void BeginToolDrag(System.Windows.Point start)
+        private void BeginToolDrag(Point start)
         {
             _toolDragging = true;
             _toolStart = start;
@@ -848,7 +915,7 @@ namespace VPetLLM.UI.Windows
             _toolWidth = 0;
             _toolHeight = 0;
 
-            ShapePreview.Visibility = Visibility.Visible;
+            SetVisible(ShapePreview, true);
             Canvas.SetLeft(ShapePreview, start.X);
             Canvas.SetTop(ShapePreview, start.Y);
             ShapePreview.Width = 0;
@@ -856,7 +923,7 @@ namespace VPetLLM.UI.Windows
             CaptureMouse();
         }
 
-        private void UpdateToolPreview(System.Windows.Point current)
+        private void UpdateToolPreview(Point current)
         {
             _toolLeft = Math.Min(_toolStart.X, current.X);
             _toolTop = Math.Min(_toolStart.Y, current.Y);
@@ -873,7 +940,7 @@ namespace VPetLLM.UI.Windows
         {
             _toolDragging = false;
             ReleaseMouseCapture();
-            ShapePreview.Visibility = Visibility.Collapsed;
+            SetVisible(ShapePreview, false);
 
             if (_toolWidth < 2 || _toolHeight < 2) return;
 
@@ -906,11 +973,15 @@ namespace VPetLLM.UI.Windows
 
             try
             {
+#if VPET_AVALONIA
+                _editable = ScreenCapture.CropBitmap(_frozen, new Int32Rect(_frozen.PixelSize));
+#else
                 var normalized = _frozen.Format == PixelFormats.Bgra32
                     ? _frozen
                     : new FormatConvertedBitmap(_frozen, PixelFormats.Bgra32, null, 0);
 
                 _editable = new WriteableBitmap(normalized);
+#endif
                 FrozenScreen.Source = _editable;
                 return true;
             }
@@ -951,14 +1022,14 @@ namespace VPetLLM.UI.Windows
             {
                 int stride = target.Width * 4;
                 var pixels = new byte[stride * target.Height];
-                _editable!.CopyPixels(target, pixels, stride, 0);
+                ReadPixels(_editable!, target, pixels, stride);
 
                 // 先存原样再改，撤销直接写回
                 PushUndo(target, (byte[])pixels.Clone());
 
                 edit(pixels, target.Width, target.Height, stride);
 
-                _editable.WritePixels(target, pixels, stride, 0);
+                WritePixels(_editable!, target, pixels, stride);
                 Logger.Log($"winScreenshotCapture: 已应用标注 {_activeTool} {target.Width}x{target.Height}");
             }
             catch (Exception ex)
@@ -1075,7 +1146,7 @@ namespace VPetLLM.UI.Windows
             {
                 var (region, pixels) = _undoStack[^1];
                 _undoStack.RemoveAt(_undoStack.Count - 1);
-                _editable.WritePixels(region, pixels, region.Width * 4, 0);
+                WritePixels(_editable, region, pixels, region.Width * 4);
             }
             catch (Exception ex)
             {
@@ -1088,11 +1159,11 @@ namespace VPetLLM.UI.Windows
         /// <summary>
         /// 更新跟随光标的像素放大镜：显示放大后的邻域、屏幕坐标、选区尺寸和当前像素颜色
         /// </summary>
-        private void UpdateMagnifier(System.Windows.Point canvasPoint)
+        private void UpdateMagnifier(Point canvasPoint)
         {
             if (_frozen is null)
             {
-                Magnifier.Visibility = Visibility.Collapsed;
+                SetVisible(Magnifier, false);
                 return;
             }
 
@@ -1102,13 +1173,13 @@ namespace VPetLLM.UI.Windows
 
                 // 采样窗口贴边时整体平移，保证始终取满 15x15，避免边缘处放大倍率突变
                 int half = MagnifierSamplePixels / 2;
-                int originX = Math.Clamp(px - half, 0, Math.Max(0, _frozen.PixelWidth - MagnifierSamplePixels));
-                int originY = Math.Clamp(py - half, 0, Math.Max(0, _frozen.PixelHeight - MagnifierSamplePixels));
-                int sampleW = Math.Min(MagnifierSamplePixels, _frozen.PixelWidth);
-                int sampleH = Math.Min(MagnifierSamplePixels, _frozen.PixelHeight);
+                int originX = Math.Clamp(px - half, 0, Math.Max(0, PixelWidth(_frozen) - MagnifierSamplePixels));
+                int originY = Math.Clamp(py - half, 0, Math.Max(0, PixelHeight(_frozen) - MagnifierSamplePixels));
+                int sampleW = Math.Min(MagnifierSamplePixels, PixelWidth(_frozen));
+                int sampleH = Math.Min(MagnifierSamplePixels, PixelHeight(_frozen));
 
                 // 从当前图像取样，涂过的马赛克在放大镜里也能看到
-                MagnifierImage.Source = new CroppedBitmap(CurrentImage!, new Int32Rect(originX, originY, sampleW, sampleH));
+                SetMagnifierImage(new Int32Rect(originX, originY, sampleW, sampleH));
 
                 // 十字准星对准真正被采样的那个像素（贴边时不在正中）
                 double cellW = MagnifierBoxSize / sampleW;
@@ -1131,25 +1202,25 @@ namespace VPetLLM.UI.Windows
                 }
 
                 PositionMagnifier(canvasPoint);
-                if (Magnifier.Visibility != Visibility.Visible)
+                if (!IsShown(Magnifier))
                 {
-                    Magnifier.Visibility = Visibility.Visible;
+                    SetVisible(Magnifier, true);
                     FadeIn(Magnifier, 110);
                 }
             }
             catch (Exception ex)
             {
                 Logger.Log($"winScreenshotCapture: 放大镜更新失败: {ex.Message}");
-                Magnifier.Visibility = Visibility.Collapsed;
+                SetVisible(Magnifier, false);
             }
         }
 
         /// <summary>
         /// 把放大镜放在光标右下方；贴近屏幕边缘时翻转，保证不被裁掉
         /// </summary>
-        private void PositionMagnifier(System.Windows.Point canvasPoint)
+        private void PositionMagnifier(Point canvasPoint)
         {
-            Magnifier.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Magnifier.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             var size = Magnifier.DesiredSize;
 
             // 同样以光标所在屏幕为界，避免放大镜跨到相邻屏或被推出物理屏幕
@@ -1167,17 +1238,17 @@ namespace VPetLLM.UI.Windows
             Canvas.SetTop(Magnifier, Math.Clamp(y, screen.Top, Math.Max(screen.Top, screen.Bottom - size.Height)));
         }
 
-        private System.Windows.Media.Color? GetPixelColor(int px, int py)
+        private Color? GetPixelColor(int px, int py)
         {
             try
             {
                 var img = CurrentImage;
-                if (img is null || px < 0 || py < 0 || px >= img.PixelWidth || py >= img.PixelHeight) return null;
+                if (img is null || px < 0 || py < 0 || px >= PixelWidth(img) || py >= PixelHeight(img)) return null;
 
                 var pixel = new byte[4];
-                new CroppedBitmap(img, new Int32Rect(px, py, 1, 1)).CopyPixels(pixel, 4, 0);
+                ReadPixels(img, new Int32Rect(px, py, 1, 1), pixel, 4);
                 // CreateBitmapSourceFromHBitmap 产出的是 BGRA 排列
-                return System.Windows.Media.Color.FromRgb(pixel[2], pixel[1], pixel[0]);
+                return Color.FromRgb(pixel[2], pixel[1], pixel[0]);
             }
             catch
             {
@@ -1192,29 +1263,33 @@ namespace VPetLLM.UI.Windows
         /// 缩放比直接由底图尺寸与画布尺寸相除得到，比查询 DPI 更可靠，
         /// 多显示器混合 DPI 时也不会算偏。
         /// </summary>
-        private (int x, int y) CanvasToPixel(System.Windows.Point p)
+        private (int x, int y) CanvasToPixel(Point p)
         {
             double scaleX = ScaleX(), scaleY = ScaleY();
             int px = (int)Math.Round(p.X * scaleX);
             int py = (int)Math.Round(p.Y * scaleY);
-            return (Math.Clamp(px, 0, Math.Max(0, (_frozen?.PixelWidth ?? 1) - 1)),
-                    Math.Clamp(py, 0, Math.Max(0, (_frozen?.PixelHeight ?? 1) - 1)));
+            return (Math.Clamp(px, 0, Math.Max(0, (_virtualBounds.Width) - 1)),
+                    Math.Clamp(py, 0, Math.Max(0, (_virtualBounds.Height) - 1)));
         }
 
         private double ScaleX() =>
-            _frozen is not null && OverlayCanvas.ActualWidth > 0 ? _frozen.PixelWidth / OverlayCanvas.ActualWidth : 1.0;
+            _frozen is not null && CanvasWidth > 0 ? PixelWidth(_frozen) / CanvasWidth : 1.0;
 
         private double ScaleY() =>
-            _frozen is not null && OverlayCanvas.ActualHeight > 0 ? _frozen.PixelHeight / OverlayCanvas.ActualHeight : 1.0;
+            _frozen is not null && CanvasHeight > 0 ? PixelHeight(_frozen) / CanvasHeight : 1.0;
 
         private int PixelLength(double canvasLength, bool horizontal) =>
             (int)Math.Round(canvasLength * (horizontal ? ScaleX() : ScaleY()));
 
         // ==================== 确认 / 取消 ====================
 
-        private void OnKeyDown(object sender, KeyEventArgs e)
+        private void OnKeyDown(object? sender, KeyEventArgs e)
         {
+#if VPET_AVALONIA
+            bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+#else
             bool ctrl = e.KeyboardDevice.Modifiers.HasFlag(ModifierKeys.Control);
+#endif
 
             if (e.Key == Key.Escape)
             {
@@ -1253,7 +1328,11 @@ namespace VPetLLM.UI.Windows
             else if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
             {
                 // 方向键微调选区。ShareX 用 Shift 切换到大步长，这里沿用同样的手感。
+#if VPET_AVALONIA
+                bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+#else
                 bool shift = e.KeyboardDevice.Modifiers.HasFlag(ModifierKeys.Shift);
+#endif
                 NudgeSelection(e.Key, shift ? NudgeSpeedFast : NudgeSpeedSlow);
                 e.Handled = true;
             }
@@ -1268,8 +1347,8 @@ namespace VPetLLM.UI.Windows
 
             ClearHighlight();
 
-            SelectionRect.Visibility = Visibility.Visible;
-            ApplySelectionRect(new Rect(0, 0, OverlayCanvas.ActualWidth, OverlayCanvas.ActualHeight));
+            SetVisible(SelectionRect, true);
+            ApplySelectionRect(new Rect(0, 0, CanvasWidth, CanvasHeight));
             ShowToolbar();
         }
 
@@ -1286,8 +1365,8 @@ namespace VPetLLM.UI.Windows
 
             StopHoverAnimation();
 
-            double maxX = Math.Max(0, OverlayCanvas.ActualWidth - _selectionWidth);
-            double maxY = Math.Max(0, OverlayCanvas.ActualHeight - _selectionHeight);
+            double maxX = Math.Max(0, CanvasWidth - _selectionWidth);
+            double maxY = Math.Max(0, CanvasHeight - _selectionHeight);
 
             ApplySelectionRect(new Rect(
                 Math.Clamp(_selectionLeft + dx, 0, maxX),
@@ -1296,7 +1375,7 @@ namespace VPetLLM.UI.Windows
                 _selectionHeight));
 
             // 选区动了，功能栏要跟着走，否则会脱节地留在原地
-            if (Toolbar.Visibility == Visibility.Visible) ShowToolbar();
+            if (IsShown(Toolbar)) ShowToolbar();
         }
 
         private void Cancel(string reason)
@@ -1318,10 +1397,12 @@ namespace VPetLLM.UI.Windows
             int width = (int)Math.Round(_selectionWidth * scaleX);
             int height = (int)Math.Round(_selectionHeight * scaleY);
 
-            x = Math.Clamp(x, 0, _frozen!.PixelWidth - 1);
-            y = Math.Clamp(y, 0, _frozen.PixelHeight - 1);
-            width = Math.Clamp(width, 1, _frozen.PixelWidth - x);
-            height = Math.Clamp(height, 1, _frozen.PixelHeight - y);
+            int pixelWidth = PixelWidth(_frozen!);
+            int pixelHeight = PixelHeight(_frozen!);
+            x = Math.Clamp(x, 0, pixelWidth - 1);
+            y = Math.Clamp(y, 0, pixelHeight - 1);
+            width = Math.Clamp(width, 1, pixelWidth - x);
+            height = Math.Clamp(height, 1, pixelHeight - y);
 
             return new Int32Rect(x, y, width, height);
         }
@@ -1330,6 +1411,7 @@ namespace VPetLLM.UI.Windows
         /// 复制到剪贴板。不关窗口——确认才是主操作，复制只是顺手，
         /// 关掉会让 AI 发起的那条请求莫名其妙地变成「用户取消」。
         /// </summary>
+#if !VPET_AVALONIA
         private void CopySelectionToClipboard()
         {
             if (_frozen is null || !HasUsableSelection()) return;
@@ -1346,10 +1428,12 @@ namespace VPetLLM.UI.Windows
                 FlashToolbarMessage("复制失败");
             }
         }
+#endif
 
         /// <summary>
         /// 另存为 PNG。同样不关窗口。
         /// </summary>
+#if !VPET_AVALONIA
         private void SaveSelectionToFile()
         {
             if (_frozen is null || !HasUsableSelection()) return;
@@ -1392,6 +1476,7 @@ namespace VPetLLM.UI.Windows
                 Activate();
             }
         }
+#endif
 
         /// <summary>
         /// 在功能栏的尺寸位置上短暂显示一条反馈，随后恢复尺寸显示
@@ -1400,7 +1485,7 @@ namespace VPetLLM.UI.Windows
         {
             ToolbarSizeText.Text = message;
 
-            var timer = new System.Windows.Threading.DispatcherTimer
+            var timer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(1.5)
             };
@@ -1414,6 +1499,22 @@ namespace VPetLLM.UI.Windows
             };
             timer.Start();
         }
+
+#if !VPET_AVALONIA
+        private double CanvasWidth => OverlayCanvas.ActualWidth;
+        private double CanvasHeight => OverlayCanvas.ActualHeight;
+        private static bool IsShown(UIElement element) => element.Visibility == Visibility.Visible;
+        private static void SetVisible(UIElement element, bool value) =>
+            element.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        private static int PixelWidth(BitmapSource bitmap) => bitmap.PixelWidth;
+        private static int PixelHeight(BitmapSource bitmap) => bitmap.PixelHeight;
+        private static void ReadPixels(BitmapSource bitmap, Int32Rect region, byte[] pixels, int stride) =>
+            bitmap.CopyPixels(region, pixels, stride, 0);
+        private static void WritePixels(WriteableBitmap bitmap, Int32Rect region, byte[] pixels, int stride) =>
+            bitmap.WritePixels(region, pixels, stride, 0);
+        private void SetMagnifierImage(Int32Rect region) =>
+            MagnifierImage.Source = new CroppedBitmap(CurrentImage!, region);
+#endif
 
         private void CaptureSelectedRegion()
         {

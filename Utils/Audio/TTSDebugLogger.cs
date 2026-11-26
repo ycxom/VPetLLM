@@ -86,7 +86,7 @@ namespace VPetLLM.Utils.Audio
 
                 if (_isEnabled)
                 {
-                    var logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VPetLLM", "Logs");
+                    var logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify), "VPetLLM", "Logs");
                     Directory.CreateDirectory(logDir);
 
                     var logFileName = $"TTS_Debug_{DateTime.Now:yyyyMMdd_HHmmss}.log";

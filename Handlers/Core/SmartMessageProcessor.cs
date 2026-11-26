@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 using VPetLLM.Utils.Audio;
 using VPetLLM.Core.TTS;
 
@@ -95,9 +95,7 @@ namespace VPetLLM.Handlers.Core
         {
             try
             {
-                var dllPath = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
-                var mpvDir = Path.Combine(dllPath ?? "", "mpv");
-                var mpvPath = Path.Combine(mpvDir, "mpv.exe");
+                var mpvPath = MpvPlayer.GetDefaultExecutablePath();
 
                 if (File.Exists(mpvPath))
                 {
@@ -1013,7 +1011,7 @@ namespace VPetLLM.Handlers.Core
             try
             {
                 // 使用智能过渡逻辑（借鉴 ChatVPet 的 DisplayThinkToSayRndAutoNoForce）
-                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                await VPetLLM.UiDispatcher.InvokeAsync(() =>
                 {
                     try
                     {
@@ -1051,7 +1049,7 @@ namespace VPetLLM.Handlers.Core
                             // 如果找到思考结束动画，播放它
                             if (thinkEndAnimations.Count > 0)
                             {
-                                var selectedAnimation = thinkEndAnimations[VPet_Simulator.Core.Function.Rnd.Next(thinkEndAnimations.Count)];
+                                var selectedAnimation = thinkEndAnimations[Random.Shared.Next(thinkEndAnimations.Count)];
                                 _plugin.MW.Main.Display(selectedAnimation, onAnimationComplete);
                                 Logger.LogVerbose($"SmartMessageProcessor: 播放思考结束动画，共 {thinkEndAnimations.Count} 个可选");
                             }
@@ -1071,7 +1069,7 @@ namespace VPetLLM.Handlers.Core
                                 if (!_isBubbleDisplayed)
                                 {
                                     Logger.LogVerbose("SmartMessageProcessor: 超时保护触发，强制显示气泡");
-                                    await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                                    await VPetLLM.UiDispatcher.InvokeAsync(() =>
                                     {
                                         _plugin.MW.Main.SayGuarded(text, null, false);
                                         _isBubbleDisplayed = true;
@@ -1122,7 +1120,7 @@ namespace VPetLLM.Handlers.Core
                 // 最终回退：确保气泡一定会显示
                 try
                 {
-                    await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                    await VPetLLM.UiDispatcher.InvokeAsync(() =>
                     {
                         _plugin.MW.Main.SayGuarded(text, null, false);
                     });
@@ -1173,7 +1171,7 @@ namespace VPetLLM.Handlers.Core
                 // 等待所有Timer都停止
                 while (elapsedMs < maxWaitMs && !InterruptManager.IsInterrupted)
                 {
-                    bool isAnyTimerRunning = await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                    bool isAnyTimerRunning = await VPetLLM.UiDispatcher.InvokeAsync(() =>
                     {
                         try
                         {
@@ -1644,7 +1642,7 @@ namespace VPetLLM.Handlers.Core
         {
             try
             {
-                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                await VPetLLM.UiDispatcher.InvokeAsync(() =>
                 {
                     // 检查宠物是否正在思考状态
                     if (_plugin.MW?.Main?.DisplayType?.Name == "think")
@@ -1661,7 +1659,7 @@ namespace VPetLLM.Handlers.Core
                         if (thinkEndAnimations.Count > 0)
                         {
                             // 播放思考结束动画
-                            var selectedAnimation = thinkEndAnimations[VPet_Simulator.Core.Function.Rnd.Next(thinkEndAnimations.Count)];
+                            var selectedAnimation = thinkEndAnimations[Random.Shared.Next(thinkEndAnimations.Count)];
                             _plugin.MW.Main.Display(selectedAnimation, () =>
                             {
                                 Logger.LogVerbose("SmartMessageProcessor: 思考结束动画播放完成（Plugin模式）");

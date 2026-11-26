@@ -46,6 +46,8 @@ namespace VPetLLM.Core.Services
         /// </summary>
         private static (string Name, long Size) DetectLargestGpu()
         {
+            if (!OperatingSystem.IsWindows()) return ("", 0);
+
             const string adapters = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
 
             var largest = ("", 0L);

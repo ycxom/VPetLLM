@@ -1,6 +1,13 @@
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+#else
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+#endif
 
 namespace VPetLLM.UI.Windows
 {
@@ -12,13 +19,21 @@ namespace VPetLLM.UI.Windows
             LoadImage(imageData);
 
             // 在代码中注册 KeyDown 事件以支持 Escape 关闭
-            PreviewKeyDown += (s, e) =>
+#if VPET_AVALONIA
+            AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+            Closed += (_, _) => (ImagePreview.Source as Bitmap)?.Dispose();
+#else
+            PreviewKeyDown += OnPreviewKeyDown;
+#endif
+        }
+
+        private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
             {
-                if (e.Key == Key.Escape)
-                {
-                    Close();
-                }
-            };
+                e.Handled = true;
+                Close();
+            }
         }
 
         private void LoadImage(byte[] imageData)
@@ -32,12 +47,16 @@ namespace VPetLLM.UI.Windows
                 }
 
                 using var ms = new MemoryStream(imageData);
+#if VPET_AVALONIA
+                var bitmap = new Bitmap(ms);
+#else
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
                 bitmap.StreamSource = ms;
                 bitmap.EndInit();
                 bitmap.Freeze();
+#endif
 
                 ImagePreview.Source = bitmap;
             }

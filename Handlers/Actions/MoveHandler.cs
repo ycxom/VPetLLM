@@ -1,5 +1,9 @@
 using System.Globalization;
+#if VPET_AVALONIA
+using Window = VPet_Simulator.MutiPlatform.MainWindow;
+#else
 using System.Windows;
+#endif
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
 
@@ -39,8 +43,26 @@ namespace VPetLLM.Handlers.Actions
                 Logger.Log($"MoveHandler: Error getting move area: {ex.Message}; using primary screen");
             }
 
+#if VPET_AVALONIA
+            (screenX, screenY, screenWidth, screenHeight) = mainWindow.Dispatcher.Invoke(() =>
+            {
+                if (mainWindow is not Window window)
+                    return (0d, 0d, 1920d, 1080d);
+
+                var screens = window.Screens;
+                var screen = screens?.Primary ?? screens?.ScreenFromWindow(window)
+                    ?? screens?.All.FirstOrDefault();
+                if (screen is null)
+                    return (0d, 0d, 1920d, 1080d);
+
+                var bounds = screen.Bounds;
+                var scale = screen.Scaling > 0 ? screen.Scaling : 1;
+                return (bounds.X / scale, bounds.Y / scale, bounds.Width / scale, bounds.Height / scale);
+            });
+#else
             screenWidth = SystemParameters.PrimaryScreenWidth;
             screenHeight = SystemParameters.PrimaryScreenHeight;
+#endif
         }
 
         private static bool CanMove(IMainWindow mainWindow)
@@ -60,6 +82,12 @@ namespace VPetLLM.Handlers.Actions
             if (mainWindow.Set?.AllowMove != true)
             {
                 Logger.Log("MoveHandler: VPet host movement is disabled; ignoring move request");
+                return false;
+            }
+
+            if (!VPetHostAdapter.CanPositionWindow(mainWindow))
+            {
+                Logger.Log("MoveHandler: VPet host does not support programmatic window positioning");
                 return false;
             }
 
@@ -91,7 +119,7 @@ namespace VPetLLM.Handlers.Actions
             left = top = width = height = 0;
             if (mainWindow is not Window window)
             {
-                Logger.Log("MoveHandler: Main window does not derive from System.Windows.Window");
+                Logger.Log("MoveHandler: Host window does not expose position and size");
                 return false;
             }
 

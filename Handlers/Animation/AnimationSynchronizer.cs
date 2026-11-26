@@ -1,4 +1,13 @@
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Threading;
+using Main = VPet_Simulator.Core.MutiPlatform.Display.Main;
+using IGraph = VPet_Simulator.Core.MutiPlatform.Graph.IAvaloniaGraph;
+#else
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+#endif
 using VPet_Simulator.Core;
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
@@ -12,6 +21,14 @@ namespace VPetLLM.Handlers.Animation
     /// </summary>
     public class AnimationSynchronizer : IDisposable
     {
+#if VPET_AVALONIA
+        private static Dispatcher? UiDispatcher => Dispatcher.UIThread;
+        private static bool IsVisible(Decorator? decorator) => decorator?.IsVisible == true;
+#else
+        private static Dispatcher? UiDispatcher => Application.Current?.Dispatcher;
+        private static bool IsVisible(Decorator? decorator) => decorator?.Visibility == Visibility.Visible;
+#endif
+
         private readonly SemaphoreSlim _animationLock = new SemaphoreSlim(1, 1);
 
         // 显示权代际号。每下发一个动画就 +1。
@@ -73,18 +90,19 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         public T ExecuteOnUIThread<T>(Func<T> action)
         {
-            if (Application.Current?.Dispatcher is null)
+            var dispatcher = UiDispatcher;
+            if (dispatcher is null)
             {
                 Logger.Log("AnimationSynchronizer: Dispatcher is null, executing directly");
                 return action();
             }
 
-            if (Application.Current.Dispatcher.CheckAccess())
+            if (dispatcher.CheckAccess())
             {
                 return action();
             }
 
-            return Application.Current.Dispatcher.Invoke(action);
+            return dispatcher.Invoke(action);
         }
 
         /// <summary>
@@ -92,20 +110,21 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         public void ExecuteOnUIThread(Action action)
         {
-            if (Application.Current?.Dispatcher is null)
+            var dispatcher = UiDispatcher;
+            if (dispatcher is null)
             {
                 Logger.Log("AnimationSynchronizer: Dispatcher is null, executing directly");
                 action();
                 return;
             }
 
-            if (Application.Current.Dispatcher.CheckAccess())
+            if (dispatcher.CheckAccess())
             {
                 action();
                 return;
             }
 
-            Application.Current.Dispatcher.Invoke(action);
+            dispatcher.Invoke(action);
         }
 
         /// <summary>
@@ -113,18 +132,19 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         public async Task<T> ExecuteOnUIThreadAsync<T>(Func<T> action)
         {
-            if (Application.Current?.Dispatcher is null)
+            var dispatcher = UiDispatcher;
+            if (dispatcher is null)
             {
                 Logger.Log("AnimationSynchronizer: Dispatcher is null, executing directly");
                 return action();
             }
 
-            if (Application.Current.Dispatcher.CheckAccess())
+            if (dispatcher.CheckAccess())
             {
                 return action();
             }
 
-            return await Application.Current.Dispatcher.InvokeAsync(action);
+            return await dispatcher.InvokeAsync(action);
         }
 
         /// <summary>
@@ -167,12 +187,16 @@ namespace VPetLLM.Handlers.Animation
             {
                 try
                 {
+#if VPET_AVALONIA
+                    return (int)mainWindow.Main.VoiceRemaining.TotalMilliseconds;
+#else
                     var voicePlayer = VPetHostAdapter.GetVoicePlayer(mainWindow) as System.Windows.Media.MediaPlayer;
                     if (voicePlayer?.Clock?.NaturalDuration.HasTimeSpan == true)
                     {
                         var remaining = voicePlayer.Clock.NaturalDuration.TimeSpan - (voicePlayer.Clock.CurrentTime ?? TimeSpan.Zero);
                         return (int)remaining.TotalMilliseconds;
                     }
+#endif
                 }
                 catch (Exception ex)
                 {
@@ -375,19 +399,19 @@ namespace VPetLLM.Handlers.Animation
                     if (!VPetHostAdapter.TryGetPetGrids(mainWindow, out var petGridObj, out var petGrid2Obj))
                         return false;
 
-                    var petGrid = petGridObj as System.Windows.Controls.Decorator;
-                    var petGrid2 = petGrid2Obj as System.Windows.Controls.Decorator;
+                    var petGrid = petGridObj as Decorator;
+                    var petGrid2 = petGrid2Obj as Decorator;
 
                     if (petGrid is null || petGrid2 is null) return false;
 
                     // 检查哪个 Grid 当前可见并尝试继续其动画
-                    if (petGrid.Visibility == System.Windows.Visibility.Visible && petGrid.Tag is IGraph ig1)
+                    if (IsVisible(petGrid) && petGrid?.Tag is IGraph ig1)
                     {
                         ig1.SetContinue();
                         Logger.Log("AnimationSynchronizer: Continued animation on PetGrid");
                         return true;
                     }
-                    else if (petGrid2.Visibility == System.Windows.Visibility.Visible && petGrid2.Tag is IGraph ig2)
+                    else if (IsVisible(petGrid2) && petGrid2?.Tag is IGraph ig2)
                     {
                         ig2.SetContinue();
                         Logger.Log("AnimationSynchronizer: Continued animation on PetGrid2");
@@ -419,17 +443,17 @@ namespace VPetLLM.Handlers.Animation
                     if (!VPetHostAdapter.TryGetPetGrids(mainWindow, out var petGridObj, out var petGrid2Obj))
                         return false;
 
-                    var petGrid = petGridObj as System.Windows.Controls.Decorator;
-                    var petGrid2 = petGrid2Obj as System.Windows.Controls.Decorator;
+                    var petGrid = petGridObj as Decorator;
+                    var petGrid2 = petGrid2Obj as Decorator;
 
                     // 检查当前可见的 Grid 的动画状态
-                    if (petGrid?.Visibility == System.Windows.Visibility.Visible && petGrid.Tag is IGraph ig1)
+                    if (IsVisible(petGrid) && petGrid?.Tag is IGraph ig1)
                     {
-                        return ig1.Control?.PlayState ?? false;
+                        return IsGraphPlaying(ig1);
                     }
-                    else if (petGrid2?.Visibility == System.Windows.Visibility.Visible && petGrid2.Tag is IGraph ig2)
+                    else if (IsVisible(petGrid2) && petGrid2?.Tag is IGraph ig2)
                     {
-                        return ig2.Control?.PlayState ?? false;
+                        return IsGraphPlaying(ig2);
                     }
                 }
                 catch (Exception ex)
@@ -439,6 +463,15 @@ namespace VPetLLM.Handlers.Animation
 
                 return false;
             });
+        }
+
+        private static bool IsGraphPlaying(IGraph graph)
+        {
+#if VPET_AVALONIA
+            return graph.Control is GraphTaskControl { PlayState: true };
+#else
+            return graph.Control?.PlayState ?? false;
+#endif
         }
 
         /// <summary>

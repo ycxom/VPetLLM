@@ -1,7 +1,18 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using FontWeights = Avalonia.Media.FontWeight;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+#endif
 
 namespace VPetLLM.UI.Windows
 {
@@ -37,8 +48,13 @@ namespace VPetLLM.UI.Windows
             this.Height = 240;  // 增加高度以完整显示内容
             this.Width = 450;   // 增加宽度
             this.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+#if VPET_AVALONIA
+            this.CanResize = false;
+            this.ShowInTaskbar = false;
+#else
             this.ResizeMode = ResizeMode.NoResize;
             this.WindowStyle = WindowStyle.ToolWindow;
+#endif
             this.Topmost = true;
             this.Background = new SolidColorBrush(Color.FromRgb(245, 245, 245));
 
@@ -105,67 +121,60 @@ namespace VPetLLM.UI.Windows
             this.Content = mainGrid;
         }
 
-        private void Window_KeyDown(object sender, KeyEventArgs e)
+        private void Window_KeyDown(object? sender, KeyEventArgs e)
         {
-            Logger.Log($"HotkeyCapture: KeyDown - Key: {e.Key}, SystemKey: {e.SystemKey}, Modifiers: {Keyboard.Modifiers}");
-
             e.Handled = true;
-
-            // ESC 键取消
             if (e.Key == Key.Escape)
             {
-                Logger.Log("HotkeyCapture: ESC pressed, cancelling");
-                this.DialogResult = false;
-                this.Close();
+#if VPET_AVALONIA
+                Close(false);
+#else
+                DialogResult = false;
+#endif
                 return;
             }
 
-            // 忽略单独的修饰键
-            if (e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl ||
-                e.Key == Key.LeftAlt || e.Key == Key.RightAlt ||
-                e.Key == Key.LeftShift || e.Key == Key.RightShift ||
-                e.Key == Key.LWin || e.Key == Key.RWin ||
-                e.Key == Key.System)
-            {
-                // 显示当前按下的修饰键
-                var modifiers = new List<string>();
-                if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
-                    modifiers.Add("Ctrl");
-                if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0)
-                    modifiers.Add("Alt");
-                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
-                    modifiers.Add("Shift");
-                if ((Keyboard.Modifiers & ModifierKeys.Windows) != 0)
-                    modifiers.Add("Win");
-
-                if (modifiers.Count > 0)
-                {
-                    _hotkeyDisplay.Text = string.Join(" + ", modifiers) + " + ?";
-                    _hintText.Text = "请继续按下一个普通键";
-                }
-
-                Logger.Log($"HotkeyCapture: Modifier key only, waiting for actual key. Current modifiers: {string.Join("+", modifiers)}");
+            if (IsCaptured)
                 return;
-            }
 
-            // 获取修饰键
+#if VPET_AVALONIA
+            var key = e.Key;
+            var modifiers = e.KeyModifiers;
+            var ctrl = KeyModifiers.Control;
+            var alt = KeyModifiers.Alt;
+            var shift = KeyModifiers.Shift;
+            var win = KeyModifiers.Meta;
+#else
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var modifiers = Keyboard.Modifiers;
+            var ctrl = ModifierKeys.Control;
+            var alt = ModifierKeys.Alt;
+            var shift = ModifierKeys.Shift;
+            var win = ModifierKeys.Windows;
+#endif
             var capturedModifiers = new List<string>();
-            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+            if ((modifiers & ctrl) != 0)
                 capturedModifiers.Add("Ctrl");
-            if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0)
+            if ((modifiers & alt) != 0)
                 capturedModifiers.Add("Alt");
-            if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+            if ((modifiers & shift) != 0)
                 capturedModifiers.Add("Shift");
-            if ((Keyboard.Modifiers & ModifierKeys.Windows) != 0)
+            if ((modifiers & win) != 0)
                 capturedModifiers.Add("Win");
 
-            // 获取按键
-            var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            var keyString = key.ToString();
+            if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or
+                Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin or Key.None)
+            {
+                if (capturedModifiers.Count > 0)
+                {
+                    _hotkeyDisplay.Text = string.Join(" + ", capturedModifiers) + " + ?";
+                    _hintText.Text = "请继续按下一个普通键";
+                }
+                return;
+            }
 
-            // 保存结果
             CapturedModifiers = string.Join("+", capturedModifiers);
-            CapturedKey = keyString;
+            CapturedKey = key.ToString();
             IsCaptured = true;
 
             // 显示捕获的快捷键
@@ -183,15 +192,19 @@ namespace VPetLLM.UI.Windows
             Logger.Log($"HotkeyCapture: Captured successfully - Modifiers: {CapturedModifiers}, Key: {CapturedKey}");
 
             // 延迟关闭，让用户看到结果
-            var timer = new System.Windows.Threading.DispatcherTimer
+            var timer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromMilliseconds(500)
             };
+            Closed += (_, _) => timer.Stop();
             timer.Tick += (s, args) =>
             {
                 timer.Stop();
-                this.DialogResult = true;
-                this.Close();
+#if VPET_AVALONIA
+                Close(true);
+#else
+                DialogResult = true;
+#endif
             };
             timer.Start();
         }

@@ -1,7 +1,23 @@
-﻿using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Linq;
 using System.Collections.ObjectModel;
 using System.Net;
 using System.Net.Http;
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using SettingsElement = Avalonia.Controls.Control;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -9,6 +25,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using SettingsElement = System.Windows.FrameworkElement;
+#endif
 using VPetLLM.Services;
 using VPetLLM.UI.Controls;
 using VPetLLM.Utils.Common;
@@ -171,6 +189,46 @@ namespace VPetLLM.UI.Windows
         // 视觉节点集合（用于多模态提供商配置）
         private System.Collections.ObjectModel.ObservableCollection<Configuration.SelectableVisionNode> _visionNodes = new();
 
+        private static void SetControlVisibility(SettingsElement element, bool isVisible)
+        {
+#if VPET_AVALONIA
+            element.IsVisible = isVisible;
+#else
+            element.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+#endif
+        }
+
+#if VPET_AVALONIA
+        private Control? FindName(string name) => this.FindControl<Control>(name);
+
+        private static object? GetControlToolTip(Control control) => ToolTip.GetTip(control);
+
+        private void AboutTab_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+        {
+            if (!ReferenceEquals(sender, e.Source) || Tabs_Settings.SelectedItem != Tab_About || _aboutTabLoaded)
+                return;
+            _aboutTabLoaded = true;
+            LoadAboutTabInfo();
+        }
+
+        private void VisionNodeCheckBox_IsCheckedChanged(object sender, RoutedEventArgs e)
+        {
+            if (sender is CheckBox { IsChecked: true })
+                VisionNodeCheckBox_Checked(sender, e);
+            else
+                VisionNodeCheckBox_Unchecked(sender, e);
+        }
+#else
+        private static object? GetControlToolTip(FrameworkElement control) => control.ToolTip;
+#endif
+
+#if VPET_AVALONIA
+        public winSettingNew()
+            : this(global::VPetLLM.VPetLLM.Instance ?? throw new InvalidOperationException("VPetLLM is not initialized."))
+        {
+        }
+#endif
+
         public winSettingNew(global::VPetLLM.VPetLLM plugin)
         {
             InitializeComponent();
@@ -212,11 +270,11 @@ namespace VPetLLM.UI.Windows
                     {
                         if (e2.PropertyName == "Item[]")
                         {
-                            Dispatcher.BeginInvoke(new Action(() =>
+                            Dispatcher.InvokeAsync(new Action(() =>
                             {
                                 UpdateUIForLanguage();
                                 this.Title = WindowTitle;
-                            }), System.Windows.Threading.DispatcherPriority.Background);
+                            }), DispatcherPriority.Background);
                         }
                     };
                     LocalizationService.Instance.PropertyChanged += _localizationChangedHandler;
@@ -225,24 +283,27 @@ namespace VPetLLM.UI.Windows
 
                 PopulatePluginPanels();
 
-                _ = Dispatcher.BeginInvoke(new Action(() =>
+                _ = Dispatcher.InvokeAsync(new Action(() =>
                 {
                     LoadMultimodalProviderSettings();
-                }), System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }), DispatcherPriority.ContextIdle);
 
-                _ = Dispatcher.BeginInvoke(new Action(() =>
+                _ = Dispatcher.InvokeAsync(new Action(() =>
                 {
                     var result = TTSPluginDetector.DetectAllOtherTTSPluginsWithCache(_plugin.MW, TTSDetectCacheBatch);
                     RefreshTTSPluginStatus(result.HasOtherEnabledTTSPlugin, result.EnabledPluginNames);
-                }), System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }), DispatcherPriority.ContextIdle);
 
-                _ = Dispatcher.BeginInvoke(new Action(() =>
+                _ = Dispatcher.InvokeAsync(new Action(() =>
                 {
                     _isLoadingSettings = false;
                     _isReadyToSave = true;
                     _uiSettingsChanged = false;
-                }), System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }), DispatcherPriority.ContextIdle);
 
+#if VPET_AVALONIA
+                Tabs_Settings.SelectionChanged += AboutTab_SelectionChanged;
+#else
                 if (FindName("Tab_About") is TabItem aboutTab)
                 {
                     aboutTab.AddHandler(System.Windows.Controls.Primitives.Selector.SelectedEvent, new RoutedEventHandler((s2, e2) =>
@@ -254,6 +315,7 @@ namespace VPetLLM.UI.Windows
                         }
                     }));
                 }
+#endif
             };
             // Ollama/Free/LMStudio/Gemini - 使用统一UI管理，这些Slider控件已不存在
             // TTS相关的Slider
@@ -390,14 +452,22 @@ namespace VPetLLM.UI.Windows
             ((TextBox)this.FindName("TextBox_ASR_OpenAI_BaseUrl")).TextChanged += Control_TextChanged;
             var comboBoxASROpenAIModel = (ComboBox)this.FindName("ComboBox_ASR_OpenAI_Model");
             comboBoxASROpenAIModel.SelectionChanged += Control_SelectionChanged;
+#if VPET_AVALONIA
+            comboBoxASROpenAIModel.AddHandler(TextBox.TextChangedEvent, Control_TextChanged, RoutingStrategies.Bubble, handledEventsToo: true);
+#else
             comboBoxASROpenAIModel.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(Control_TextChanged), true);
+#endif
 
             // Soniox ASR settings
             ((TextBox)this.FindName("TextBox_ASR_Soniox_ApiKey")).TextChanged += Control_TextChanged;
             ((TextBox)this.FindName("TextBox_ASR_Soniox_BaseUrl")).TextChanged += Control_TextChanged;
             var comboBoxASRSonioxModel = (ComboBox)this.FindName("ComboBox_ASR_Soniox_Model");
             comboBoxASRSonioxModel.SelectionChanged += ComboBox_ASR_Soniox_Model_SelectionChanged;
+#if VPET_AVALONIA
+            comboBoxASRSonioxModel.AddHandler(TextBox.TextChangedEvent, Control_TextChanged, RoutingStrategies.Bubble, handledEventsToo: true);
+#else
             comboBoxASRSonioxModel.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(Control_TextChanged), true);
+#endif
             ((CheckBox)this.FindName("CheckBox_ASR_Soniox_EnablePunctuation")).Click += Control_Click;
             ((CheckBox)this.FindName("CheckBox_ASR_Soniox_EnableProfanityFilter")).Click += Control_Click;
             ((ComboBox)this.FindName("ComboBox_ASR_OpenAI_Model")).SelectionChanged += Control_SelectionChanged;
@@ -424,7 +494,11 @@ namespace VPetLLM.UI.Windows
         // 移除所有弹窗相关方法，避免不必要的弹窗干扰用户体验
         // 提示功能已转移到DefaultPluginChecker的窗口标题横幅显示
 
+#if VPET_AVALONIA
+        private void Control_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+#else
         private void Control_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+#endif
         {
             if (_isLoadingSettings) return;
             _uiSettingsChanged = true;
@@ -497,13 +571,13 @@ namespace VPetLLM.UI.Windows
                 this.Title = WindowTitle;
 
                 // 在下一帧（空闲时）再强制刷新一次，确保语言资源完全就位后所有文本都更新
-                Dispatcher.BeginInvoke(new Action(() =>
+                Dispatcher.InvokeAsync(new Action(() =>
                 {
                     LocalizationService.Instance.Refresh();
                     UpdateUIForLanguage();
                     // 再次更新窗口标题，确保语言资源完全加载后标题正确
                     this.Title = WindowTitle;
-                }), System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }), DispatcherPriority.ContextIdle);
 
                 // 重新初始化部分非绑定或复杂逻辑的控件
                 InitializeTouchFeedbackSettings();
@@ -526,10 +600,10 @@ namespace VPetLLM.UI.Windows
                 if (isImportantConfig)
                 {
                     // 使用Dispatcher.BeginInvoke确保在UI更新完成后保存
-                    Dispatcher.BeginInvoke(new Action(() =>
+                    Dispatcher.InvokeAsync(new Action(() =>
                     {
                         SaveSettings();
-                    }), System.Windows.Threading.DispatcherPriority.Background);
+                    }), DispatcherPriority.Background);
                 }
                 else
                 {
@@ -591,9 +665,9 @@ namespace VPetLLM.UI.Windows
         {
             var isFree = source == Setting.EmbeddingSourceMode.Free;
             if (FindName("Panel_EmbeddingCustom") is StackPanel panelCustom)
-                panelCustom.Visibility = isFree ? Visibility.Collapsed : Visibility.Visible;
+                SetControlVisibility(panelCustom, !(isFree));
             if (FindName("TextBlock_EmbeddingFreeHint") is TextBlock tbFreeHint)
-                tbFreeHint.Visibility = isFree ? Visibility.Visible : Visibility.Collapsed;
+                SetControlVisibility(tbFreeHint, isFree);
         }
 
         private void ComboBox_EmbeddingSource_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -613,10 +687,10 @@ namespace VPetLLM.UI.Windows
             var lang = _plugin.Settings.PromptLanguage;
 
             if (FindName("Panel_CompressionRetainCount") is StackPanel panelRetain)
-                panelRetain.Visibility = isOverflow ? Visibility.Collapsed : Visibility.Visible;
+                SetControlVisibility(panelRetain, !(isOverflow));
 
             if (FindName("Panel_ExpertMemoryContextLength") is StackPanel panelExpertCtx)
-                panelExpertCtx.Visibility = isOverflow ? Visibility.Visible : Visibility.Collapsed;
+                SetControlVisibility(panelExpertCtx, isOverflow);
 
             // 切换消息阈值标签：压缩→消息阈值，长上下文→溢出消息阈值
             if (FindName("TextBlock_HistoryCompressionThreshold") is TextBlock tbMsgThresh)
@@ -632,9 +706,9 @@ namespace VPetLLM.UI.Windows
 
             // 溢出计数仅长上下文模式显示
             if (FindName("TextBlock_OverflowMessageCount") is TextBlock tbOvMsg)
-                tbOvMsg.Visibility = isOverflow ? Visibility.Visible : Visibility.Collapsed;
+                SetControlVisibility(tbOvMsg, isOverflow);
             if (FindName("TextBlock_OverflowTokenCount") is TextBlock tbOvTok)
-                tbOvTok.Visibility = isOverflow ? Visibility.Visible : Visibility.Collapsed;
+                SetControlVisibility(tbOvTok, isOverflow);
 
             UpdateOverflowCounts();
         }
@@ -684,10 +758,10 @@ namespace VPetLLM.UI.Windows
                 if (criticalFields.Contains(textBox.Name))
                 {
                     // 关键字段使用Dispatcher确保UI更新完成后保存
-                    Dispatcher.BeginInvoke(new Action(() =>
+                    Dispatcher.InvokeAsync(new Action(() =>
                     {
                         SaveSettings();
-                    }), System.Windows.Threading.DispatcherPriority.Background);
+                    }), DispatcherPriority.Background);
                 }
                 else
                 {
@@ -831,12 +905,10 @@ namespace VPetLLM.UI.Windows
 
             // 长上下文模式下隐藏"总结后保留对话消息数"（仅压缩模式有效），压缩模式下隐藏溢出阈值
             if (this.FindName("Panel_CompressionRetainCount") is StackPanel panelRetain)
-                panelRetain.Visibility = _plugin.Settings.OverflowMode == Setting.ContextOverflowMode.Overflow
-                    ? Visibility.Collapsed : Visibility.Visible;
+                SetControlVisibility(panelRetain, !(_plugin.Settings.OverflowMode == Setting.ContextOverflowMode.Overflow));
 
             if (this.FindName("Panel_ExpertMemoryContextLength") is StackPanel panelExpertCtx)
-                panelExpertCtx.Visibility = _plugin.Settings.OverflowMode == Setting.ContextOverflowMode.Overflow
-                    ? Visibility.Visible : Visibility.Collapsed;
+                SetControlVisibility(panelExpertCtx, _plugin.Settings.OverflowMode == Setting.ContextOverflowMode.Overflow);
 
             // 向量检索（Embedding）设置
             var embedding = _plugin.Settings.Embedding ?? new Setting.EmbeddingSetting();
@@ -875,9 +947,9 @@ namespace VPetLLM.UI.Windows
                     : LanguageHelper.Get("Advanced_Options.HistoryCompressionTokenThreshold", lang);
 
             if (this.FindName("TextBlock_OverflowMessageCount") is TextBlock tbOvMsg)
-                tbOvMsg.Visibility = isOverflowOnLoad ? Visibility.Visible : Visibility.Collapsed;
+                SetControlVisibility(tbOvMsg, isOverflowOnLoad);
             if (this.FindName("TextBlock_OverflowTokenCount") is TextBlock tbOvTok)
-                tbOvTok.Visibility = isOverflowOnLoad ? Visibility.Visible : Visibility.Collapsed;
+                SetControlVisibility(tbOvTok, isOverflowOnLoad);
 
             ((CheckBox)this.FindName("CheckBox_LogAutoScroll")).IsChecked = _plugin.Settings.LogAutoScroll;
             ((TextBox)this.FindName("TextBox_MaxLogCount")).Text = _plugin.Settings.MaxLogCount.ToString();
@@ -902,7 +974,7 @@ namespace VPetLLM.UI.Windows
                 ((TextBlock)this.FindName("TextBlock_CurrentContextLength")).Text = "0";
                 Logger.Log("ChatCore is null when loading settings, context length set to 0");
             }
-            
+
             LoadLogsAsync();
             LoadSkillsData();
 
@@ -1021,8 +1093,9 @@ namespace VPetLLM.UI.Windows
             // 加载 GPT-SoVITS 设置
             LoadGPTSoVITSSettings();
 
+#if !VPET_AVALONIA
             _ttsService = new UtilsTTSService(_plugin.Settings.TTS, _plugin.Settings.Proxy);
-
+#endif
             UpdateTTSServiceUnavailableUI(_plugin.IsTTSServiceUnavailable);
 
             await Task.Yield();
@@ -1618,6 +1691,20 @@ namespace VPetLLM.UI.Windows
             MarkUnsavedChanges();
         }
 
+        private static void RefreshGridItems(DataGrid grid)
+        {
+#if VPET_AVALONIA
+            var source = grid.ItemsSource;
+            var selectedItem = grid.SelectedItem;
+            grid.ItemsSource = null;
+            grid.ItemsSource = source;
+            grid.SelectedItem = selectedItem;
+#else
+            grid.Items.Refresh();
+#endif
+        }
+
+#if !VPET_AVALONIA
         private static T FindChild<T>(DependencyObject parent) where T : DependencyObject
         {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
@@ -1642,9 +1729,21 @@ namespace VPetLLM.UI.Windows
             }
             return null;
         }
+#endif
 
+#if VPET_AVALONIA
+        private async void Button_ClearContext_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_ClearContext_Click(object sender, RoutedEventArgs e)
+#endif
         {
+#if VPET_AVALONIA
+            var result = await NativeSettingsConfirm.ShowAsync(this,
+                LanguageHelper.Get("LLM_Settings.ClearContextConfirm", _plugin.Settings.Language) ?? "确认清空聊天上下文？这将同时清空所有聊天历史和溢出总结记忆。",
+                LanguageHelper.Get("LLM_Settings.ClearContext", _plugin.Settings.Language) ?? "清空上下文");
+
+            if (!result) return;
+#else
             var result = MessageBox.Show(
                 LanguageHelper.Get("LLM_Settings.ClearContextConfirm", _plugin.Settings.Language) ?? "确认清空聊天上下文？这将同时清空所有聊天历史和溢出总结记忆。",
                 LanguageHelper.Get("LLM_Settings.ClearContext", _plugin.Settings.Language) ?? "清空上下文",
@@ -1652,6 +1751,7 @@ namespace VPetLLM.UI.Windows
                 MessageBoxImage.Warning);
 
             if (result != MessageBoxResult.Yes) return;
+#endif
 
             _plugin.ChatCore?.ClearContext();
 
@@ -1684,11 +1784,17 @@ namespace VPetLLM.UI.Windows
         {
             if (_plugin.ChatCore == null)
             {
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    LanguageHelper.Get("Error.ChatCoreNotInitialized", _plugin.Settings.Language) ?? "Chat core is not initialized. Please restart the application.",
+                    LanguageHelper.Get("Error", _plugin.Settings.Language, "Error"));
+#else
                 MessageBox.Show(
                     LanguageHelper.Get("Error.ChatCoreNotInitialized", _plugin.Settings.Language) ?? "Chat core is not initialized. Please restart the application.",
                     LanguageHelper.Get("Error", _plugin.Settings.Language, "Error"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
+#endif
                 Logger.Log("Cannot open context editor: ChatCore is null");
                 return;
             }
@@ -1701,16 +1807,33 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"Error opening context editor: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    $"Failed to open context editor: {ex.Message}",
+                    LanguageHelper.Get("Error", _plugin.Settings.Language, "Error"));
+#else
                 MessageBox.Show(
                     $"Failed to open context editor: {ex.Message}",
                     LanguageHelper.Get("Error", _plugin.Settings.Language, "Error"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
+#endif
             }
         }
 
+#if VPET_AVALONIA
+        private async void Button_ClearRecords_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_ClearRecords_Click(object sender, RoutedEventArgs e)
+#endif
         {
+#if VPET_AVALONIA
+            var result = await NativeSettingsConfirm.ShowAsync(this,
+                LanguageHelper.Get("LLM_Settings.ClearRecordsConfirm", _plugin.Settings.Language),
+                LanguageHelper.Get("LLM_Settings.ClearRecords", _plugin.Settings.Language));
+
+            if (result)
+#else
             var result = MessageBox.Show(
                 LanguageHelper.Get("LLM_Settings.ClearRecordsConfirm", _plugin.Settings.Language),
                 LanguageHelper.Get("LLM_Settings.ClearRecords", _plugin.Settings.Language),
@@ -1718,16 +1841,23 @@ namespace VPetLLM.UI.Windows
                 MessageBoxImage.Warning);
 
             if (result == MessageBoxResult.Yes)
+#endif
             {
                 _plugin.ChatCore?.RecordManager?.ClearAllRecords();
                 // Long context mode: also clear overflow summaries
                 (_plugin.ChatCore as ChatCoreBase)?.OverflowManager?.ClearAll();
                 UpdateOverflowCounts();
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    LanguageHelper.Get("LLM_Settings.ClearRecordsSuccess", _plugin.Settings.Language),
+                    LanguageHelper.Get("LLM_Settings.ClearRecords", _plugin.Settings.Language));
+#else
                 MessageBox.Show(
                     LanguageHelper.Get("LLM_Settings.ClearRecordsSuccess", _plugin.Settings.Language),
                     LanguageHelper.Get("LLM_Settings.ClearRecords", _plugin.Settings.Language),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
+#endif
             }
         }
 
@@ -1737,8 +1867,19 @@ namespace VPetLLM.UI.Windows
             recordEditor.Show();
         }
 
+#if VPET_AVALONIA
+        private async void Button_ClearEmbeddingCache_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_ClearEmbeddingCache_Click(object sender, RoutedEventArgs e)
+#endif
         {
+#if VPET_AVALONIA
+            var result = await NativeSettingsConfirm.ShowAsync(this,
+                LanguageHelper.Get("Embedding.ClearCacheConfirm", _plugin.Settings.Language),
+                LanguageHelper.Get("Embedding.ClearCache", _plugin.Settings.Language));
+
+            if (!result)
+#else
             var result = MessageBox.Show(
                 LanguageHelper.Get("Embedding.ClearCacheConfirm", _plugin.Settings.Language),
                 LanguageHelper.Get("Embedding.ClearCache", _plugin.Settings.Language),
@@ -1746,6 +1887,7 @@ namespace VPetLLM.UI.Windows
                 MessageBoxImage.Warning);
 
             if (result != MessageBoxResult.Yes)
+#endif
                 return;
 
             try
@@ -1753,17 +1895,28 @@ namespace VPetLLM.UI.Windows
                 // 向量缓存与聊天历史同库；清空所有 model_key 的缓存以强制重建
                 var store = new EmbeddingStore(HistoryManager.GetDatabasePath());
                 var cleared = store.Clear();
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    string.Format(LanguageHelper.Get("Embedding.ClearCacheSuccess", _plugin.Settings.Language), cleared),
+                    LanguageHelper.Get("Embedding.ClearCache", _plugin.Settings.Language));
+#else
                 MessageBox.Show(
                     string.Format(LanguageHelper.Get("Embedding.ClearCacheSuccess", _plugin.Settings.Language), cleared),
                     LanguageHelper.Get("Embedding.ClearCache", _plugin.Settings.Language),
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
+#endif
             }
             catch (Exception ex)
             {
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"{ex.Message}",
+                    ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"));
+#else
                 MessageBox.Show($"{ex.Message}",
                     ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"),
                     MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
         private async void Button_CopyLog_Click(object sender, RoutedEventArgs e)
@@ -1783,7 +1936,12 @@ namespace VPetLLM.UI.Windows
 
             try
             {
+#if VPET_AVALONIA
+                if (Clipboard is { } clipboard)
+                    await clipboard.SetTextAsync(textToCopy);
+#else
                 Clipboard.SetText(textToCopy);
+#endif
             }
             catch (System.Runtime.InteropServices.COMException)
             {
@@ -1809,16 +1967,16 @@ namespace VPetLLM.UI.Windows
             {
                 logBox.ItemsSource = Logger.Logs;
                 UpdateLogCount();
-            }, System.Windows.Threading.DispatcherPriority.Background);
+            }, DispatcherPriority.Background);
 
             if (_logsChangedHandler is null)
             {
                 _logsChangedHandler = (s, args) =>
                 {
-                    Dispatcher.BeginInvoke(new Action(() =>
+                    Dispatcher.InvokeAsync(new Action(() =>
                     {
                         UpdateLogCount();
-                    }), System.Windows.Threading.DispatcherPriority.Background);
+                    }), DispatcherPriority.Background);
                 };
                 Logger.Logs.CollectionChanged += _logsChangedHandler;
             }
@@ -1924,16 +2082,24 @@ namespace VPetLLM.UI.Windows
         private async void Button_ImportPlugin_Click(object sender, RoutedEventArgs e)
         {
             var button = sender as Button;
+#if VPET_AVALONIA
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                FileTypeFilter = new[] { new FilePickerFileType("插件文件 (*.dll)") { Patterns = new[] { "*.dll" } } }
+            });
+            if (files.FirstOrDefault()?.TryGetLocalPath() is { } fileName)
+#else
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Filter = "插件文件 (*.dll)|*.dll"
             };
-            if (dialog.ShowDialog() == true)
+            if (dialog.ShowDialog() == true && dialog.FileName is { } fileName)
+#endif
             {
                 StartButtonLoadingAnimation(button);
                 try
                 {
-                    await Task.Run(() => _plugin.ImportPlugin(dialog.FileName));
+                    await Task.Run(() => _plugin.ImportPlugin(fileName));
                     Button_RefreshPlugins_Click(this, new RoutedEventArgs());
                 }
                 finally
@@ -1943,6 +2109,7 @@ namespace VPetLLM.UI.Windows
             }
         }
 
+#if !VPET_AVALONIA
         private void Hyperlink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
         {
             var psi = new System.Diagnostics.ProcessStartInfo
@@ -1953,6 +2120,7 @@ namespace VPetLLM.UI.Windows
             System.Diagnostics.Process.Start(psi);
             e.Handled = true;
         }
+#endif
 
         public void RefreshPluginList()
         {
@@ -2003,13 +2171,13 @@ namespace VPetLLM.UI.Windows
                 if (PluginPanelTabs.Items.Count > 0)
                 {
                     PluginPanelTabs.SelectedIndex = 0;
-                    PluginPanelTabs.Visibility = Visibility.Visible;
-                    if (PluginPanelsEmptyHint is not null) PluginPanelsEmptyHint.Visibility = Visibility.Collapsed;
+                    SetControlVisibility(PluginPanelTabs, true);
+                    if (PluginPanelsEmptyHint is not null) SetControlVisibility(PluginPanelsEmptyHint, false);
                 }
                 else
                 {
-                    PluginPanelTabs.Visibility = Visibility.Collapsed;
-                    if (PluginPanelsEmptyHint is not null) PluginPanelsEmptyHint.Visibility = Visibility.Visible;
+                    SetControlVisibility(PluginPanelTabs, false);
+                    if (PluginPanelsEmptyHint is not null) SetControlVisibility(PluginPanelsEmptyHint, true);
                 }
             }
             catch (Exception ex)
@@ -2055,13 +2223,13 @@ namespace VPetLLM.UI.Windows
                         // 回退到硬编码文本
                         ttsStatusText.Text = $"⚠ 检测到 {enabledPluginNames} 插件已启用，内置TTS将被自动跳过";
                     }
-                    ttsStatusText.Visibility = Visibility.Visible;
+                    SetControlVisibility(ttsStatusText, true);
                 }
                 else
                 {
                     // 未检测到其他TTS插件 - 隐藏提示
                     Logger.Log("设置窗口: 未检测到其他TTS插件，隐藏软禁用提示");
-                    ttsStatusText.Visibility = Visibility.Collapsed;
+                    SetControlVisibility(ttsStatusText, false);
                 }
             }
             catch (Exception ex)
@@ -2101,7 +2269,11 @@ namespace VPetLLM.UI.Windows
                             checkBox.IsChecked = false;
 
                             var errorMsg = $"{LanguageHelper.Get("Plugin.InitializeFailed", langCode) ?? "插件初始化失败"}: {ex.Message}";
+#if VPET_AVALONIA
+                            _plugin.Host.ShowMessage(errorMsg, LanguageHelper.Get("Error", langCode) ?? "错误");
+#else
                             MessageBox.Show(errorMsg, LanguageHelper.Get("Error", langCode) ?? "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                             Logger.Log($"Plugin '{item.LocalPlugin.Name}' initialization failed: {ex.Message}");
                             return;
                         }
@@ -2147,7 +2319,7 @@ namespace VPetLLM.UI.Windows
                     {
                         if (FindName("DataGrid_Plugins") is DataGrid dataGrid)
                         {
-                            dataGrid.Items.Refresh();
+                            RefreshGridItems(dataGrid);
                         }
                     }
                     catch (Exception ex)
@@ -2172,7 +2344,11 @@ namespace VPetLLM.UI.Windows
                 catch (Exception ex)
                 {
                     var errorMsg = $"{LanguageHelper.Get("Plugin.OperationFailed", langCode) ?? "插件操作失败"}: {ex.Message}";
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage(errorMsg, LanguageHelper.Get("Error", langCode) ?? "错误");
+#else
                     MessageBox.Show(errorMsg, LanguageHelper.Get("Error", langCode) ?? "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                     Logger.Log($"Plugin operation failed for '{item.LocalPlugin?.Name}': {ex}");
 
                     // 尝试重置复选框状态
@@ -2232,7 +2408,11 @@ namespace VPetLLM.UI.Windows
             }
         }
 
+#if VPET_AVALONIA
+        private async void Button_SkillRowDelete_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_SkillRowDelete_Click(object sender, RoutedEventArgs e)
+#endif
         {
             var button = sender as Button;
             var langCode = _plugin.Settings.Language;
@@ -2243,11 +2423,18 @@ namespace VPetLLM.UI.Windows
                 LanguageHelper.Get("Skills.ConfirmDelete", langCode) ?? "Are you sure you want to delete skill \"{0}\"?",
                 skill.Name);
 
+#if VPET_AVALONIA
+            var result = await NativeSettingsConfirm.ShowAsync(this, confirmMsg,
+                LanguageHelper.Get("Warning", langCode) ?? "Warning");
+
+            if (!result) return;
+#else
             var result = MessageBox.Show(confirmMsg,
                 LanguageHelper.Get("Warning", langCode) ?? "Warning",
                 MessageBoxButton.YesNo, MessageBoxImage.Question);
 
             if (result != MessageBoxResult.Yes) return;
+#endif
 
             StartButtonLoadingAnimation(button);
             try
@@ -2262,10 +2449,16 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"Error deleting skill: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    $"{LanguageHelper.Get("Error", langCode) ?? "Error"}: {ex.Message}",
+                    LanguageHelper.Get("Error", langCode) ?? "Error");
+#else
                 MessageBox.Show(
                     $"{LanguageHelper.Get("Error", langCode) ?? "Error"}: {ex.Message}",
                     LanguageHelper.Get("Error", langCode) ?? "Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -2273,13 +2466,27 @@ namespace VPetLLM.UI.Windows
             }
         }
 
+#if VPET_AVALONIA
+        private async void Button_SkillRowExport_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_SkillRowExport_Click(object sender, RoutedEventArgs e)
+#endif
         {
             var button = sender as Button;
             var langCode = _plugin.Settings.Language;
             var skill = (button?.DataContext as SkillDisplayItem);
             if (skill is null) return;
 
+#if VPET_AVALONIA
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = LanguageHelper.Get("Skills.Export", langCode) ?? "Export Skill",
+                SuggestedFileName = $"VPetLLM_Skill_{skill.Name}.json",
+                DefaultExtension = "json",
+                FileTypeChoices = new[] { new FilePickerFileType("JSON files (*.json)") { Patterns = new[] { "*.json" } } }
+            });
+            if (file is null) return;
+#else
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
                 Filter = "JSON files (*.json)|*.json",
@@ -2288,6 +2495,7 @@ namespace VPetLLM.UI.Windows
             };
 
             if (dialog.ShowDialog() != true) return;
+#endif
 
             try
             {
@@ -2301,19 +2509,36 @@ namespace VPetLLM.UI.Windows
                 };
 
                 var json = JsonConvert.SerializeObject(new[] { item }, Formatting.Indented);
+#if VPET_AVALONIA
+                await using var output = await file.OpenWriteAsync();
+                using var writer = new StreamWriter(output);
+                await writer.WriteAsync(json);
+#else
                 File.WriteAllText(dialog.FileName, json);
+#endif
 
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    LanguageHelper.Get("Skills.ExportResult", langCode)?.Replace("{0}", "1") ?? "Exported 1 skill.",
+                    LanguageHelper.Get("Skills.Export", langCode) ?? "Export");
+#else
                 MessageBox.Show(
                     LanguageHelper.Get("Skills.ExportResult", langCode)?.Replace("{0}", "1") ?? "Exported 1 skill.",
                     LanguageHelper.Get("Skills.Export", langCode) ?? "Export",
                     MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
             }
             catch (Exception ex)
             {
                 Logger.Log($"Skill export error: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"Export failed: {ex.Message}",
+                    LanguageHelper.Get("Error", langCode) ?? "Error");
+#else
                 MessageBox.Show($"Export failed: {ex.Message}",
                     LanguageHelper.Get("Error", langCode) ?? "Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -2334,16 +2559,33 @@ namespace VPetLLM.UI.Windows
             sb.AppendLine("Action Template:");
             sb.AppendLine(skill.ActionTemplate);
 
+#if VPET_AVALONIA
+            _plugin.Host.ShowMessage(sb.ToString(),
+                LanguageHelper.Get("Skills.View", langCode) ?? "Skill Details");
+#else
             MessageBox.Show(sb.ToString(),
                 LanguageHelper.Get("Skills.View", langCode) ?? "Skill Details",
                 MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
         }
 
+#if VPET_AVALONIA
+        private async void Button_SkillsImport_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_SkillsImport_Click(object sender, RoutedEventArgs e)
+#endif
         {
             var button = sender as Button;
             var langCode = _plugin.Settings.Language;
 
+#if VPET_AVALONIA
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = LanguageHelper.Get("Skills.Import", langCode) ?? "Import Skills",
+                FileTypeFilter = new[] { new FilePickerFileType("JSON files (*.json)") { Patterns = new[] { "*.json" } } }
+            });
+            if (files.FirstOrDefault() is not { } file) return;
+#else
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Filter = "JSON files (*.json)|*.json",
@@ -2351,26 +2593,43 @@ namespace VPetLLM.UI.Windows
             };
 
             if (dialog.ShowDialog() != true) return;
+#endif
 
             StartButtonLoadingAnimation(button);
             try
             {
+#if VPET_AVALONIA
+                await using var input = await file.OpenReadAsync();
+                using var reader = new StreamReader(input);
+                var json = await reader.ReadToEndAsync();
+#else
                 var json = File.ReadAllText(dialog.FileName);
+#endif
                 var items = JsonConvert.DeserializeObject<List<SkillImportItem>>(json);
 
                 if (items is null || items.Count == 0)
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage(
+                        LanguageHelper.Get("Skills.ImportEmpty", langCode) ?? "File contains no valid skills.",
+                        LanguageHelper.Get("Warning", langCode) ?? "Warning");
+#else
                     MessageBox.Show(
                         LanguageHelper.Get("Skills.ImportEmpty", langCode) ?? "File contains no valid skills.",
                         LanguageHelper.Get("Warning", langCode) ?? "Warning",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     return;
                 }
 
                 var skillManager = _plugin.ChatCore?.SkillManager;
                 if (skillManager is null)
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage("SkillManager not available.", "Error");
+#else
                     MessageBox.Show("SkillManager not available.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                     return;
                 }
 
@@ -2413,16 +2672,26 @@ namespace VPetLLM.UI.Windows
                 var resultMsg = string.Format(
                     LanguageHelper.Get("Skills.ImportResult", langCode) ?? "Import complete. {0} imported, {1} skipped.",
                     imported, skipped);
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(resultMsg,
+                    LanguageHelper.Get("Skills.Import", langCode) ?? "Import");
+#else
                 MessageBox.Show(resultMsg,
                     LanguageHelper.Get("Skills.Import", langCode) ?? "Import",
                     MessageBoxButton.OK, imported > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+#endif
             }
             catch (Exception ex)
             {
                 Logger.Log($"Skills Import error: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"Import failed: {ex.Message}",
+                    LanguageHelper.Get("Error", langCode) ?? "Error");
+#else
                 MessageBox.Show($"Import failed: {ex.Message}",
                     LanguageHelper.Get("Error", langCode) ?? "Error",
                     MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -2525,7 +2794,7 @@ namespace VPetLLM.UI.Windows
             }
 
             // 异步合并到一次保存，使用后台优先级，不阻塞事件回调/布局周期
-            Dispatcher.BeginInvoke(new Action(() =>
+            Dispatcher.InvokeAsync(new Action(() =>
             {
                 bool doSave = false;
                 lock (_saveLock)
@@ -2541,7 +2810,7 @@ namespace VPetLLM.UI.Windows
                 {
                     SaveSettings();
                 }
-            }), System.Windows.Threading.DispatcherPriority.Background);
+            }), DispatcherPriority.Background);
         }
 
         /// <summary>
@@ -2579,6 +2848,10 @@ namespace VPetLLM.UI.Windows
 
         #endregion
 
+#if VPET_AVALONIA
+        private readonly Dictionary<Button, CancellationTokenSource> _buttonAnimations = new();
+#endif
+
         // 旋转动画辅助方法
         private void StartButtonLoadingAnimation(Button button)
         {
@@ -2594,13 +2867,35 @@ namespace VPetLLM.UI.Windows
                 FontSize = 14,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
+#if VPET_AVALONIA
+                RenderTransformOrigin = RelativePoint.Center
+#else
                 RenderTransformOrigin = new Point(0.5, 0.5)
+#endif
             };
 
             // 创建旋转变换
             var rotateTransform = new RotateTransform();
             rotateIcon.RenderTransform = rotateTransform;
 
+#if VPET_AVALONIA
+            button.Content = rotateIcon;
+            button.IsEnabled = false;
+
+            var cancellation = new CancellationTokenSource();
+            _buttonAnimations[button] = cancellation;
+            var animation = new Animation
+            {
+                Duration = TimeSpan.FromSeconds(1),
+                IterationCount = IterationCount.Infinite,
+                Children =
+                {
+                    new KeyFrame { Cue = new Cue(0), Setters = { new Setter(RotateTransform.AngleProperty, 0d) } },
+                    new KeyFrame { Cue = new Cue(1), Setters = { new Setter(RotateTransform.AngleProperty, 360d) } }
+                }
+            };
+            _ = animation.RunAsync(rotateIcon, cancellation.Token);
+#else
             // 创建旋转动画
             var rotateAnimation = new DoubleAnimation
             {
@@ -2616,6 +2911,7 @@ namespace VPetLLM.UI.Windows
 
             // 开始动画
             rotateTransform.BeginAnimation(RotateTransform.AngleProperty, rotateAnimation);
+#endif
         }
 
         private void StopButtonLoadingAnimation(Button button)
@@ -2623,10 +2919,18 @@ namespace VPetLLM.UI.Windows
             if (button is null) return;
 
             // 停止动画
+#if VPET_AVALONIA
+            if (_buttonAnimations.Remove(button, out var cancellation))
+            {
+                cancellation.Cancel();
+                cancellation.Dispose();
+            }
+#else
             if (button.Content is TextBlock rotateIcon && rotateIcon.RenderTransform is RotateTransform transform)
             {
                 transform.BeginAnimation(RotateTransform.AngleProperty, null);
             }
+#endif
 
             // 恢复原始内容
             if (button.Tag is not null)
@@ -2679,7 +2983,7 @@ namespace VPetLLM.UI.Windows
             if (FindName("CheckBox_EnableAction") is CheckBox checkBoxEnableAction)
             {
                 checkBoxEnableAction.Content = LanguageHelper.Get("Advanced_Options.EnableAction", langCode);
-                if (checkBoxEnableAction.ToolTip is ToolTip toolTip)
+                if (GetControlToolTip(checkBoxEnableAction) is ToolTip toolTip)
                 {
                     toolTip.Content = LanguageHelper.Get("Advanced_Options.EnableActionToolTip", langCode);
                 }
@@ -2689,7 +2993,7 @@ namespace VPetLLM.UI.Windows
             if (FindName("CheckBox_EnableExtendedState") is CheckBox checkBoxEnableExtendedState)
             {
                 checkBoxEnableExtendedState.Content = LanguageHelper.Get("Advanced_Options.EnableExtendedState", langCode);
-                if (checkBoxEnableExtendedState.ToolTip is ToolTip toolTipExtState)
+                if (GetControlToolTip(checkBoxEnableExtendedState) is ToolTip toolTipExtState)
                 {
                     toolTipExtState.Content = LanguageHelper.Get("Advanced_Options.EnableExtendedStateToolTip", langCode);
                 }
@@ -2700,7 +3004,7 @@ namespace VPetLLM.UI.Windows
             if (FindName("CheckBox_EnableBuyFeedback") is CheckBox checkBoxEnableBuyFeedback)
             {
                 checkBoxEnableBuyFeedback.Content = LanguageHelper.Get("BuyInteraction.Enable", langCode);
-                if (checkBoxEnableBuyFeedback.ToolTip is ToolTip toolTip && toolTip.Content is TextBlock textBlock)
+                if (GetControlToolTip(checkBoxEnableBuyFeedback) is ToolTip toolTip && toolTip.Content is TextBlock textBlock)
                 {
                     textBlock.Text = LanguageHelper.Get("BuyInteraction.EnableTooltip", langCode);
                 }
@@ -2708,7 +3012,7 @@ namespace VPetLLM.UI.Windows
             if (FindName("CheckBox_EnableLiveMode") is CheckBox checkBoxEnableLiveMode)
             {
                 checkBoxEnableLiveMode.Content = LanguageHelper.Get("Advanced_Options.EnableLiveMode", langCode);
-                if (checkBoxEnableLiveMode.ToolTip is ToolTip toolTip && toolTip.Content is TextBlock textBlock)
+                if (GetControlToolTip(checkBoxEnableLiveMode) is ToolTip toolTip && toolTip.Content is TextBlock textBlock)
                 {
                     textBlock.Text = LanguageHelper.Get("Advanced_Options.EnableLiveModeToolTip", langCode);
                 }
@@ -2716,7 +3020,7 @@ namespace VPetLLM.UI.Windows
             if (FindName("CheckBox_EnableBubbleExclusive") is CheckBox checkBoxEnableBubbleExclusive)
             {
                 checkBoxEnableBubbleExclusive.Content = LanguageHelper.Get("Advanced_Options.EnableBubbleExclusive", langCode);
-                if (checkBoxEnableBubbleExclusive.ToolTip is ToolTip bubbleExclusiveToolTip
+                if (GetControlToolTip(checkBoxEnableBubbleExclusive) is ToolTip bubbleExclusiveToolTip
                     && bubbleExclusiveToolTip.Content is TextBlock bubbleExclusiveTip)
                 {
                     bubbleExclusiveTip.Text = LanguageHelper.Get("Advanced_Options.EnableBubbleExclusiveToolTip", langCode);
@@ -2874,7 +3178,11 @@ namespace VPetLLM.UI.Windows
             if (FindName("Button_CopyLog") is Button buttonCopyLog) buttonCopyLog.Content = LanguageHelper.Get("Log.Copy", langCode);
             if (FindName("Button_ClearLog") is Button buttonClearLog) buttonClearLog.Content = LanguageHelper.Get("Log.Clear", langCode);
             if (FindName("TextBlock_LogManagement") is TextBlock textBlockLogManagement) textBlockLogManagement.Text = LanguageHelper.Get("Log.Tab", langCode);
+#if VPET_AVALONIA
+            if (FindName("TextBox_LogSearch") is TextBox textBoxLogSearch) ToolTip.SetTip(textBoxLogSearch, LanguageHelper.Get("Log.SearchPlaceholder", langCode));
+#else
             if (FindName("TextBox_LogSearch") is TextBox textBoxLogSearch) textBoxLogSearch.ToolTip = LanguageHelper.Get("Log.SearchPlaceholder", langCode);
+#endif
             UpdateLogCount();
 
             // 更新插件管理头部区域的多语言文本
@@ -2884,6 +3192,26 @@ namespace VPetLLM.UI.Windows
             // 动态构建插件描述文本（包含超链接）
             if (FindName("TextBlock_HowToUse") is TextBlock howToUseTextBlock)
             {
+#if VPET_AVALONIA
+                howToUseTextBlock.Inlines!.Clear();
+                howToUseTextBlock.Inlines.Add(new Run { Text = LanguageHelper.Get("Plugin.ManagementDescription", langCode) });
+                howToUseTextBlock.Inlines.Add(new LineBreak());
+                howToUseTextBlock.Inlines.Add(new Run { Text = LanguageHelper.Get("Plugin.NeedHelp", langCode) });
+                var docsLink = new Button
+                {
+                    Content = LanguageHelper.Get("Plugin.PluginDocs", langCode),
+                    Padding = new Thickness(2, 0),
+                    Background = Brushes.Transparent,
+                    Foreground = SolidColorBrush.Parse("#667EEA")
+                };
+                docsLink.Click += (_, _) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "https://github.com/ycxom/VPetLLM_Plugin",
+                    UseShellExecute = true
+                });
+                howToUseTextBlock.Inlines.Add(new InlineUIContainer { Child = docsLink });
+                howToUseTextBlock.Inlines.Add(new Run { Text = LanguageHelper.Get("Plugin.LearnMore", langCode) });
+#else
                 howToUseTextBlock.Inlines.Clear();
                 howToUseTextBlock.Inlines.Add(new Run(LanguageHelper.Get("Plugin.ManagementDescription", langCode)));
                 howToUseTextBlock.Inlines.Add(new LineBreak());
@@ -2895,6 +3223,7 @@ namespace VPetLLM.UI.Windows
                 hyperlink.TextDecorations = null;
                 howToUseTextBlock.Inlines.Add(hyperlink);
                 howToUseTextBlock.Inlines.Add(new Run(LanguageHelper.Get("Plugin.LearnMore", langCode)));
+#endif
             }
 
             if (FindName("TextBlock_RefreshButton") is TextBlock textBlockRefreshButton)
@@ -2935,7 +3264,7 @@ namespace VPetLLM.UI.Windows
                     dataGridPlugins.Columns[3].Header = LanguageHelper.Get("Plugin.Description", langCode) ?? "描述";
                 if (dataGridPlugins.Columns.Count > 4)
                     dataGridPlugins.Columns[4].Header = LanguageHelper.Get("Plugin.Action", langCode) ?? "操作";
-                dataGridPlugins.Items.Refresh();
+                RefreshGridItems(dataGridPlugins);
 
             // 更新 Skills DataGrid 列标题
             if (FindName("DataGrid_Skills") is DataGrid dataGridSkills)
@@ -2954,10 +3283,11 @@ namespace VPetLLM.UI.Windows
                     dataGridSkills.Columns[5].Header = LanguageHelper.Get("Skills.LastUsed", langCode) ?? "Last Used";
                 if (dataGridSkills.Columns.Count > 6)
                     dataGridSkills.Columns[6].Header = LanguageHelper.Get("Plugin.Action", langCode) ?? "Action";
-                dataGridSkills.Items.Refresh();
+                RefreshGridItems(dataGridSkills);
             }
             }
 
+#if !VPET_AVALONIA
             // OpenAI 多节点 ListView 列头（GridViewColumn.Header 非依赖属性，需手动刷新）
             if (FindName("ListView_OpenAINodes") is ListView lvOpenAI && lvOpenAI.View is GridView gvOpenAI)
             {
@@ -2977,8 +3307,7 @@ namespace VPetLLM.UI.Windows
                 if (gvGem.Columns.Count > 3) gvGem.Columns[3].Header = LanguageHelper.Get("Gemini.Model", langCode) ?? "模型";
                 if (gvGem.Columns.Count > 4) gvGem.Columns[4].Header = LanguageHelper.Get("Gemini.ApiAddress", langCode) ?? "API 地址";
             }
-
-
+#endif
 
             if (FindName("Tab_Ollama") is TabItem tabOllama) tabOllama.Header = LanguageHelper.Get("Ollama.Header", langCode);
             if (FindName("Label_OllamaUrl") is Label labelOllamaUrl) labelOllamaUrl.Content = LanguageHelper.Get("Ollama.URL", langCode);
@@ -3184,8 +3513,13 @@ namespace VPetLLM.UI.Windows
             }
             catch (Exception ex)
             {
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedError("RefreshPlugins.Fail", _plugin.Settings.Language, "刷新插件列表失败", ex),
+                    ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"));
+#else
                 MessageBox.Show(ErrorMessageHelper.GetLocalizedError("RefreshPlugins.Fail", _plugin.Settings.Language, "刷新插件列表失败", ex),
                     ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"), MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -3207,7 +3541,7 @@ namespace VPetLLM.UI.Windows
             _pluginListRefreshQueued = false;
 
             // 用 Background 优先级排队，别在当前这轮回调里直接递归回去。
-            Dispatcher.BeginInvoke(new Action(() => Button_RefreshPlugins_Click(this, new RoutedEventArgs())),
+            Dispatcher.InvokeAsync(new Action(() => Button_RefreshPlugins_Click(this, new RoutedEventArgs())),
                 DispatcherPriority.Background);
         }
 
@@ -3296,10 +3630,16 @@ namespace VPetLLM.UI.Windows
             // 只有一个插件且成功：保持老文案，用户看到的和以前一模一样。
             if (report.Total == 1 && report.AllSucceeded)
             {
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    ErrorMessageHelper.GetLocalizedMessage("InstallPlugin.Success", lang, "插件安装/更新成功！"),
+                    ErrorMessageHelper.GetLocalizedTitle("Success", lang, "成功"));
+#else
                 MessageBox.Show(
                     ErrorMessageHelper.GetLocalizedMessage("InstallPlugin.Success", lang, "插件安装/更新成功！"),
                     ErrorMessageHelper.GetLocalizedTitle("Success", lang, "成功"),
                     MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                 return;
             }
 
@@ -3307,10 +3647,16 @@ namespace VPetLLM.UI.Windows
             if (report.Total == 1 && report.Failed.Count == 1)
             {
                 var only = report.Failed[0];
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    $"{ErrorMessageHelper.GetLocalizedMessage("InstallPlugin.Fail", lang, "安装插件失败")}\n{only.Name}: {only.Reason}",
+                    ErrorMessageHelper.GetLocalizedTitle("Error", lang, "错误"));
+#else
                 MessageBox.Show(
                     $"{ErrorMessageHelper.GetLocalizedMessage("InstallPlugin.Fail", lang, "安装插件失败")}\n{only.Name}: {only.Reason}",
                     ErrorMessageHelper.GetLocalizedTitle("Error", lang, "错误"),
                     MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                 return;
             }
 
@@ -3333,6 +3679,13 @@ namespace VPetLLM.UI.Windows
                     sb.AppendLine($"  · {f.Name}: {f.Reason}");
             }
 
+#if VPET_AVALONIA
+            _plugin.Host.ShowMessage(
+                sb.ToString().TrimEnd(),
+                report.AllSucceeded
+                    ? ErrorMessageHelper.GetLocalizedTitle("Success", lang, "成功")
+                    : ErrorMessageHelper.GetLocalizedTitle("Error", lang, "错误"));
+#else
             MessageBox.Show(
                 sb.ToString().TrimEnd(),
                 report.AllSucceeded
@@ -3340,6 +3693,7 @@ namespace VPetLLM.UI.Windows
                     : ErrorMessageHelper.GetLocalizedTitle("Error", lang, "错误"),
                 MessageBoxButton.OK,
                 report.AllSucceeded ? MessageBoxImage.Information : MessageBoxImage.Warning);
+#endif
         }
 
         /// <summary>
@@ -3373,8 +3727,13 @@ namespace VPetLLM.UI.Windows
         /// 而队列保证了同一时刻最多只有这一个框。
         /// </summary>
         private Task<PluginOperationResult> HandleInstallOrUpdatePlugin(UnifiedPluginItem plugin)
+#if VPET_AVALONIA
+            => _pluginStore.InstallOrUpdateWithConfirmationAsync(plugin, message =>
+                Dispatcher.InvokeAsync(() => NativeSettingsConfirm.ShowAsync(this, message, "文件校验失败")));
+#else
             => _pluginStore.InstallOrUpdateAsync(plugin, message =>
                 MessageBox.Show(message, "文件校验失败", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes);
+#endif
 
         private async void Button_PluginSetting_Click(object sender, RoutedEventArgs e)
         {
@@ -3382,7 +3741,11 @@ namespace VPetLLM.UI.Windows
 
             var failure = await _pluginStore.RunSettingActionAsync(plugin);
             if (failure is not null)
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(failure, LanguageHelper.Get("Error", _plugin.Settings.Language, "错误"));
+#else
                 MessageBox.Show(failure, LanguageHelper.Get("Error", _plugin.Settings.Language, "错误"), MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
         }
 
         /// <summary>
@@ -3422,7 +3785,7 @@ namespace VPetLLM.UI.Windows
 
                     var serviceUnavailableTextBlock = this.FindName("TextBlock_TTS_ServiceUnavailable") as TextBlock;
                     if (serviceUnavailableTextBlock is not null)
-                        serviceUnavailableTextBlock.Visibility = Visibility.Collapsed;
+                        SetControlVisibility(serviceUnavailableTextBlock, false);
 
                     // 先隐藏所有面板
                     var urlPanel = FindName("Panel_TTS_URL") as StackPanel;
@@ -3431,11 +3794,11 @@ namespace VPetLLM.UI.Windows
                     var gptSoVITSPanel = FindName("Panel_TTS_GPTSoVITS") as StackPanel;
                     var freePanel = FindName("Panel_TTS_Free") as StackPanel;
 
-                    if (urlPanel is not null) urlPanel.Visibility = Visibility.Collapsed;
-                    if (openAIPanel is not null) openAIPanel.Visibility = Visibility.Collapsed;
-                    if (diyPanel is not null) diyPanel.Visibility = Visibility.Collapsed;
-                    if (gptSoVITSPanel is not null) gptSoVITSPanel.Visibility = Visibility.Collapsed;
-                    if (freePanel is not null) freePanel.Visibility = Visibility.Collapsed;
+                    if (urlPanel is not null) SetControlVisibility(urlPanel, false);
+                    if (openAIPanel is not null) SetControlVisibility(openAIPanel, false);
+                    if (diyPanel is not null) SetControlVisibility(diyPanel, false);
+                    if (gptSoVITSPanel is not null) SetControlVisibility(gptSoVITSPanel, false);
+                    if (freePanel is not null) SetControlVisibility(freePanel, false);
 
                     // 显示对应的面板
                     switch (provider)
@@ -3443,21 +3806,21 @@ namespace VPetLLM.UI.Windows
                         case "URL":
                             if (urlPanel is not null)
                             {
-                                urlPanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(urlPanel, true);
                                 System.Diagnostics.Debug.WriteLine("[TTS Provider] 显示URL面板");
                             }
                             break;
                         case "OpenAI":
                             if (openAIPanel is not null)
                             {
-                                openAIPanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(openAIPanel, true);
                                 System.Diagnostics.Debug.WriteLine("[TTS Provider] 显示OpenAI面板");
                             }
                             break;
                         case "DIY":
                             if (diyPanel is not null)
                             {
-                                diyPanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(diyPanel, true);
                                 System.Diagnostics.Debug.WriteLine("[TTS Provider] 显示DIY面板");
                             }
                             else
@@ -3468,7 +3831,7 @@ namespace VPetLLM.UI.Windows
                         case "GPT-SoVITS":
                             if (gptSoVITSPanel is not null)
                             {
-                                gptSoVITSPanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(gptSoVITSPanel, true);
                                 System.Diagnostics.Debug.WriteLine("[TTS Provider] 显示GPT-SoVITS面板");
                             }
                             else
@@ -3479,7 +3842,7 @@ namespace VPetLLM.UI.Windows
                         case "Free":
                             if (freePanel is not null)
                             {
-                                freePanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(freePanel, true);
                                 System.Diagnostics.Debug.WriteLine("[TTS Provider] 显示Free面板");
                             }
                             else
@@ -3663,21 +4026,36 @@ namespace VPetLLM.UI.Windows
                     var langCode = _plugin.Settings.Language;
                     if (success)
                     {
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage(LanguageHelper.Get("TTS.DIY.TestSuccess", langCode) ?? "DIY TTS 测试成功！音频已播放。",
+                            LanguageHelper.Get("Success", langCode) ?? "成功");
+#else
                         MessageBox.Show(LanguageHelper.Get("TTS.DIY.TestSuccess", langCode) ?? "DIY TTS 测试成功！音频已播放。",
                             LanguageHelper.Get("Success", langCode) ?? "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                     }
                     else
                     {
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage(LanguageHelper.Get("TTS.DIY.TestFail", langCode) ?? "DIY TTS 测试失败，请检查配置和网络连接。",
+                            LanguageHelper.Get("Fail", langCode) ?? "失败");
+#else
                         MessageBox.Show(LanguageHelper.Get("TTS.DIY.TestFail", langCode) ?? "DIY TTS 测试失败，请检查配置和网络连接。",
                             LanguageHelper.Get("Fail", langCode) ?? "失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     }
                 }
             }
             catch (Exception ex)
             {
                 var langCode = _plugin.Settings.Language;
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"{LanguageHelper.Get("Error", langCode) ?? "错误"}: {ex.Message}",
+                    LanguageHelper.Get("Error", langCode) ?? "错误");
+#else
                 MessageBox.Show($"{LanguageHelper.Get("Error", langCode) ?? "错误"}: {ex.Message}",
                     LanguageHelper.Get("Error", langCode) ?? "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -3703,22 +4081,37 @@ namespace VPetLLM.UI.Windows
                     if (success)
                     {
                         UpdateTTSServiceUnavailableUI(false);
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedMessage("TTS.TestSuccess", _plugin.Settings.Language, "TTS测试成功！"),
+                            ErrorMessageHelper.GetLocalizedTitle("Success", _plugin.Settings.Language, "成功"));
+#else
                         MessageBox.Show(ErrorMessageHelper.GetLocalizedMessage("TTS.TestSuccess", _plugin.Settings.Language, "TTS测试成功！"),
                             ErrorMessageHelper.GetLocalizedTitle("Success", _plugin.Settings.Language, "成功"), MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                     }
                     else
                     {
                         UpdateTTSServiceUnavailableUI(true);
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedMessage("TTS.TestFail", _plugin.Settings.Language, "TTS测试失败，请检查设置。"),
+                            ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"));
+#else
                         MessageBox.Show(ErrorMessageHelper.GetLocalizedMessage("TTS.TestFail", _plugin.Settings.Language, "TTS测试失败，请检查设置。"),
                             ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"), MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                     }
                 }
             }
             catch (Exception ex)
             {
                 UpdateTTSServiceUnavailableUI(true);
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedError("TTS.TestError", _plugin.Settings.Language, "TTS测试出错", ex),
+                    ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"));
+#else
                 MessageBox.Show(ErrorMessageHelper.GetLocalizedError("TTS.TestError", _plugin.Settings.Language, "TTS测试出错", ex),
                     ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"), MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -3744,11 +4137,11 @@ namespace VPetLLM.UI.Windows
                     {
                         textBlock.Text = ErrorMessageHelper.GetLocalizedMessage("TTS.ServiceUnavailable", _plugin.Settings.Language, "服务不可用，请检查网络是否正常");
                     }
-                    textBlock.Visibility = Visibility.Visible;
+                    SetControlVisibility(textBlock, true);
                 }
                 else
                 {
-                    textBlock.Visibility = Visibility.Collapsed;
+                    SetControlVisibility(textBlock, false);
                 }
             }
             catch (Exception ex)
@@ -3761,7 +4154,7 @@ namespace VPetLLM.UI.Windows
         {
             try
             {
-                Dispatcher.BeginInvoke(new Action(() =>
+                Dispatcher.InvokeAsync(new Action(() =>
                 {
                     UpdateTTSServiceUnavailableUI(isUnavailable);
                 }));
@@ -3784,8 +4177,13 @@ namespace VPetLLM.UI.Windows
 
                 if (string.IsNullOrEmpty(apiKey))
                 {
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedMessage("TTS.ApiKeyRequired", _plugin.Settings.Language, "请先输入API Key"),
+                        ErrorMessageHelper.GetLocalizedTitle("Warning", _plugin.Settings.Language, "警告"));
+#else
                     MessageBox.Show(ErrorMessageHelper.GetLocalizedMessage("TTS.ApiKeyRequired", _plugin.Settings.Language, "请先输入API Key"),
                         ErrorMessageHelper.GetLocalizedTitle("Warning", _plugin.Settings.Language, "警告"), MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     return;
                 }
 
@@ -3848,20 +4246,35 @@ namespace VPetLLM.UI.Windows
                         // 恢复之前选择的值
                         comboBox.Text = currentValue;
 
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedMessage("TTS.ModelsRefreshed", _plugin.Settings.Language, "模型列表已刷新"),
+                            ErrorMessageHelper.GetLocalizedTitle("Success", _plugin.Settings.Language, "成功"));
+#else
                         MessageBox.Show(ErrorMessageHelper.GetLocalizedMessage("TTS.ModelsRefreshed", _plugin.Settings.Language, "模型列表已刷新"),
                             ErrorMessageHelper.GetLocalizedTitle("Success", _plugin.Settings.Language, "成功"), MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
                     }
                     else
                     {
+#if VPET_AVALONIA
+                        _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedMessage("TTS.RefreshModelsFail", _plugin.Settings.Language, "获取模型列表失败，请检查API Key和网络连接。"),
+                            ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"));
+#else
                         MessageBox.Show(ErrorMessageHelper.GetLocalizedMessage("TTS.RefreshModelsFail", _plugin.Settings.Language, "获取模型列表失败，请检查API Key和网络连接。"),
                             ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"), MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                     }
                 }
             }
             catch (Exception ex)
             {
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedError("TTS.RefreshModelsError", _plugin.Settings.Language, "获取模型列表出错", ex),
+                    ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"));
+#else
                 MessageBox.Show(ErrorMessageHelper.GetLocalizedError("TTS.RefreshModelsError", _plugin.Settings.Language, "获取模型列表出错", ex),
                     ErrorMessageHelper.GetLocalizedTitle("Error", _plugin.Settings.Language, "错误"), MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -3895,9 +4308,9 @@ namespace VPetLLM.UI.Windows
                     var sonioxPanel = FindName("Panel_ASR_Soniox") as StackPanel;
                     var freePanel = FindName("Panel_ASR_Free") as StackPanel;
 
-                    if (openAIPanel is not null) openAIPanel.Visibility = Visibility.Collapsed;
-                    if (sonioxPanel is not null) sonioxPanel.Visibility = Visibility.Collapsed;
-                    if (freePanel is not null) freePanel.Visibility = Visibility.Collapsed;
+                    if (openAIPanel is not null) SetControlVisibility(openAIPanel, false);
+                    if (sonioxPanel is not null) SetControlVisibility(sonioxPanel, false);
+                    if (freePanel is not null) SetControlVisibility(freePanel, false);
 
                     // 显示对应的面板
                     switch (provider)
@@ -3905,21 +4318,21 @@ namespace VPetLLM.UI.Windows
                         case "OpenAI":
                             if (openAIPanel is not null)
                             {
-                                openAIPanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(openAIPanel, true);
                                 System.Diagnostics.Debug.WriteLine("[ASR Provider] 显示OpenAI面板");
                             }
                             break;
                         case "Soniox":
                             if (sonioxPanel is not null)
                             {
-                                sonioxPanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(sonioxPanel, true);
                                 System.Diagnostics.Debug.WriteLine("[ASR Provider] 显示Soniox面板");
                             }
                             break;
                         case "Free":
                             if (freePanel is not null)
                             {
-                                freePanel.Visibility = Visibility.Visible;
+                                SetControlVisibility(freePanel, true);
                                 System.Diagnostics.Debug.WriteLine("[ASR Provider] 显示Free面板");
                             }
                             break;
@@ -4065,7 +4478,11 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"Error testing ASR: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"测试语音输入失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"测试语音输入失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -4092,8 +4509,13 @@ namespace VPetLLM.UI.Windows
                 if (_sonioxModels.Count == 0)
                 {
                     var langCode = _plugin.Settings.Language;
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage(ErrorMessageHelper.GetLocalizedMessage("ASR.Soniox.RefreshModelsFail", langCode, "获取模型列表失败，请检查API Key和网络连接"),
+                        LanguageHelper.Get("Warning", langCode) ?? "警告");
+#else
                     MessageBox.Show(ErrorMessageHelper.GetLocalizedMessage("ASR.Soniox.RefreshModelsFail", langCode, "获取模型列表失败，请检查API Key和网络连接"),
                         LanguageHelper.Get("Warning", langCode) ?? "警告", MessageBoxButton.OK, MessageBoxImage.Warning);
+#endif
                     return;
                 }
 
@@ -4129,12 +4551,20 @@ namespace VPetLLM.UI.Windows
                     comboBox.SelectedIndex = 0;
                 }
 
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"成功获取 {_sonioxModels.Count} 个模型", "成功");
+#else
                 MessageBox.Show($"成功获取 {_sonioxModels.Count} 个模型", "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
             }
             catch (Exception ex)
             {
                 Logger.Log($"Error refreshing Soniox models: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"刷新模型列表失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"刷新模型列表失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
             finally
             {
@@ -4359,6 +4789,48 @@ namespace VPetLLM.UI.Windows
             }
         }
 
+#if VPET_AVALONIA
+        private void LoadRecordingDevices()
+        {
+            var devices = Utils.Audio.ASRService.GetRecordingDevices();
+            PopulateRecordingDevices(devices);
+        }
+
+        private async Task LoadRecordingDevicesAsync()
+        {
+            try
+            {
+                var devices = await Task.Run(Utils.Audio.ASRService.GetRecordingDevices);
+                PopulateRecordingDevices(devices);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Error loading recording devices: {ex.Message}");
+            }
+        }
+
+        private void PopulateRecordingDevices(IReadOnlyList<(int DeviceNumber, string Name)> devices)
+        {
+            if (FindName("ComboBox_ASR_RecordingDevice") is not ComboBox comboBox) return;
+
+            comboBox.Items.Clear();
+            var selectedDevice = _plugin.Settings.ASR.RecordingDeviceNumber;
+            foreach (var (number, name) in devices)
+            {
+                var item = new ComboBoxItem { Content = $"设备 #{number}: {name}", Tag = number };
+                comboBox.Items.Add(item);
+                if (number == selectedDevice)
+                    comboBox.SelectedItem = item;
+            }
+
+            if (devices.Count == 0)
+                comboBox.Items.Add(new ComboBoxItem { Content = "未找到录音设备", Tag = 0, IsEnabled = false });
+            if (comboBox.SelectedItem is null)
+                comboBox.SelectedIndex = 0;
+
+            Logger.Log($"ASR Settings: Loaded {devices.Count} recording device(s)");
+        }
+#else
         private void LoadRecordingDevices()
         {
             try
@@ -4475,38 +4947,61 @@ namespace VPetLLM.UI.Windows
                 Logger.Log($"Error loading recording devices: {ex.Message}");
             }
         }
+#endif
 
         private void Button_ASR_RefreshDevices_Click(object sender, RoutedEventArgs e)
         {
             try
             {
+#if VPET_AVALONIA
+                Utils.Audio.ASRService.RefreshDeviceList();
+#endif
                 LoadRecordingDevices();
                 var langCode = _plugin.Settings.Language;
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(LanguageHelper.Get("ASR.RefreshDevices.Success", langCode) ?? "设备列表已刷新",
+                    LanguageHelper.Get("Success", langCode) ?? "成功");
+#else
                 MessageBox.Show(LanguageHelper.Get("ASR.RefreshDevices.Success", langCode) ?? "设备列表已刷新",
                     LanguageHelper.Get("Success", langCode) ?? "成功", MessageBoxButton.OK, MessageBoxImage.Information);
+#endif
             }
             catch (Exception ex)
             {
                 Logger.Log($"Error refreshing devices: {ex.Message}");
                 var langCode = _plugin.Settings.Language;
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"{LanguageHelper.Get("ASR.RefreshDevices.Fail", langCode) ?? "刷新设备列表失败"}: {ex.Message}",
+                    LanguageHelper.Get("Error", langCode) ?? "错误");
+#else
                 MessageBox.Show($"{LanguageHelper.Get("ASR.RefreshDevices.Fail", langCode) ?? "刷新设备列表失败"}: {ex.Message}",
                     LanguageHelper.Get("Error", langCode) ?? "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
+#if VPET_AVALONIA
+        private async void Button_ASR_CaptureHotkey_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_ASR_CaptureHotkey_Click(object sender, RoutedEventArgs e)
+#endif
         {
             try
             {
                 Logger.Log("ASR: Opening hotkey capture window...");
 
                 // 创建并显示捕获窗口
+#if VPET_AVALONIA
+                var captureWindow = new HotkeyCapture();
+                var result = await captureWindow.ShowDialog<bool>(this);
+#else
                 var captureWindow = new HotkeyCapture
                 {
                     Owner = this
                 };
 
                 var result = captureWindow.ShowDialog();
+#endif
 
                 if (result == true && captureWindow.IsCaptured)
                 {
@@ -4532,7 +5027,11 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"ASR: Error capturing hotkey: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"捕获快捷键失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"捕获快捷键失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -4554,16 +5053,26 @@ namespace VPetLLM.UI.Windows
 
                 Logger.Log("ASR: Hotkey reset to default (Win+Alt+V)");
 
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    LanguageHelper.Get("ASR.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + V",
+                    LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功");
+#else
                 MessageBox.Show(
                     LanguageHelper.Get("ASR.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + V",
                     LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
+#endif
             }
             catch (Exception ex)
             {
                 Logger.Log($"ASR: Error resetting hotkey: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"还原快捷键失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"还原快捷键失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -4645,23 +5154,23 @@ namespace VPetLLM.UI.Windows
                 {
                     case "NativeMultimodal":
                         // 原生多模态：显示原生多模态说明面板
-                        ocrPanel.Visibility = Visibility.Collapsed;
-                        multimodalPanel.Visibility = Visibility.Collapsed;
-                        if (nativeMultimodalPanel is not null) nativeMultimodalPanel.Visibility = Visibility.Visible;
+                        SetControlVisibility(ocrPanel, false);
+                        SetControlVisibility(multimodalPanel, false);
+                        if (nativeMultimodalPanel is not null) SetControlVisibility(nativeMultimodalPanel, true);
                         break;
                     case "PreprocessingMultimodal":
                         // 前置多模态：显示多模态提供商配置
-                        ocrPanel.Visibility = Visibility.Collapsed;
-                        multimodalPanel.Visibility = Visibility.Visible;
-                        if (nativeMultimodalPanel is not null) nativeMultimodalPanel.Visibility = Visibility.Collapsed;
+                        SetControlVisibility(ocrPanel, false);
+                        SetControlVisibility(multimodalPanel, true);
+                        if (nativeMultimodalPanel is not null) SetControlVisibility(nativeMultimodalPanel, false);
                         // 切换到前置多模态时，先加载已保存的多模态提供商设置
                         LoadMultimodalProviderSettings();
                         break;
                     case "OCRApi":
                         // OCR API：显示 OCR 配置
-                        ocrPanel.Visibility = Visibility.Visible;
-                        multimodalPanel.Visibility = Visibility.Collapsed;
-                        if (nativeMultimodalPanel is not null) nativeMultimodalPanel.Visibility = Visibility.Collapsed;
+                        SetControlVisibility(ocrPanel, true);
+                        SetControlVisibility(multimodalPanel, false);
+                        if (nativeMultimodalPanel is not null) SetControlVisibility(nativeMultimodalPanel, false);
                         break;
                 }
             }
@@ -4671,18 +5180,27 @@ namespace VPetLLM.UI.Windows
             }
         }
 
+#if VPET_AVALONIA
+        private async void Button_Screenshot_CaptureHotkey_Click(object sender, RoutedEventArgs e)
+#else
         private void Button_Screenshot_CaptureHotkey_Click(object sender, RoutedEventArgs e)
+#endif
         {
             try
             {
                 Logger.Log("Screenshot: Opening hotkey capture window...");
 
+#if VPET_AVALONIA
+                var captureWindow = new HotkeyCapture();
+                var result = await captureWindow.ShowDialog<bool>(this);
+#else
                 var captureWindow = new HotkeyCapture
                 {
                     Owner = this
                 };
 
                 var result = captureWindow.ShowDialog();
+#endif
 
                 if (result == true && captureWindow.IsCaptured)
                 {
@@ -4707,7 +5225,11 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"Screenshot: Error capturing hotkey: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"捕获快捷键失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"捕获快捷键失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -4728,16 +5250,26 @@ namespace VPetLLM.UI.Windows
 
                 Logger.Log("Screenshot: Hotkey reset to default (Win+Alt+S)");
 
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    LanguageHelper.Get("Screenshot.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + S",
+                    LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功");
+#else
                 MessageBox.Show(
                     LanguageHelper.Get("Screenshot.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + S",
                     LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
+#endif
             }
             catch (Exception ex)
             {
                 Logger.Log($"Screenshot: Error resetting hotkey: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"还原快捷键失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"还原快捷键失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -4751,7 +5283,11 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"Screenshot: Error testing screenshot: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"测试截图失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"测试截图失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -5071,16 +5607,16 @@ namespace VPetLLM.UI.Windows
 
                 if (providerType == "VisionChannels")
                 {
-                    visionNodesPanel.Visibility = Visibility.Visible;
-                    if (freeProviderTip is not null) freeProviderTip.Visibility = Visibility.Collapsed;
-                    if (visionChannelsProviderTip is not null) visionChannelsProviderTip.Visibility = Visibility.Visible;
+                    SetControlVisibility(visionNodesPanel, true);
+                    if (freeProviderTip is not null) SetControlVisibility(freeProviderTip, false);
+                    if (visionChannelsProviderTip is not null) SetControlVisibility(visionChannelsProviderTip, true);
                     RefreshVisionNodesList();
                 }
                 else
                 {
-                    visionNodesPanel.Visibility = Visibility.Collapsed;
-                    if (freeProviderTip is not null) freeProviderTip.Visibility = Visibility.Visible;
-                    if (visionChannelsProviderTip is not null) visionChannelsProviderTip.Visibility = Visibility.Collapsed;
+                    SetControlVisibility(visionNodesPanel, false);
+                    if (freeProviderTip is not null) SetControlVisibility(freeProviderTip, true);
+                    if (visionChannelsProviderTip is not null) SetControlVisibility(visionChannelsProviderTip, false);
                 }
             }
             catch (Exception ex)
@@ -5122,13 +5658,13 @@ namespace VPetLLM.UI.Windows
 
                 if (availableNodes.Count == 0)
                 {
-                    if (noNodesText is not null) noNodesText.Visibility = Visibility.Visible;
-                    visionNodesControl.Visibility = Visibility.Collapsed;
+                    if (noNodesText is not null) SetControlVisibility(noNodesText, true);
+                    SetControlVisibility(visionNodesControl, false);
                 }
                 else
                 {
-                    if (noNodesText is not null) noNodesText.Visibility = Visibility.Collapsed;
-                    visionNodesControl.Visibility = Visibility.Visible;
+                    if (noNodesText is not null) SetControlVisibility(noNodesText, false);
+                    SetControlVisibility(visionNodesControl, true);
 
                     foreach (var node in availableNodes)
                     {
@@ -5334,7 +5870,7 @@ namespace VPetLLM.UI.Windows
 
                 // 清除现有错误
                 errorPanel.Children.Clear();
-                errorPanel.Visibility = Visibility.Collapsed;
+                SetControlVisibility(errorPanel, false);
 
                 if (config is null) return;
 
@@ -5363,7 +5899,7 @@ namespace VPetLLM.UI.Windows
 
                 if (hasErrors)
                 {
-                    errorPanel.Visibility = Visibility.Visible;
+                    SetControlVisibility(errorPanel, true);
                 }
             }
             catch (Exception ex)
@@ -5393,7 +5929,11 @@ namespace VPetLLM.UI.Windows
 
         #region About Tab
 
+#if VPET_AVALONIA
+        private void OpenGitHubLink(object sender, PointerPressedEventArgs e)
+#else
         private void OpenGitHubLink(object sender, MouseButtonEventArgs e)
+#endif
         {
             try
             {
@@ -5494,7 +6034,12 @@ namespace VPetLLM.UI.Windows
             if (statusBlock is not null)
             {
                 statusBlock.Text = lang.StartsWith("zh") ? "检查中..." : "Checking...";
+#if VPET_AVALONIA
+                if (this.TryFindResource("SecondaryTextBrush", out var brush) && brush is IBrush foreground)
+                    statusBlock.Foreground = foreground;
+#else
                 statusBlock.Foreground = (Brush)FindResource("SecondaryTextBrush");
+#endif
             }
             if (button is not null) button.IsEnabled = false;
 
@@ -5543,7 +6088,7 @@ namespace VPetLLM.UI.Windows
             var progPanel = FindName("StackPanel_DiagnosticProgress") as StackPanel;
 
             if (btn != null) btn.IsEnabled = false;
-            if (progPanel != null) progPanel.Visibility = Visibility.Visible;
+            if (progPanel != null) SetControlVisibility(progPanel, true);
             if (statusText != null) statusText.Text = LanguageHelper.Get("Advanced_Options.DiagnosticRunning", _plugin.Settings.Language) ?? "正在运行诊断...";
 
             try
@@ -5561,9 +6106,9 @@ namespace VPetLLM.UI.Windows
 
                 var report = diagService.FormatDiagnosticReport(result);
 
-                Application.Current.Dispatcher.Invoke(() =>
+                Dispatcher.Invoke(() =>
                 {
-                    if (progPanel != null) progPanel.Visibility = Visibility.Collapsed;
+                    if (progPanel != null) SetControlVisibility(progPanel, false);
                     if (btn != null) btn.IsEnabled = true;
                     if (statusText != null) statusText.Text = LanguageHelper.Get("Advanced_Options.DiagnosticComplete", lang) ?? "诊断完成";
 
@@ -5608,17 +6153,25 @@ namespace VPetLLM.UI.Windows
                             }
                         },
                         onOpenSettings: null);
+#if VPET_AVALONIA
+                    _ = diagWindow.ShowDialog(this);
+#else
                     diagWindow.ShowDialog();
+#endif
                 });
             }
             catch (Exception ex)
             {
                 Logger.Log($"Diagnostic error: {ex.Message}");
-                Application.Current.Dispatcher.Invoke(() =>
+                Dispatcher.Invoke(() =>
                 {
-                    if (progPanel != null) progPanel.Visibility = Visibility.Collapsed;
+                    if (progPanel != null) SetControlVisibility(progPanel, false);
                     if (btn != null) btn.IsEnabled = true;
+#if VPET_AVALONIA
+                    _plugin.Host.ShowMessage($"诊断失败: {ex.Message}", "错误");
+#else
                     MessageBox.Show($"诊断失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
                 });
             }
         }

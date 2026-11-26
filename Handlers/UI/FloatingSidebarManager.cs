@@ -1,5 +1,13 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Threading;
+#else
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
+#endif
 using VPetLLM.UI.Controls;
 using VPetLLM.Utils.Localization;
 using VPetLLMPlugin.UI.Controls;
@@ -28,7 +36,11 @@ namespace VPetLLM.Handlers.UI
         private DispatcherTimer? _positionMonitorTimer;
         private SidebarPosition _currentDisplayPosition = SidebarPosition.Right;
 
+#if VPET_AVALONIA
+        public bool IsVisible => _sidebar?.IsVisible == true;
+#else
         public bool IsVisible => _sidebar?.Visibility == Visibility.Visible;
+#endif
         public FloatingSidebar? Sidebar => _sidebar;
 
         public FloatingSidebarManager(VPetLLM vpetLLM)
@@ -159,9 +171,15 @@ namespace VPetLLM.Handlers.UI
         {
             try
             {
+#if VPET_AVALONIA
+                if (!Dispatcher.UIThread.CheckAccess())
+                {
+                    Dispatcher.UIThread.Invoke(CreateSidebar);
+#else
                 if (!Application.Current.Dispatcher.CheckAccess())
                 {
                     Application.Current.Dispatcher.Invoke(CreateSidebar);
+#endif
                     return;
                 }
 
@@ -224,32 +242,32 @@ namespace VPetLLM.Handlers.UI
                     _sidebar.HorizontalAlignment = HorizontalAlignment.Left;
                     _sidebar.VerticalAlignment = VerticalAlignment.Top;
                     _sidebar.Margin = new Thickness(10 + settings.CustomOffsetX, 200 + settings.CustomOffsetY, 0, 0);
-                    _sidebar.SetOrientation(System.Windows.Controls.Orientation.Vertical);
+                    _sidebar.SetOrientation(Orientation.Vertical);
                     break;
                 case SidebarPosition.Right:
                     _sidebar.HorizontalAlignment = HorizontalAlignment.Right;
                     _sidebar.VerticalAlignment = VerticalAlignment.Top;
                     _sidebar.Margin = new Thickness(0, 200 + settings.CustomOffsetY, 10 + settings.CustomOffsetX, 0);
-                    _sidebar.SetOrientation(System.Windows.Controls.Orientation.Vertical);
+                    _sidebar.SetOrientation(Orientation.Vertical);
                     break;
                 case SidebarPosition.Top:
                     _sidebar.HorizontalAlignment = HorizontalAlignment.Center;
                     _sidebar.VerticalAlignment = VerticalAlignment.Top;
                     _sidebar.Margin = new Thickness(settings.CustomOffsetX, 10 + settings.CustomOffsetY, 0, 0);
-                    _sidebar.SetOrientation(System.Windows.Controls.Orientation.Horizontal);
+                    _sidebar.SetOrientation(Orientation.Horizontal);
                     break;
                 case SidebarPosition.Bottom:
                     _sidebar.HorizontalAlignment = HorizontalAlignment.Center;
                     _sidebar.VerticalAlignment = VerticalAlignment.Top;
                     // 使用 Margin.Top 来定位到底部 (500 - 控件高度约50 - 10边距)
                     _sidebar.Margin = new Thickness(settings.CustomOffsetX, 440 + settings.CustomOffsetY, 0, 0);
-                    _sidebar.SetOrientation(System.Windows.Controls.Orientation.Horizontal);
+                    _sidebar.SetOrientation(Orientation.Horizontal);
                     break;
                 default:
                     _sidebar.HorizontalAlignment = HorizontalAlignment.Right;
                     _sidebar.VerticalAlignment = VerticalAlignment.Top;
                     _sidebar.Margin = new Thickness(0, 200 + settings.CustomOffsetY, 10, 0);
-                    _sidebar.SetOrientation(System.Windows.Controls.Orientation.Vertical);
+                    _sidebar.SetOrientation(Orientation.Vertical);
                     break;
             }
         }
@@ -275,7 +293,11 @@ namespace VPetLLM.Handlers.UI
             {
                 if (_vpetLLM.MW is Window window)
                 {
+#if VPET_AVALONIA
+                    window.PositionChanged += Window_LocationChanged;
+#else
                     window.LocationChanged += Window_LocationChanged;
+#endif
                 }
             }
             catch (Exception ex)
@@ -298,7 +320,11 @@ namespace VPetLLM.Handlers.UI
             {
                 if (_vpetLLM.MW is Window window)
                 {
+#if VPET_AVALONIA
+                    window.PositionChanged -= Window_LocationChanged;
+#else
                     window.LocationChanged -= Window_LocationChanged;
+#endif
                 }
             }
             catch { }
@@ -321,7 +347,7 @@ namespace VPetLLM.Handlers.UI
         /// </summary>
         private void CheckAndAdjustSidebarPosition()
         {
-            if (_sidebar is null || _sidebar.Visibility != Visibility.Visible || _isDisposed) return;
+            if (_sidebar is null || !IsVisible || _isDisposed) return;
 
             try
             {

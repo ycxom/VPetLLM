@@ -1,6 +1,15 @@
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+#endif
 using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.UI.Controls
@@ -46,7 +55,13 @@ namespace VPetLLM.UI.Controls
                     {
                         var image = new Image
                         {
+#if VPET_AVALONIA
+                            Source = IconPath.StartsWith("avares://", StringComparison.OrdinalIgnoreCase)
+                                ? LoadAssetIcon(IconPath)
+                                : new Bitmap(IconPath),
+#else
                             Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(IconPath, UriKind.RelativeOrAbsolute)),
+#endif
                             Width = 20,
                             Height = 20,
                             Stretch = Stretch.Uniform
@@ -71,7 +86,11 @@ namespace VPetLLM.UI.Controls
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     // 使用 DynamicResource 跟随 VPet 主题颜色（与 DemoClock 一致）
+#if VPET_AVALONIA
+                    textBlock.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("DARKPrimaryText"));
+#else
                     textBlock.SetResourceReference(TextBlock.ForegroundProperty, "DARKPrimaryText");
+#endif
                     return textBlock;
                 }
 
@@ -82,11 +101,19 @@ namespace VPetLLM.UI.Controls
                     {
                         Text = DisplayName.Substring(0, 1).ToUpper(),
                         FontSize = 12,
+#if VPET_AVALONIA
+                        FontWeight = FontWeight.Bold,
+#else
                         FontWeight = FontWeights.Bold,
+#endif
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center
                     };
+#if VPET_AVALONIA
+                    textBlock.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("DARKPrimaryText"));
+#else
                     textBlock.SetResourceReference(TextBlock.ForegroundProperty, "DARKPrimaryText");
+#endif
                     return textBlock;
                 }
 
@@ -98,7 +125,11 @@ namespace VPetLLM.UI.Controls
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+#if VPET_AVALONIA
+                fallbackText.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("DARKPrimaryText"));
+#else
                 fallbackText.SetResourceReference(TextBlock.ForegroundProperty, "DARKPrimaryText");
+#endif
                 return fallbackText;
             }
             catch (Exception ex)
@@ -111,6 +142,14 @@ namespace VPetLLM.UI.Controls
         /// <summary>
         /// 执行按钮动作
         /// </summary>
+#if VPET_AVALONIA
+        private static Bitmap LoadAssetIcon(string path)
+        {
+            using var stream = AssetLoader.Open(new Uri(path));
+            return new Bitmap(stream);
+        }
+#endif
+
         public void ExecuteAction(VPetLLM vpetLLM)
         {
             try
@@ -160,9 +199,9 @@ namespace VPetLLM.UI.Controls
                     // 将现有窗口置于前台
                     vpetLLM.SettingWindow.Activate();
                     vpetLLM.SettingWindow.Focus();
-                    if (vpetLLM.SettingWindow.WindowState == System.Windows.WindowState.Minimized)
+                    if (vpetLLM.SettingWindow.WindowState == WindowState.Minimized)
                     {
-                        vpetLLM.SettingWindow.WindowState = System.Windows.WindowState.Normal;
+                        vpetLLM.SettingWindow.WindowState = WindowState.Normal;
                     }
                     Logger.Log("Settings window activated and focused");
                 }

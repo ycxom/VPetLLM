@@ -1,4 +1,7 @@
 using VPet_Simulator.Core;
+#if VPET_AVALONIA
+using IGraph = VPet_Simulator.Core.MutiPlatform.Graph.IAvaloniaGraph;
+#endif
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
 using static VPet_Simulator.Core.GraphInfo;

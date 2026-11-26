@@ -1,4 +1,7 @@
 using VPet_Simulator.Core;
+#if VPET_AVALONIA
+using Main = VPet_Simulator.Core.MutiPlatform.Display.Main;
+#endif
 
 namespace VPetLLM.Handlers.Animation
 {

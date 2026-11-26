@@ -544,7 +544,7 @@ public class SchemaManager
         {
             // Get plugin data directory path
             var pluginDataPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify),
                 "VPetLLM",
                 "Plugin",
                 "PluginData"

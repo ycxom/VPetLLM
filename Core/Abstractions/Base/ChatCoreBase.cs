@@ -1371,7 +1371,7 @@ namespace VPetLLM.Core.Abstractions.Base
 
         private string GetDatabasePath()
         {
-            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify);
             var dataPath = Path.Combine(docPath, "VPetLLM", "Chat");
             if (!Directory.Exists(dataPath))
             {

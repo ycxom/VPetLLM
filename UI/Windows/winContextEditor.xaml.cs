@@ -1,10 +1,24 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using VPet_Simulator.Core.MutiPlatform.Display.Shell;
+using ClosingEventArgs = Avalonia.Controls.WindowClosingEventArgs;
+using MessageBox = VPet_Simulator.Core.MutiPlatform.Display.Shell.MessageBoxX;
+using MessageBoxImage = VPet_Simulator.Core.MutiPlatform.Display.Shell.MessageBoxIcon;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using ClosingEventArgs = System.ComponentModel.CancelEventArgs;
+#endif
 using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.UI.Windows
@@ -31,7 +45,9 @@ namespace VPetLLM.UI.Windows
         /// <summary>打开编辑器那一刻的内容快照，用于判断是否有未保存改动</summary>
         private readonly int _snapshotCount;
         private readonly CancellationTokenSource _loadCts = new();
+        private readonly HashSet<Task> _pendingLoads = new();
         private bool _closing;
+        private bool _saving;
 
         private bool _initialized;
         private bool _saved;
@@ -110,6 +126,11 @@ namespace VPetLLM.UI.Windows
         /// <summary>还原位置期间产生的滚动是程序自己搞出来的，不能被当成用户浏览记下来</summary>
         private bool _restoringPosition;
 
+#if VPET_AVALONIA
+        // Avalonia's XAML factory requires this constructor. Editing requires an initialized plugin.
+        public winContextEditor() => throw new InvalidOperationException("Open the context editor with its plugin.");
+#endif
+
         public winContextEditor(VPetLLM plugin)
         {
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
@@ -152,14 +173,19 @@ namespace VPetLLM.UI.Windows
             ApplyMode(simple: true);
             RebuildWindow();
             UpdateStats();
+#if VPET_AVALONIA
+            List_Messages.ContainerPrepared += ListBoxItem_Prepared;
+            List_Messages.ContainerClearing += ListBoxItem_Clearing;
+            List_Messages.AddHandler(ScrollViewer.ScrollChangedEvent, List_ScrollChanged);
+            List_Messages.AddHandler(PointerWheelChangedEvent, List_PreviewMouseWheel, RoutingStrategies.Tunnel);
+#endif
             Loaded += Window_Loaded;
             Closed += Window_Closed;
         }
 
-        private void Window_Loaded(object sender, RoutedEventArgs e)
+        private void Window_Loaded(object? sender, RoutedEventArgs e)
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Background,
-                new Action(() => _ = LoadWindowAsync(toBottom: true)));
+            PostToUi(() => _ = LoadWindowAsync(toBottom: true), DispatcherPriority.Background);
         }
 
         private void Window_Closed(object? sender, EventArgs e)
@@ -167,6 +193,10 @@ namespace VPetLLM.UI.Windows
             _closing = true;
             _loadCts.Cancel();
             _loadCts.Dispose();
+#if VPET_AVALONIA
+            foreach (var item in _allItems)
+                item.ResetThumbnail();
+#endif
 
             // 位置记录只服务于本次编辑；下次打开应当重新落在最新消息上
             _view.Clear();
@@ -189,7 +219,7 @@ namespace VPetLLM.UI.Windows
         private void Mode_Changed(object sender, RoutedEventArgs e)
         {
             // XAML 里 Radio_Simple 带 IsChecked="True"，构造期就会触发一次
-            if (!_initialized) return;
+            if (!_initialized || sender is not RadioButton { IsChecked: true }) return;
 
             // 两种渲染下条目高度差得很远（片段 vs 整块原文框），
             // 不管的话切一次模式视线就漂到别处去了
@@ -197,12 +227,26 @@ namespace VPetLLM.UI.Windows
             ApplyMode(simple: Radio_Simple.IsChecked == true);
 
             // 等新模板量完再摆，否则拿到的还是旧高度
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            PostToUi(() =>
             {
                 if (!_closing) RestorePosition();
-            }));
+            }, DispatcherPriority.Loaded);
         }
 
+#if VPET_AVALONIA
+        private void ListBoxItem_Prepared(object? sender, ContainerPreparedEventArgs e)
+        {
+            // The container is being prepared, so use the collection index directly.
+            var item = Items[e.Index];
+            _ = EnsureRangeLoadedAsync(item.Index / PageSize * PageSize, PageSize);
+        }
+
+        private void ListBoxItem_Clearing(object? sender, ContainerClearingEventArgs e)
+        {
+            if (!_closing && !_saving && !_suppressUnload && e.Container is ListBoxItem { DataContext: ContextEditorItem item })
+                item.Unload();
+        }
+#else
         private void ListBoxItem_Loaded(object sender, RoutedEventArgs e)
         {
             if (sender is ListBoxItem { DataContext: ContextEditorItem item })
@@ -214,13 +258,15 @@ namespace VPetLLM.UI.Windows
 
         private void ListBoxItem_Unloaded(object sender, RoutedEventArgs e)
         {
-            if (_suppressUnload) return;
+            if (_saving || _suppressUnload) return;
 
             if (sender is ListBoxItem { DataContext: ContextEditorItem item })
             {
                 item.Unload();
             }
         }
+
+#endif
 
         /// <summary>
         /// 把 <c>[offset, offset+count)</c> 这段里还没内容的壳填上。
@@ -250,6 +296,20 @@ namespace VPetLLM.UI.Windows
 
             for (var i = first; i <= last; i++) _allItems[i].LoadRequested = true;
 
+            var load = LoadRangeAsync(first, last);
+            _pendingLoads.Add(load);
+            try
+            {
+                await load;
+            }
+            finally
+            {
+                _pendingLoads.Remove(load);
+            }
+        }
+
+        private async Task LoadRangeAsync(int first, int last)
+        {
             try
             {
                 var take = last - first + 1;
@@ -258,7 +318,11 @@ namespace VPetLLM.UI.Windows
                           ?? new List<Message>(), _loadCts.Token);
                 if (_closing || _loadCts.IsCancellationRequested) return;
 
+#if VPET_AVALONIA
+                await Dispatcher.UIThread.InvokeAsync(() =>
+#else
                 await Dispatcher.InvokeAsync(() =>
+#endif
                 {
                     var simple = Radio_Simple.IsChecked == true;
                     var aiName = _plugin.Settings?.AiName ?? "Assistant";
@@ -296,10 +360,14 @@ namespace VPetLLM.UI.Windows
         /// <summary>保存前用：窗口外的壳也得有内容，否则 ApplyTo 会把它们写成空消息</summary>
         private async Task EnsureAllItemsLoadedAsync()
         {
+            await Task.WhenAll(_pendingLoads.ToArray());
             for (var offset = 0; offset < _dbCount; offset += PageSize)
             {
                 await EnsureRangeLoadedAsync(offset, PageSize);
             }
+
+            // Layout may have started loading another page while the save was awaiting a read.
+            await Task.WhenAll(_pendingLoads.ToArray());
         }
 
         // ── 窗口：决定哪一段进 ListBox ───────────────────────────────────────
@@ -333,7 +401,7 @@ namespace VPetLLM.UI.Windows
 
             // Unloaded 在布局阶段（Loaded 优先级）才抛出来，得排在它后面解除屏蔽。
             // Input 比 Loaded 低一档，正好。
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => _suppressUnload = false));
+            PostToUi(() => _suppressUnload = false, DispatcherPriority.Input);
 
             UpdatePagerUi();
         }
@@ -369,10 +437,18 @@ namespace VPetLLM.UI.Windows
 
         // ── 连续模式：向上续载 ──────────────────────────────────────────────
 
-        private void List_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        private void List_ScrollChanged(object? sender, ScrollChangedEventArgs e)
         {
             // 完全模式的原文框自带 ScrollViewer，它的 ScrollChanged 也会冒泡到这里
+#if VPET_AVALONIA
+            if (!ReferenceEquals(e.Source, ListScrollViewer)) return;
+            var verticalChange = e.OffsetDelta.Y;
+            var verticalOffset = ListScrollViewer?.Offset.Y ?? 0;
+#else
             if (!ReferenceEquals(e.OriginalSource, ListScrollViewer)) return;
+            var verticalChange = e.VerticalChange;
+            var verticalOffset = e.VerticalOffset;
+#endif
 
             // 实时记：用户随时可能去点另一个模式，等到那一刻再算就晚了
             // ——切模式会先重建窗口，那时候容器都已经换掉，量不到"刚才看到哪儿"
@@ -383,9 +459,9 @@ namespace VPetLLM.UI.Windows
             // 只认向上滚。补完一批之后要把滚动位置往下推回去（见 LoadOlderAsync），
             // 那个向下的位移不能再次触发续载——否则一旦补偿量估小了，
             // 就会一路自己触发自己，把整段历史全拉进来。
-            if (e.VerticalChange > 0) return;
+            if (verticalChange > 0) return;
 
-            if (e.VerticalOffset <= LoadOlderThreshold)
+            if (verticalOffset <= LoadOlderThreshold)
             {
                 _ = LoadOlderAsync();
             }
@@ -405,8 +481,8 @@ namespace VPetLLM.UI.Windows
                 if (_closing) return;
 
                 var viewer = ListScrollViewer;
-                var extentBefore = viewer?.ExtentHeight ?? 0;
-                var offsetBefore = viewer?.VerticalOffset ?? 0;
+                var extentBefore = viewer is null ? 0 : GetExtentHeight(viewer);
+                var offsetBefore = viewer is null ? 0 : GetVerticalOffset(viewer);
 
                 // 插入前先钉住当前最上面那一条，插完把它摆回原处
                 var (anchor, anchorTop) = FirstVisibleItem();
@@ -427,8 +503,8 @@ namespace VPetLLM.UI.Windows
                     // 像素滚动下未实体化项的高度本就是估的，只在锚点丢了时才用
                     if (anchor is null || !AlignAnchor(anchor, anchorTop))
                     {
-                        var delta = viewer.ExtentHeight - extentBefore;
-                        if (delta > 0) viewer.ScrollToVerticalOffset(offsetBefore + delta);
+                        var delta = GetExtentHeight(viewer) - extentBefore;
+                        if (delta > 0) ScrollToVerticalOffset(viewer, offsetBefore + delta);
                     }
                 }
             }
@@ -445,13 +521,11 @@ namespace VPetLLM.UI.Windows
                 // 都在 Loaded 优先级抛出来，Input 比它低一档，正好排在后面。
                 // 放 finally 里是为了半路抛异常也一定能解开，否则位置记录会就此僵死。
                 //
-                // 丢弃返回的 DispatcherOperation 是刻意的：这里要的就是"排到队尾以后再解锁"，
-                // await 它等于把本方法挂到那一轮布局之后，解锁反而不会按时发生。
-                _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                PostToUi(() =>
                 {
                     _suppressUnload = false;
                     _restoringPosition = false;
-                }));
+                }, DispatcherPriority.Input);
             }
         }
 
@@ -460,7 +534,7 @@ namespace VPetLLM.UI.Windows
         private void LoadMode_Changed(object sender, RoutedEventArgs e)
         {
             // Radio_Continuous 带 IsChecked="True"，构造期会先触发一次
-            if (!_initialized) return;
+            if (!_initialized || sender is not RadioButton { IsChecked: true }) return;
 
             var paged = Radio_Paged.IsChecked == true;
             if (paged == _paged) return;
@@ -521,7 +595,7 @@ namespace VPetLLM.UI.Windows
 
         private void UpdatePagerUi()
         {
-            Panel_Pager.Visibility = _paged ? Visibility.Visible : Visibility.Collapsed;
+            SetVisible(Panel_Pager, _paged);
 
             if (_paged)
             {
@@ -537,11 +611,11 @@ namespace VPetLLM.UI.Windows
         {
             if (_paged || _windowStart <= 0)
             {
-                Panel_OlderHint.Visibility = Visibility.Collapsed;
+                SetVisible(Panel_OlderHint, false);
                 return;
             }
 
-            Panel_OlderHint.Visibility = Visibility.Visible;
+            SetVisible(Panel_OlderHint, true);
             Text_OlderHint.Text = _loadingOlder
                 ? _locLoadingOlder
                 : string.Format(_locOlderRemaining, _windowStart);
@@ -558,27 +632,46 @@ namespace VPetLLM.UI.Windows
         private (ContextEditorItem? Item, double Top) FirstVisibleItem()
         {
             var viewer = ListScrollViewer;
+#if VPET_AVALONIA
+            if (viewer is null) return (null, 0);
+            var containers = List_Messages.GetRealizedContainers();
+#else
             var panel = ListItemsHost;
             if (viewer is null || panel is null) return (null, 0);
+            var containers = panel.Children;
+#endif
 
             ContextEditorItem? best = null;
             var bestTop = double.MaxValue;
 
             try
             {
-                foreach (var child in panel.Children)
+                foreach (var child in containers)
                 {
+#if VPET_AVALONIA
+                    if (child is not Control element ||
+                        element.DataContext is not ContextEditorItem { IsDeleted: false } item ||
+                        !element.IsVisible)
+#else
                     if (child is not FrameworkElement element ||
                         element.DataContext is not ContextEditorItem item ||
                         !element.IsVisible)
+#endif
                     {
                         continue;
                     }
 
+#if VPET_AVALONIA
+                    if (element.TranslatePoint(default, viewer) is not { } origin) continue;
+                    var top = origin.Y;
+                    var height = element.Bounds.Height;
+#else
                     var top = element.TransformToAncestor(viewer).Transform(new Point(0, 0)).Y;
+                    var height = element.ActualHeight;
+#endif
 
                     // 底边还没滚出视口顶部的才算"看得见"；取其中最靠上的那条
-                    if (top + element.ActualHeight > 0 && top < bestTop)
+                    if (top + height > 0 && top < bestTop)
                     {
                         best = item;
                         bestTop = top;
@@ -647,8 +740,7 @@ namespace VPetLLM.UI.Windows
             finally
             {
                 // 还原自己滚出来的那几次 ScrollChanged 别记回缓存，否则记的是中间态
-                Dispatcher.BeginInvoke(DispatcherPriority.Input,
-                    new Action(() => _restoringPosition = false));
+                PostToUi(() => _restoringPosition = false, DispatcherPriority.Input);
             }
         }
 
@@ -660,16 +752,25 @@ namespace VPetLLM.UI.Windows
         {
             var viewer = ListScrollViewer;
             if (viewer is null) return false;
+#if VPET_AVALONIA
+            if (List_Messages.ContainerFromItem(anchor) is not Control element)
+#else
             if (List_Messages.ItemContainerGenerator.ContainerFromItem(anchor) is not FrameworkElement element)
+#endif
             {
                 return false;
             }
 
             try
             {
+#if VPET_AVALONIA
+                if (element.TranslatePoint(default, viewer) is not { } origin) return false;
+                var actual = origin.Y;
+#else
                 var actual = element.TransformToAncestor(viewer).Transform(new Point(0, 0)).Y;
+#endif
                 var delta = actual - top;
-                if (Math.Abs(delta) > 0.5) viewer.ScrollToVerticalOffset(viewer.VerticalOffset + delta);
+                if (Math.Abs(delta) > 0.5) ScrollToVerticalOffset(viewer, GetVerticalOffset(viewer) + delta);
                 return true;
             }
             catch (InvalidOperationException)
@@ -678,7 +779,11 @@ namespace VPetLLM.UI.Windows
             }
         }
 
-        private void ScrollToTop() => ListScrollViewer?.ScrollToTop();
+        private void ScrollToTop()
+        {
+            if (ListScrollViewer is { } viewer)
+                ScrollToVerticalOffset(viewer, 0);
+        }
 
         private void ScrollToBottom()
         {
@@ -690,10 +795,10 @@ namespace VPetLLM.UI.Windows
 
             // 一次不够：滚到底的过程中新实体化的项会把估算的总高改掉，
             // 停下来的位置往往还差一截。等这轮布局走完再补一次。
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            PostToUi(() =>
             {
                 if (!_closing) viewer.ScrollToEnd();
-            }));
+            }, DispatcherPriority.Background);
         }
 
         /// <summary>
@@ -774,9 +879,16 @@ namespace VPetLLM.UI.Windows
         /// 只对"能收纳"的消息生效（系统灌入 + 简洁模式），所以点用户消息、助手消息
         /// 以及完全模式下的任何消息都不会有反应 —— 判断在 <see cref="ContextEditorItem.CanCollapse"/>。
         /// </summary>
+#if VPET_AVALONIA
+        private void MessageHeader_Click(object sender, PointerReleasedEventArgs e)
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+            if (sender is Control { DataContext: ContextEditorItem item } && item.CanCollapse)
+#else
         private void MessageHeader_Click(object sender, MouseButtonEventArgs e)
         {
             if (sender is FrameworkElement { DataContext: ContextEditorItem item } && item.CanCollapse)
+#endif
             {
                 item.ToggleCollapsed();
                 e.Handled = true;
@@ -791,8 +903,39 @@ namespace VPetLLM.UI.Windows
         // ── 滚轮 ────────────────────────────────────────────────────────────
 
         /// <summary>列表滚动条缓存；模板套用后才拿得到，故惰性获取</summary>
+#if VPET_AVALONIA
+        private ScrollViewer? ListScrollViewer => List_Messages.Scroll as ScrollViewer;
+
+        private static double GetExtentHeight(ScrollViewer viewer) => viewer.Extent.Height;
+        private static double GetVerticalOffset(ScrollViewer viewer) => viewer.Offset.Y;
+        private static void ScrollToVerticalOffset(ScrollViewer viewer, double y)
+            => viewer.Offset = new Vector(viewer.Offset.X, y);
+
+        private void List_PreviewMouseWheel(object? sender, PointerWheelEventArgs e)
+        {
+            if (e.Handled || e.Delta.Y == 0 || ListScrollViewer is not { } viewer) return;
+
+            // Allow the raw editor to scroll until it reaches the end in this direction.
+            if (e.Source is Visual source &&
+                (source as TextBox ?? source.FindAncestorOfType<TextBox>()) is { } box &&
+                box.FindDescendantOfType<ScrollViewer>() is { } editor)
+            {
+                const double epsilon = 0.5;
+                var maximum = editor.Extent.Height - editor.Viewport.Height;
+                if (maximum > epsilon && (e.Delta.Y < 0 ? editor.Offset.Y < maximum - epsilon : editor.Offset.Y > epsilon))
+                    return;
+            }
+
+            ScrollToVerticalOffset(viewer, viewer.Offset.Y - e.Delta.Y * viewer.SmallChange.Height);
+            e.Handled = true;
+        }
+#else
         private ScrollViewer? _listScrollViewer;
         private ScrollViewer? ListScrollViewer => _listScrollViewer ??= FindVisualChild<ScrollViewer>(List_Messages);
+
+        private static double GetExtentHeight(ScrollViewer viewer) => viewer.ExtentHeight;
+        private static double GetVerticalOffset(ScrollViewer viewer) => viewer.VerticalOffset;
+        private static void ScrollToVerticalOffset(ScrollViewer viewer, double y) => viewer.ScrollToVerticalOffset(y);
 
         /// <summary>虚拟化面板本体；它的 Children 就是当前实体化的那批容器</summary>
         private VirtualizingStackPanel? _listItemsHost;
@@ -884,17 +1027,30 @@ namespace VPetLLM.UI.Windows
             return null;
         }
 
+#endif
+
         // ── 图像 ────────────────────────────────────────────────────────────
 
-        private void Thumbnail_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+#if VPET_AVALONIA
+        private async void Thumbnail_Click(object sender, PointerReleasedEventArgs e)
         {
-            if (sender is System.Windows.Controls.Image { DataContext: ContextEditorItem item })
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+#else
+        private void Thumbnail_Click(object sender, MouseButtonEventArgs e)
+        {
+#endif
+            if (sender is Image { DataContext: ContextEditorItem item })
             {
                 var imageData = item.GetFullImage();
                 if (imageData is null || imageData.Length == 0) return;
 
-                var preview = new winImagePreview(imageData) { Owner = this };
+                var preview = new winImagePreview(imageData);
+#if VPET_AVALONIA
+                await preview.ShowDialog(this);
+#else
+                preview.Owner = this;
                 preview.ShowDialog();
+#endif
             }
         }
 
@@ -911,6 +1067,7 @@ namespace VPetLLM.UI.Windows
 
         private async void Button_Save_Click(object sender, RoutedEventArgs e)
         {
+            if (_saving) return;
             if (_plugin.ChatCore is null)
             {
                 ShowError(LanguageHelper.Get("Error.ChatCoreNotInitialized", _langCode,
@@ -923,8 +1080,15 @@ namespace VPetLLM.UI.Windows
             {
                 // 补全期间会 await 回 UI 线程，其间的布局可能把某些容器卸掉；
                 // 卸掉就得重取，重取又要 await——先把卸载关掉，免得原地打转。
-                _suppressUnload = true;
+                _saving = true;
+                Button_Save.IsEnabled = false;
                 await EnsureAllItemsLoadedAsync();
+                if (_closing) return;
+                if (_allItems.Any(item => !item.IsDeleted && !item.IsLoaded))
+                {
+                    throw new InvalidOperationException(LanguageHelper.Get("ContextEditor.LoadHistoryFailed", _langCode,
+                        "Some history messages could not be loaded. Please reopen the editor and try again."));
+                }
 
                 _systemMessages.Clear();
                 _systemMessages.AddRange(_plugin.ChatCore.HistoryManager.GetSystemMessagesForEditing());
@@ -960,7 +1124,8 @@ namespace VPetLLM.UI.Windows
             }
             finally
             {
-                _suppressUnload = false;
+                _saving = false;
+                if (!_closing) Button_Save.IsEnabled = true;
             }
         }
 
@@ -970,7 +1135,7 @@ namespace VPetLLM.UI.Windows
         /// 取消/关闭本身不需要"恢复"——全程都在副本上编辑，只有保存才写回。
         /// 这里只是拦一下，免得改了半天顺手点了叉。
         /// </summary>
-        protected override void OnClosing(CancelEventArgs e)
+        protected override void OnClosing(ClosingEventArgs e)
         {
             // 退出路径上不能拦。宿主关停时会挨个 Close 掉本插件的窗口，
             // 那时主窗口已经销毁、下一步就是 Environment.Exit：
@@ -1050,7 +1215,7 @@ namespace VPetLLM.UI.Windows
             var activeCount = _allItems.Count(item => !item.IsDeleted);
             Text_Stats.Text = string.Format(template, activeCount, tokens);
 
-            Text_Empty.Visibility = activeCount == 0 ? Visibility.Visible : Visibility.Collapsed;
+            SetVisible(Text_Empty, activeCount == 0);
         }
 
         private void ApplyLocalization()
@@ -1063,16 +1228,16 @@ namespace VPetLLM.UI.Windows
 
             Radio_Continuous.Content = LanguageHelper.Get("ContextEditor.ContinuousMode", _langCode, "连续");
             Radio_Paged.Content = LanguageHelper.Get("ContextEditor.PagedMode", _langCode, "分页");
-            Radio_Continuous.ToolTip = LanguageHelper.Get("ContextEditor.ContinuousHint", _langCode,
-                "停在最新消息，向上滚动继续载入更早的");
-            Radio_Paged.ToolTip = string.Format(
+            SetToolTip(Radio_Continuous, LanguageHelper.Get("ContextEditor.ContinuousHint", _langCode,
+                "停在最新消息，向上滚动继续载入更早的"));
+            SetToolTip(Radio_Paged, string.Format(
                 LanguageHelper.Get("ContextEditor.PagedHint", _langCode, "每页 {0} 条，用底部翻页按钮切换"),
-                PageSize);
+                PageSize));
 
-            Button_FirstPage.ToolTip = LanguageHelper.Get("ContextEditor.FirstPage", _langCode, "第一页");
-            Button_PrevPage.ToolTip = LanguageHelper.Get("ContextEditor.PrevPage", _langCode, "上一页");
-            Button_NextPage.ToolTip = LanguageHelper.Get("ContextEditor.NextPage", _langCode, "下一页");
-            Button_LastPage.ToolTip = LanguageHelper.Get("ContextEditor.LastPage", _langCode, "最后一页");
+            SetToolTip(Button_FirstPage, LanguageHelper.Get("ContextEditor.FirstPage", _langCode, "第一页"));
+            SetToolTip(Button_PrevPage, LanguageHelper.Get("ContextEditor.PrevPage", _langCode, "上一页"));
+            SetToolTip(Button_NextPage, LanguageHelper.Get("ContextEditor.NextPage", _langCode, "下一页"));
+            SetToolTip(Button_LastPage, LanguageHelper.Get("ContextEditor.LastPage", _langCode, "最后一页"));
 
             _locPageInfo = LanguageHelper.Get("ContextEditor.PageInfo", _langCode, "第 {0} / {1} 页");
             _locLoadingOlder = LanguageHelper.Get("ContextEditor.LoadingOlder", _langCode, "正在载入更早的消息…");
@@ -1099,6 +1264,17 @@ namespace VPetLLM.UI.Windows
             OnPropertyChanged(nameof(LocExpandMessage));
         }
 
+#if VPET_AVALONIA
+        private static void SetVisible(Control control, bool visible) => control.IsVisible = visible;
+        private static void SetToolTip(Control control, string text) => ToolTip.SetTip(control, text);
+        private static void PostToUi(Action action, DispatcherPriority priority) => Dispatcher.UIThread.Post(action, priority);
+#else
+        private static void SetVisible(FrameworkElement control, bool visible)
+            => control.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        private static void SetToolTip(FrameworkElement control, string text) => control.ToolTip = text;
+        private void PostToUi(Action action, DispatcherPriority priority) => Dispatcher.BeginInvoke(priority, action);
+#endif
+
         private void ShowError(string message)
         {
             MessageBox.Show(
@@ -1108,7 +1284,11 @@ namespace VPetLLM.UI.Windows
                 MessageBoxImage.Error);
         }
 
+#if VPET_AVALONIA
+        public new event PropertyChangedEventHandler? PropertyChanged;
+#else
         public event PropertyChangedEventHandler? PropertyChanged;
+#endif
         private void OnPropertyChanged([CallerMemberName] string? name = null)
             => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }

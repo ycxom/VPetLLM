@@ -1,10 +1,19 @@
-﻿using System.Net.Http;
-using System.Windows;
+using System.Net.Http;
 using VPetLLM.Utils.Localization;
+#if VPET_AVALONIA
+using Avalonia.Threading;
+using HostMain = VPet_Simulator.Core.MutiPlatform.Display.Main;
+using HostFunction = VPet_Simulator.Core.MutiPlatform.Function;
+#else
+using System.Windows;
+using System.Windows.Threading;
+using HostMain = VPet_Simulator.Core.Main;
+using HostFunction = VPet_Simulator.Core.Function;
+#endif
 
 namespace VPetLLM.UI.Windows
 {
-    public class TalkBox : VPet_Simulator.Windows.Interface.TalkBox
+    public partial class TalkBox : VPet_Simulator.Windows.Interface.TalkBox
     {
         public override string APIName { get; } = "VPetLLM";
         private readonly VPetLLM _plugin;
@@ -12,8 +21,7 @@ namespace VPetLLM.UI.Windows
         public event Action<string> OnSendMessage;
 
         // 思考动画控制
-        private System.Threading.CancellationTokenSource _thinkingCancellationTokenSource;
-        private bool _isThinking = false;
+        private CancellationTokenSource? _thinkingCancellationTokenSource;
 
         // 流式处理状态管理
         private enum StreamingState { Idle, FirstResponse, Streaming }
@@ -33,7 +41,19 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         public UnifiedBubbleFacade BubbleFacade => _messageProcessor?.BubbleFacade;
 
+#if VPET_AVALONIA
+        private static Dispatcher UiDispatcher => Dispatcher.UIThread;
+
+        public TalkBox(VPetLLM plugin) : base(plugin.MW)
+#elif VPET_UNIFIED_WPF
+        private static Dispatcher UiDispatcher => Application.Current.Dispatcher;
+
+        public TalkBox(VPetLLM plugin) : base(plugin.LegacyTalkHost)
+#else
+        private static Dispatcher UiDispatcher => Application.Current.Dispatcher;
+
         public TalkBox(VPetLLM plugin) : base(plugin)
+#endif
         {
             _plugin = plugin;
             _messageProcessor = new SmartMessageProcessor(_plugin);
@@ -43,9 +63,10 @@ namespace VPetLLM.UI.Windows
                 _plugin.ChatCore.SetErrorHandler(HandleErrorResponse);
             }
 
+#if !VPET_AVALONIA
             // 预初始化 MessageBarHelper
-            _ = Application.Current.Dispatcher.BeginInvoke(
-                System.Windows.Threading.DispatcherPriority.Background,
+            _ = UiDispatcher.BeginInvoke(
+                DispatcherPriority.Background,
                 new Action(() =>
                 {
                     try
@@ -58,14 +79,24 @@ namespace VPetLLM.UI.Windows
                     }
                     catch { }
                 }));
+#endif
 
             Logger.Log("TalkBox created with BubbleManager integration.");
         }
 
+#if !VPET_AVALONIA
+        private void ShowBubble(string text) => DirectBubbleManager.ShowBubble(_plugin, text);
+
+        private void ShowThinkingBubble(string text, CancellationToken cancellationToken)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+                DirectBubbleManager.ShowThinkingBubble(_plugin, text);
+        }
+#endif
+
         public void HandleNormalResponse(string message)
         {
-            // 使用直接气泡管理器
-            DirectBubbleManager.ShowBubble(_plugin, message);
+            ShowBubble(message);
         }
 
         /// <summary>
@@ -88,13 +119,7 @@ namespace VPetLLM.UI.Windows
             try
             {
                 // 复用 HandleResponse 首响分支的收尾：停思考动画、复位流式状态
-                _isThinking = false;
-                var cts = _thinkingCancellationTokenSource;
-                if (cts is not null)
-                {
-                    _thinkingCancellationTokenSource = null;
-                    try { cts.Cancel(); cts.Dispose(); } catch { }
-                }
+                CancelThinking(Interlocked.Exchange(ref _thinkingCancellationTokenSource, null));
                 ResetStreamingState();
 
                 // 状态灯置错误态，等下一轮对话自然恢复
@@ -111,7 +136,7 @@ namespace VPetLLM.UI.Windows
                 return;
             if (display.Length > 80)
                 display = display[..80] + "…";
-            DirectBubbleManager.ShowBubble(_plugin, display);
+            ShowBubble(display);
         }
 
         /// <summary>
@@ -143,6 +168,7 @@ namespace VPetLLM.UI.Windows
             ResetStreamingState();
         }
 
+#if !VPET_AVALONIA
         /// <summary>
         /// 中断时把气泡和桌宠动画带回常态 —— 走宿主自己的收尾流程，只是把它快进。
         ///
@@ -158,7 +184,7 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private void CloseBubbleAndRestoreAnimation()
         {
-            Application.Current.Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 var main = _plugin.MW?.Main;
                 if (main is null) return;
@@ -200,10 +226,12 @@ namespace VPetLLM.UI.Windows
             return MessageBarHelper.GetFieldValue<global::System.Timers.Timer>(msgBar, fieldName)?.Enabled == true;
         }
 
+#endif
+
         /// <summary>
         /// 把桌宠动画带回常态。必须在 UI 线程调用。
         /// </summary>
-        private void RestoreAnimationToNormal(VPet_Simulator.Core.Main main)
+        private void RestoreAnimationToNormal(HostMain main)
         {
             var display = main.DisplayType;
             if (display is null) return;
@@ -219,7 +247,7 @@ namespace VPetLLM.UI.Windows
 
                 if (thinkEnd.Count > 0)
                 {
-                    main.Display(thinkEnd[VPet_Simulator.Core.Function.Rnd.Next(thinkEnd.Count)],
+                    main.Display(thinkEnd[HostFunction.Rnd.Next(thinkEnd.Count)],
                         () => Logger.Log("TalkBox: 思考结束动画播放完成（中断）"));
                 }
                 else
@@ -289,13 +317,7 @@ namespace VPetLLM.UI.Windows
                 // 首次响应：快速停止思考动画，更新状态灯为输出中
                 if (isFirstResponse)
                 {
-                    _isThinking = false;
-                    var cts = _thinkingCancellationTokenSource;
-                    if (cts is not null)
-                    {
-                        _thinkingCancellationTokenSource = null;
-                        try { cts.Cancel(); cts.Dispose(); } catch { }
-                    }
+                    CancelThinking(Interlocked.Exchange(ref _thinkingCancellationTokenSource, null));
 
                     // 更新状态灯为输出中
                     _plugin.FloatingSidebarManager?.SetOutputtingStatus();
@@ -350,11 +372,7 @@ namespace VPetLLM.UI.Windows
                     Logger.Log($"HandleResponse: 处理错误: {ex.Message}");
                     // 更新状态灯为错误状态
                     _plugin.FloatingSidebarManager?.SetErrorStatus();
-                    _ = Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        // 使用直接气泡管理器显示错误消息
-                        DirectBubbleManager.ShowBubble(_plugin, response);
-                    }));
+                    await UiDispatcher.InvokeAsync(() => ShowBubble(response));
                 }
             });
         }
@@ -440,7 +458,7 @@ namespace VPetLLM.UI.Windows
                 else
                 {
                     // 输入触发：显示气泡，仅在非重要动画时显示思考动作
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    await UiDispatcher.InvokeAsync(() =>
                     {
                         if (isPlayingImportantAnimation)
                         {
@@ -462,9 +480,9 @@ namespace VPetLLM.UI.Windows
                 if (_plugin.ChatCore == null)
                 {
                     Logger.Log("ChatCore is null, cannot process chat");
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    await UiDispatcher.InvokeAsync(() =>
                     {
-                        DirectBubbleManager.ShowBubble(_plugin, "Chat core is not initialized. Please restart the application.");
+                        ShowBubble("Chat core is not initialized. Please restart the application.");
                     });
                     return;
                 }
@@ -511,10 +529,10 @@ namespace VPetLLM.UI.Windows
                 
                 // 更新状态灯为错误状态
                 _plugin.FloatingSidebarManager?.SetErrorStatus();
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await UiDispatcher.InvokeAsync(() =>
                 {
                     // 使用直接气泡管理器显示错误消息
-                    DirectBubbleManager.ShowBubble(_plugin, e.ToString());
+                    ShowBubble(e.ToString());
                 });
             }
             finally
@@ -561,7 +579,7 @@ namespace VPetLLM.UI.Windows
                 bool isPlayingImportantAnimation = AnimationStateChecker.IsPlayingImportantAnimation(_plugin.MW);
 
                 // 显示思考动画
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await UiDispatcher.InvokeAsync(() =>
                 {
                     if (!isPlayingImportantAnimation)
                     {
@@ -595,10 +613,10 @@ namespace VPetLLM.UI.Windows
                 Logger.Log($"An error occurred in SendChat: {e}");
                 // 只有在发生异常时才停止思考动画
                 StopThinkingAnimationWithoutHide();
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await UiDispatcher.InvokeAsync(() =>
                 {
                     // 使用直接气泡管理器显示错误消息
-                    DirectBubbleManager.ShowBubble(_plugin, e.ToString());
+                    ShowBubble(e.ToString());
                 });
             }
         }
@@ -640,7 +658,7 @@ namespace VPetLLM.UI.Windows
                 bool isPlayingImportantAnimation = AnimationStateChecker.IsPlayingImportantAnimation(_plugin.MW);
 
                 // 显示思考动画
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await UiDispatcher.InvokeAsync(() =>
                 {
                     if (!isPlayingImportantAnimation)
                     {
@@ -675,10 +693,10 @@ namespace VPetLLM.UI.Windows
                 Logger.Log($"An error occurred in SendChatWithImages: {e}");
                 // 只有在发生异常时才停止思考动画
                 StopThinkingAnimationWithoutHide();
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await UiDispatcher.InvokeAsync(() =>
                 {
                     // 使用直接气泡管理器显示错误消息
-                    DirectBubbleManager.ShowBubble(_plugin, e.ToString());
+                    ShowBubble(e.ToString());
                 });
             }
         }
@@ -704,7 +722,7 @@ namespace VPetLLM.UI.Windows
                         var responseString = await response.Content.ReadAsStringAsync();
                         var actionQueue = _plugin.ActionProcessor.Process(responseString, _plugin.Settings);
 
-                        await Application.Current.Dispatcher.InvokeAsync(async () =>
+                        await UiDispatcher.InvokeAsync(async () =>
                         {
                             foreach (var item in actionQueue)
                             {
@@ -800,21 +818,9 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         public void StartThinkingAnimation()
         {
-            // 如果已经在思考，先停止
-            if (_isThinking)
-            {
-                _isThinking = false;
-                var oldCts = _thinkingCancellationTokenSource;
-                if (oldCts is not null)
-                {
-                    _thinkingCancellationTokenSource = null;
-                    try { oldCts.Cancel(); oldCts.Dispose(); } catch { }
-                }
-            }
-
-            _isThinking = true;
-            var cts = new System.Threading.CancellationTokenSource();
-            _thinkingCancellationTokenSource = cts;
+            var cts = new CancellationTokenSource();
+            var token = cts.Token;
+            CancelThinking(Interlocked.Exchange(ref _thinkingCancellationTokenSource, cts));
 
             // 获取宠物名称和思考文本
             var petName = _plugin.Settings.AiName ?? "VPet";
@@ -822,47 +828,42 @@ namespace VPetLLM.UI.Windows
             if (string.IsNullOrEmpty(template)) template = "{PetName} thinking";
             var baseText = template.Replace("{PetName}", petName);
 
-            // 直接使用DirectBubbleManager，实现真正的直接覆盖
-            Logger.Log("TalkBox: 使用DirectBubbleManager启动思考动画（直接覆盖模式）");
-            StartThinkingAnimationDirect(baseText, cts);
+            StartThinkingAnimationDirect(baseText, token);
         }
 
         /// <summary>
-        /// 直接思考动画实现（使用DirectBubbleManager）
-        /// 优化：增强退出检查，防止残留调用
+        /// 定时更新思考气泡，直到当前思考任务取消。
         /// </summary>
-        private void StartThinkingAnimationDirect(string baseText, System.Threading.CancellationTokenSource cts)
+        private void StartThinkingAnimationDirect(string baseText, CancellationToken cancellationToken)
         {
             var dots = new[] { "", " ..", " ....", " ......", " ........" };
 
-            // 启动后台任务循环显示思考动画，直接使用DirectBubbleManager
             _ = Task.Run(async () =>
             {
                 int i = 0;
-                while (_isThinking && !cts.Token.IsCancellationRequested)
+                try
                 {
-                    var text = baseText + dots[i++ % dots.Length];
-
-                    // 三重检查：显示前、显示后、延迟后都检查状态
-                    // 防止竞态条件导致的残留调用
-                    if (!_isThinking || cts.Token.IsCancellationRequested)
-                        break;
-
-                    DirectBubbleManager.ShowThinkingBubble(_plugin, text);
-
-                    if (!_isThinking || cts.Token.IsCancellationRequested)
-                        break;
-
-                    try { await Task.Delay(450, cts.Token); }
-                    catch (TaskCanceledException) { break; }
-                    
-                    // 延迟后再次检查，确保及时退出
-                    if (!_isThinking || cts.Token.IsCancellationRequested)
-                        break;
+                    while (!cancellationToken.IsCancellationRequested)
+                    {
+                        var text = baseText + dots[i++ % dots.Length];
+                        ShowThinkingBubble(text, cancellationToken);
+                        await Task.Delay(450, cancellationToken);
+                    }
                 }
-                
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    Logger.Log($"TalkBox: 更新思考气泡失败: {ex.Message}");
+                }
                 Logger.Log("TalkBox: 思考动画循环已退出");
             });
+        }
+
+        private static void CancelThinking(CancellationTokenSource? source)
+        {
+            if (source is null) return;
+            try { source.Cancel(); }
+            finally { source.Dispose(); }
         }
 
         /// <summary>
@@ -872,23 +873,15 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         public void StopThinkingAnimationWithoutHide()
         {
-            // 快速设置标志，阻止思考动画继续更新
-            _isThinking = false;
+            CancelThinking(Interlocked.Exchange(ref _thinkingCancellationTokenSource, null));
 
-            // 取消思考动画任务
-            var cts = _thinkingCancellationTokenSource;
-            if (cts is not null)
-            {
-                _thinkingCancellationTokenSource = null;
-                try { cts.Cancel(); cts.Dispose(); } catch { }
-            }
-
+#if !VPET_AVALONIA
             // 同步清理思考动画循环状态（不触碰 oldsaysstream，保护正在显示的 Say 气泡）
             Logger.Log("TalkBox: 使用DirectBubbleManager停止思考动画（同步清理模式）");
             
             try
             {
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     try
                     {
@@ -911,6 +904,9 @@ namespace VPetLLM.UI.Windows
             {
                 Logger.Log($"TalkBox: 同步清理失败: {ex.Message}");
             }
+#else
+            EndThinkingBubble();
+#endif
         }
 
         /// <summary>

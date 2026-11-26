@@ -1,6 +1,10 @@
+#if VPET_AVALONIA
+using Avalonia.Media.Imaging;
+#else
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+#endif
 
 namespace VPetLLM.Utils.Common
 {
@@ -33,21 +37,31 @@ namespace VPetLLM.Utils.Common
             try
             {
                 using var input = new MemoryStream(imageData, writable: false);
+#if VPET_AVALONIA
+                using var source = new Bitmap(input);
+                var originalWidth = source.PixelSize.Width;
+                var originalHeight = source.PixelSize.Height;
+#else
                 using var source = Image.FromStream(input);
-
-                if (source.Width <= maxDimension && source.Height <= maxDimension)
+                var originalWidth = source.Width;
+                var originalHeight = source.Height;
+#endif
+                if (originalWidth <= maxDimension && originalHeight <= maxDimension)
                 {
                     return imageData;
                 }
 
-                var scale = Math.Min(
-                    (double)maxDimension / source.Width,
-                    (double)maxDimension / source.Height);
-                var width = Math.Max(1, (int)Math.Round(source.Width * scale));
-                var height = Math.Max(1, (int)Math.Round(source.Height * scale));
-
-                var originalWidth = source.Width;
-                var originalHeight = source.Height;
+#if VPET_AVALONIA
+                input.Position = 0;
+                using var resized = originalWidth >= originalHeight
+                    ? Bitmap.DecodeToWidth(input, maxDimension, BitmapInterpolationMode.HighQuality)
+                    : Bitmap.DecodeToHeight(input, maxDimension, BitmapInterpolationMode.HighQuality);
+                var width = resized.PixelSize.Width;
+                var height = resized.PixelSize.Height;
+#else
+                var scale = Math.Min((double)maxDimension / originalWidth, (double)maxDimension / originalHeight);
+                var width = Math.Max(1, (int)Math.Round(originalWidth * scale));
+                var height = Math.Max(1, (int)Math.Round(originalHeight * scale));
 
                 using var resized = new Bitmap(width, height, PixelFormat.Format32bppArgb);
                 using (var graphics = Graphics.FromImage(resized))
@@ -58,8 +72,13 @@ namespace VPetLLM.Utils.Common
                     graphics.DrawImage(source, 0, 0, width, height);
                 }
 
+#endif
                 using var output = new MemoryStream();
+#if VPET_AVALONIA
+                resized.Save(output);
+#else
                 resized.Save(output, ImageFormat.Png);
+#endif
                 var result = output.ToArray();
 
                 Logger.Log($"ImageDownscaler: {originalWidth}x{originalHeight} ({imageData.Length} bytes) " +

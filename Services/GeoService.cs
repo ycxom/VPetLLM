@@ -41,7 +41,7 @@ namespace VPetLLM.Services
         private static GeoCache? _diskCache;
 
         private static string CacheFilePath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify),
             "VPetLLM", "geo_cache.json");
 
         /// <summary>

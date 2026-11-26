@@ -32,7 +32,7 @@ namespace VPetLLM.Services
     /// 过滤规则同样照搬 ShareX：不可见、被 DWM cloak（虚拟桌面上的其它桌面、UWP 挂起窗口）、
     /// 以及 WS_EX_TOOLWINDOW + WS_EX_NOACTIVATE 的浮层都要排除——那些不是用户想截的「真窗口」。
     /// </summary>
-    public static class WindowDetector
+    public static partial class WindowDetector
     {
         private const int GWL_EXSTYLE = -20;
         private const long WS_EX_TOOLWINDOW = 0x00000080L;
@@ -52,6 +52,9 @@ namespace VPetLLM.Services
         /// <param name="ignoreHandle">要跳过的窗口句柄（截图遮罩自己）</param>
         public static List<DetectedWindow> Enumerate(IntPtr ignoreHandle)
         {
+#if VPET_AVALONIA
+            if (!OperatingSystem.IsWindows()) return EnumerateUnix(ignoreHandle);
+#endif
             var result = new List<DetectedWindow>();
             var watch = Stopwatch.StartNew();
 

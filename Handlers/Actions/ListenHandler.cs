@@ -68,7 +68,7 @@ namespace VPetLLM.Handlers.Actions
             try
             {
                 Logger.Log("ListenHandler: AI 主动唤起语音输入");
-                System.Windows.Application.Current.Dispatcher.Invoke(() => plugin.ShowVoiceInputWindow());
+                mainWindow.Dispatcher.Invoke(() => plugin.ShowVoiceInputWindow());
             }
             catch (Exception ex)
             {

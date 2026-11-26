@@ -10,7 +10,7 @@ namespace VPetLLM.Infrastructure.Configuration;
 public static class PluginConfigHelper
 {
     private static readonly string DatabasePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify),
         "VPetLLM",
         "settings.db"
     );

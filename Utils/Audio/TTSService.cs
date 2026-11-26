@@ -124,17 +124,21 @@ namespace VPetLLM.Utils.Audio
             // 使用与 Language.json 相同的方式获取插件目录
             var dllPath = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
-            var mpvExePath = Path.Combine(dllPath, "mpv", "mpv.exe");
+            var mpvExePath = MpvPlayer.GetDefaultExecutablePath();
 
             if (!File.Exists(mpvExePath))
             {
                 // mpv 缺失时降级到宿主播放器，而不是让整个 TTS 不可用
-                if (TryCreateHostPlayer("mpv.exe 未找到"))
+                var executableName = OperatingSystem.IsWindows() ? "mpv.exe" : "mpv";
+                if (TryCreateHostPlayer($"{executableName} 未找到"))
                 {
                     return;
                 }
 
-                var errorMsg = $"mpv.exe 未找到！\n请将 mpv 文件夹放到插件目录: {dllPath}\n下载: https://mpv.io/installation/";
+                var installHint = OperatingSystem.IsWindows()
+                    ? $"请将 mpv 文件夹放到插件目录: {dllPath}"
+                    : "请安装当前平台的 mpv 并将其加入 PATH";
+                var errorMsg = $"{executableName} 未找到！\n{installHint}\n下载: https://mpv.io/installation/";
                 VPetLLMUtils.Logger.Log($"TTS: {errorMsg}");
                 throw new FileNotFoundException(errorMsg);
             }
@@ -166,6 +170,13 @@ namespace VPetLLM.Utils.Audio
                 return false;
             }
 
+#if VPET_AVALONIA
+            if (mainWindow.Main.VoicePlayer is null)
+            {
+                VPetLLMUtils.Logger.Log($"TTS: VPet 宿主没有注册语音播放器，原因: {reason}");
+                return false;
+            }
+#endif
             _mediaPlayer = new HostVoicePlayer(mainWindow);
             VPetLLMUtils.Logger.Log($"TTS: 使用 VPet 宿主播放器（{reason}），语音期间宿主将自动保持说话动画");
             return true;

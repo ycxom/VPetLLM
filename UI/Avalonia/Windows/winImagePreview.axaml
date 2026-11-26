@@ -1,0 +1,25 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="VPetLLM.UI.Windows.winImagePreview"
+        Title="图像预览"
+        Height="600" Width="800"
+        MinHeight="300" MinWidth="400"
+        WindowStartupLocation="CenterOwner"
+        Background="#1E1E1E">
+    <Window.Styles>
+        <Style Selector="Button.close:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#E81123"/>
+        </Style>
+    </Window.Styles>
+    <Grid>
+        <Border Background="#2D2D2D" Margin="16">
+            <Image x:Name="ImagePreview" Stretch="Uniform" Margin="8"/>
+        </Border>
+        <Button Classes="close" Content="✕"
+                Width="32" Height="32" Padding="0" CornerRadius="16"
+                Background="#3D3D3D" Foreground="White" FontSize="16" BorderThickness="0"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
+                Cursor="Hand" ToolTip.Tip="关闭 (Esc)" Click="CloseButton_Click"/>
+    </Grid>
+</Window>

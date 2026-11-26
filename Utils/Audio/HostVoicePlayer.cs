@@ -1,4 +1,8 @@
+#if VPET_AVALONIA
+using Avalonia.Threading;
+#else
 using System.Windows;
+#endif
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
 
@@ -47,9 +51,17 @@ namespace VPetLLM.Utils.Audio
             }
 
             _stopRequested = false;
+#if VPET_AVALONIA
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (main.VoicePlayer is null)
+                    throw new InvalidOperationException("VPet 宿主没有注册语音播放器");
+                main.PlayVoice(Path.GetFullPath(filePath));
+            });
+#else
             var uri = new Uri(Path.GetFullPath(filePath));
-
             await Application.Current.Dispatcher.InvokeAsync(() => main.PlayVoice(uri));
+#endif
 
             // PlayVoice 首行同步置 PlayingVoice=true，Clock_Completed 置回 false。
             // 轮询等待播放结束；MessageBar 在此期间自动保持说话动画。
@@ -80,6 +92,9 @@ namespace VPetLLM.Utils.Audio
 
             try
             {
+#if VPET_AVALONIA
+                Dispatcher.UIThread.Invoke(main.StopVoice);
+#else
                 Application.Current.Dispatcher.Invoke(() =>
                 {
                     if (VPetHostAdapter.GetVoicePlayer(_mainWindow) is global::System.Windows.Controls.MediaElement voicePlayer)
@@ -89,6 +104,7 @@ namespace VPetLLM.Utils.Audio
                     }
                     main.PlayingVoice = false;
                 });
+#endif
             }
             catch (Exception ex)
             {

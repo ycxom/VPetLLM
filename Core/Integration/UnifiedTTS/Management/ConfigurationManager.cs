@@ -290,7 +290,7 @@ namespace VPetLLM.Core.Integration.UnifiedTTS.Management
         /// <returns>默认配置文件路径</returns>
         private string GetDefaultConfigPath()
         {
-            var appDataPath = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var appDataPath = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify);
             var configDir = Path.Combine(appDataPath, "VPetLLM", "UnifiedTTS");
             return Path.Combine(configDir, "tts-config.json");
         }

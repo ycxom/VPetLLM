@@ -173,7 +173,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = Configuration.MpvExePath,
-                    Arguments = $"--force-window=yes --keep-open=yes --volume={volume} \"{url}\"",
+                    ArgumentList = { "--force-window=yes", "--keep-open=yes", $"--volume={volume}", "--", url },
                     UseShellExecute = false,
                     CreateNoWindow = false,
                 };
@@ -199,7 +199,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
                 });
 
                 // 启动窗口可见性监�?
-                if (Configuration.MonitorWindowVisibility)
+                if (OperatingSystem.IsWindows() && Configuration.MonitorWindowVisibility)
                 {
                     StartWindowMonitor();
                 }

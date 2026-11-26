@@ -1,7 +1,18 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using BitmapImage = Avalonia.Media.Imaging.Bitmap;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+#endif
 
 namespace VPetLLM.UI.Windows
 {
@@ -15,6 +26,9 @@ namespace VPetLLM.UI.Windows
         /// <summary>主预览当前显示的是第几张</summary>
         private int _currentIndex;
         private readonly VPetLLM _plugin;
+#if VPET_AVALONIA
+        private readonly List<BitmapImage> _thumbnails = new();
+#endif
 
         /// <summary>
         /// 发送事件 - 当用户点击发送时触发
@@ -39,7 +53,11 @@ namespace VPetLLM.UI.Windows
             TextBoxPrompt.Text = "";
             UpdatePlaceholder();
             TextBoxPrompt.TextChanged += (s, e) => UpdatePlaceholder();
+#if VPET_AVALONIA
+            Opened += (_, _) => TextBoxPrompt.Focus();
+#else
             TextBoxPrompt.Focus();
+#endif
         }
 
         /// <summary>
@@ -49,22 +67,44 @@ namespace VPetLLM.UI.Windows
         {
             try
             {
+#if VPET_AVALONIA
+                var previous = ImagePreview.Source as BitmapImage;
+                ImagePreview.Source = null;
+                previous?.Dispose();
+#endif
                 if (_images.Count == 0)
                 {
                     ImagePreview.Source = null;
+#if VPET_AVALONIA
+                    ButtonRemoveImage.IsVisible = false;
+#else
                     ButtonRemoveImage.Visibility = Visibility.Collapsed;
+#endif
+#if VPET_AVALONIA
+                    ThumbnailBar.IsVisible = false;
+#else
                     ThumbnailBar.Visibility = Visibility.Collapsed;
+#endif
                     TextImageCount.Text = "";
+                    BuildThumbnails();
                     return;
                 }
 
                 _currentIndex = Math.Clamp(_currentIndex, 0, _images.Count - 1);
 
                 ImagePreview.Source = Decode(_images[_currentIndex]);
+#if VPET_AVALONIA
+                ButtonRemoveImage.IsVisible = true;
+#else
                 ButtonRemoveImage.Visibility = Visibility.Visible;
+#endif
 
                 // 单张时缩略图条没有意义，省下这块空间给主预览
+#if VPET_AVALONIA
+                ThumbnailBar.IsVisible = _images.Count > 1;
+#else
                 ThumbnailBar.Visibility = _images.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+#endif
                 TextImageCount.Text = _images.Count > 1 ? $"共 {_images.Count} 张" : "";
 
                 BuildThumbnails();
@@ -81,6 +121,9 @@ namespace VPetLLM.UI.Windows
             if (data is null || data.Length == 0) return null;
 
             using var ms = new MemoryStream(data);
+#if VPET_AVALONIA
+            return decodeWidth > 0 ? BitmapImage.DecodeToWidth(ms, decodeWidth) : new BitmapImage(ms);
+#else
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
@@ -90,6 +133,7 @@ namespace VPetLLM.UI.Windows
             bitmap.EndInit();
             bitmap.Freeze();
             return bitmap;
+#endif
         }
 
         /// <summary>
@@ -98,6 +142,10 @@ namespace VPetLLM.UI.Windows
         private void BuildThumbnails()
         {
             ThumbnailList.Items.Clear();
+#if VPET_AVALONIA
+            foreach (var bitmap in _thumbnails) bitmap.Dispose();
+            _thumbnails.Clear();
+#endif
             if (_images.Count <= 1) return;
 
             for (int i = 0; i < _images.Count; i++)
@@ -113,6 +161,10 @@ namespace VPetLLM.UI.Windows
                     Height = 48
                 };
 
+#if VPET_AVALONIA
+                if (thumb.Source is BitmapImage bitmap) _thumbnails.Add(bitmap);
+#endif
+
                 var frame = new Border
                 {
                     Child = thumb,
@@ -122,11 +174,23 @@ namespace VPetLLM.UI.Windows
                     BorderThickness = new Thickness(isCurrent ? 2 : 1),
                     CornerRadius = new CornerRadius(3),
                     Margin = new Thickness(0, 0, 6, 0),
+#if VPET_AVALONIA
+                    Cursor = new Cursor(StandardCursorType.Hand),
+#else
                     Cursor = System.Windows.Input.Cursors.Hand,
                     ToolTip = $"第 {index + 1} 张，点击预览"
+#endif
                 };
+#if VPET_AVALONIA
+                ToolTip.SetTip(frame, $"第 {index + 1} 张，点击预览");
+                frame.PointerReleased += (s, e) =>
+#else
                 frame.MouseLeftButtonUp += (s, e) =>
+#endif
                 {
+#if VPET_AVALONIA
+                    if (e.InitialPressMouseButton != MouseButton.Left) return;
+#endif
                     _currentIndex = index;
                     RefreshImages();
                 };
@@ -144,9 +208,18 @@ namespace VPetLLM.UI.Windows
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Top,
                     Margin = new Thickness(0, 2, 8, 0),
+#if VPET_AVALONIA
+                    Cursor = new Cursor(StandardCursorType.Hand),
+#else
                     Cursor = System.Windows.Input.Cursors.Hand,
                     ToolTip = "移除这张"
+#endif
                 };
+#if VPET_AVALONIA
+                close.HorizontalContentAlignment = HorizontalAlignment.Center;
+                close.VerticalContentAlignment = VerticalAlignment.Center;
+                ToolTip.SetTip(close, "移除这张");
+#endif
                 close.Click += (s, e) =>
                 {
                     _images.RemoveAt(index);
@@ -168,7 +241,11 @@ namespace VPetLLM.UI.Windows
             {
                 Hide();
                 // 让隐藏真正生效再抓屏，否则冻结底图里还留着编辑器
+#if VPET_AVALONIA
+                await Dispatcher.Yield(DispatcherPriority.Background);
+#else
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+#endif
                 await Task.Delay(120);
 
                 var shot = await _plugin.RequestScreenshotFromUserAsync("再截一张，与已有截图一并发送", 60);
@@ -194,9 +271,13 @@ namespace VPetLLM.UI.Windows
 
         private void UpdatePlaceholder()
         {
+#if VPET_AVALONIA
+            PlaceholderText.IsVisible = string.IsNullOrEmpty(TextBoxPrompt.Text);
+#else
             PlaceholderText.Visibility = string.IsNullOrEmpty(TextBoxPrompt.Text)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
+#endif
         }
 
         private void ButtonRemoveImage_Click(object sender, RoutedEventArgs e)
@@ -242,7 +323,11 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"Error sending screenshot: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"发送失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"发送失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -250,6 +335,11 @@ namespace VPetLLM.UI.Windows
         {
             base.OnClosed(e);
             _images.Clear();
+#if VPET_AVALONIA
+            (ImagePreview.Source as BitmapImage)?.Dispose();
+            ImagePreview.Source = null;
+            BuildThumbnails();
+#endif
         }
     }
 

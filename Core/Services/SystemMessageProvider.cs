@@ -1,4 +1,13 @@
-﻿using VPet_Simulator.Windows.Interface;
+using VPet_Simulator.Windows.Interface;
+#if VPET_AVALONIA
+using GameCore = VPet_Simulator.Core.MutiPlatform.GameCore;
+using Main = VPet_Simulator.Core.MutiPlatform.Display.Main;
+using WorkType = VPet_Simulator.Core.MutiPlatform.GraphHelper.Work.WorkType;
+#else
+using GameCore = VPet_Simulator.Core.GameCore;
+using Main = VPet_Simulator.Core.Main;
+using WorkType = VPet_Simulator.Core.GraphHelper.Work.WorkType;
+#endif
 using VPetLLM.Handlers.Infrastructure;
 using VPetLLM.Core.Data.Managers;
 
@@ -592,7 +601,7 @@ namespace VPetLLM.Core.Services
         /// 不告诉模型的话，它会照着心情值去写 happy_xxx，让饿着的宠物播开心动画。
         /// 键名与 say 动作里"状态_动画"的写法一致，方便模型直接对照。
         /// </summary>
-        private static string GetExpressionStateText(VPet_Simulator.Core.GameCore core, string lang)
+        private static string GetExpressionStateText(GameCore core, string lang)
         {
             var mode = core.Save.Mode;
             var key = mode switch
@@ -635,19 +644,19 @@ namespace VPetLLM.Core.Services
 
                 switch (workingState)
                 {
-                    case VPet_Simulator.Core.Main.WorkingState.Sleep:
+                    case Main.WorkingState.Sleep:
                         return lang switch
                         {
                             "zh" => "活动:睡觉中",
                             _ => "Activity:Sleeping"
                         };
 
-                    case VPet_Simulator.Core.Main.WorkingState.Work:
+                    case Main.WorkingState.Work:
                         // 进一步判断是工作还是学习
                         if (main.NowWork is not null)
                         {
                             var workType = main.NowWork.Type;
-                            if (workType == VPet_Simulator.Core.GraphHelper.Work.WorkType.Work)
+                            if (workType == WorkType.Work)
                             {
                                 return lang switch
                                 {
@@ -655,7 +664,7 @@ namespace VPetLLM.Core.Services
                                     _ => $"Activity:Working({main.NowWork.NameTrans})"
                                 };
                             }
-                            else if (workType == VPet_Simulator.Core.GraphHelper.Work.WorkType.Study)
+                            else if (workType == WorkType.Study)
                             {
                                 return lang switch
                                 {
@@ -678,14 +687,14 @@ namespace VPetLLM.Core.Services
                             _ => "Activity:Working"
                         };
 
-                    case VPet_Simulator.Core.Main.WorkingState.Travel:
+                    case Main.WorkingState.Travel:
                         return lang switch
                         {
                             "zh" => "活动:旅游中",
                             _ => "Activity:Traveling"
                         };
 
-                    case VPet_Simulator.Core.Main.WorkingState.Nomal:
+                    case Main.WorkingState.Nomal:
                         // 正常状态，检查是否在播放音乐或其他特殊动画
                         if (main.DisplayType.Name == "music")
                         {

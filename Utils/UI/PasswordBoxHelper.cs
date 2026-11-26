@@ -1,3 +1,4 @@
+#if !VPET_AVALONIA
 using System.Windows;
 using System.Windows.Controls;
 
@@ -56,3 +57,4 @@ namespace VPetLLM.Utils.UI
         }
     }
 }
+#endif

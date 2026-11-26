@@ -1,4 +1,8 @@
-﻿using LinePutScript.Localization.WPF;
+#if VPET_AVALONIA
+using LinePutScript.Localization;
+#else
+using LinePutScript.Localization.WPF;
+#endif
 using Newtonsoft.Json.Linq;
 using System.Net.Http;
 using VPet_Simulator.Windows.Interface;

@@ -13,9 +13,9 @@ using Newtonsoft.Json.Linq;
 namespace VPetLLM.Utils.Security;
 
 /// <summary>
-/// 设置里的密钥（API Key）加密落盘：Windows DPAPI，当前用户作用域。
+/// 设置里的密钥（API Key）加密落盘：Windows 使用当前用户的 DPAPI，Linux 和 macOS 使用仅当前用户可读写的本机密钥。
 ///
-/// 落盘形态是 "dpapi1:" + Base64(密文)。内存里始终是明文，所以设置窗口、请求代码
+/// 内存里始终是明文，所以设置窗口、请求代码
 /// 都不用改——加解密只发生在 JSON 读写那一层（见 <see cref="ProtectedStringConverter"/>），
 /// 而 settings 表、provider_nodes 表、plugin_data 表和 JSON 回退存储都经过 Newtonsoft 序列化，
 /// 属性上挂一个转换器就全部覆盖。
@@ -31,8 +31,9 @@ namespace VPetLLM.Utils.Security;
 /// </summary>
 public static class SecretProtector
 {
-    /// <summary>密文前缀；也是区分“已加密”和“旧版明文”的唯一依据</summary>
+    /// <summary>Windows DPAPI 密文前缀。</summary>
     public const string Prefix = "dpapi1:";
+    internal const string UnixPrefix = "aesgcm1:";
 
     private const int CryptProtectUiForbidden = 0x1;
 
@@ -54,7 +55,8 @@ public static class SecretProtector
     private const int MaxStableCiphers = 64;
 
     public static bool IsProtected(string? value) =>
-        !string.IsNullOrEmpty(value) && value.StartsWith(Prefix, StringComparison.Ordinal);
+        value is not null && (value.StartsWith(Prefix, StringComparison.Ordinal)
+            || value.StartsWith(UnixPrefix, StringComparison.Ordinal));
 
     /// <summary>加密。空串原样返回；已是密文不重复加密；同一明文复用上次的密文</summary>
     public static string Protect(string? plaintext)
@@ -68,7 +70,9 @@ public static class SecretProtector
                 return known;
         }
 
-        var cipher = Prefix + Convert.ToBase64String(Transform(Encoding.UTF8.GetBytes(plaintext), protect: true));
+        var cipher = OperatingSystem.IsWindows()
+            ? Prefix + Convert.ToBase64String(Transform(Encoding.UTF8.GetBytes(plaintext), protect: true))
+            : UnixSecretProtector.Protect(plaintext);
         Remember(plaintext, cipher);
         return cipher;
     }
@@ -101,8 +105,13 @@ public static class SecretProtector
 
         try
         {
-            var cipher = Convert.FromBase64String(stored.Substring(Prefix.Length));
-            var plaintext = Encoding.UTF8.GetString(Transform(cipher, protect: false));
+            var isDpapi = stored.StartsWith(Prefix, StringComparison.Ordinal);
+            if (!isDpapi && OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("该密钥由 Linux 或 macOS 加密");
+
+            var plaintext = isDpapi
+                ? Encoding.UTF8.GetString(Transform(Convert.FromBase64String(stored[Prefix.Length..]), protect: false))
+                : UnixSecretProtector.Unprotect(stored);
             if (plaintext.Length > 0)
                 Remember(plaintext, stored);
             return plaintext;

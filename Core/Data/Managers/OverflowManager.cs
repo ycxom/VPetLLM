@@ -1073,7 +1073,7 @@ namespace VPetLLM.Core.Data.Managers
 
         private string GetDatabasePath()
         {
-            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify);
             var dataPath = Path.Combine(docPath, "VPetLLM", "Chat");
             if (!Directory.Exists(dataPath)) Directory.CreateDirectory(dataPath);
             return Path.Combine(dataPath, "chat_history.db");

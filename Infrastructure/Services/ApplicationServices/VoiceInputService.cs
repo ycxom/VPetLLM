@@ -1,4 +1,9 @@
+#if VPET_AVALONIA
+using Avalonia.Threading;
+#else
 using System.Windows;
+using System.Windows.Threading;
+#endif
 using VPetLLM.Infrastructure.Configuration.Configurations;
 using VPetLLM.UI.Windows;
 
@@ -14,6 +19,12 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
         private winVoiceInput? _currentVoiceInputWindow;
         private VoiceInputState _currentState = VoiceInputState.Idle;
         private const int VOICE_INPUT_HOTKEY_ID = 9001;
+
+#if VPET_AVALONIA
+        private static Dispatcher UiDispatcher => Dispatcher.UIThread;
+#else
+        private static Dispatcher UiDispatcher => Application.Current.Dispatcher;
+#endif
 
         public override string ServiceName => "VoiceInputService";
         public override Version Version => new Version(2, 0, 0);
@@ -57,7 +68,10 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
         {
             LogInformation("Starting voice input service");
 
-            await InitializeHotkeyAsync();
+            if (GlobalHotkey.RequiresAsyncRegistration)
+                _ = InitializeHotkeyAsync();
+            else
+                await InitializeHotkeyAsync();
 
             // 发布服务启动事件
             await PublishEventAsync(new VoiceInputServiceStartedEvent
@@ -73,8 +87,13 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
         {
             LogInformation("Stopping voice input service");
 
-            await CleanupHotkeyAsync();
+            await UiDispatcher.InvokeAsync(CleanupHotkey);
+#if VPET_AVALONIA
+            var cancelRecording = await UiDispatcher.InvokeAsync<Task>(CancelRecordingAsync);
+            await cancelRecording;
+#else
             await CancelRecordingAsync();
+#endif
 
             // 发布服务停止事件
             await PublishEventAsync(new VoiceInputServiceStoppedEvent
@@ -101,7 +120,8 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
             }
 
             // 检查快捷键状�?
-            if (_configuration.IsEnabled && _voiceInputHotkey is null)
+            bool hotkeyRegistered = _voiceInputHotkey?.IsRegistered == true;
+            if (_configuration.IsEnabled && !hotkeyRegistered)
             {
                 healthStatus.Status = HealthStatus.Degraded;
                 healthStatus.Description = "Hotkey is not registered";
@@ -109,76 +129,90 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
 
             // 添加健康指标
             healthStatus.Metrics["CurrentState"] = _currentState.ToString();
-            healthStatus.Metrics["HotkeyRegistered"] = _voiceInputHotkey is not null;
+            healthStatus.Metrics["HotkeyRegistered"] = hotkeyRegistered;
             healthStatus.Metrics["ASREnabled"] = _configuration.IsEnabled;
             healthStatus.Metrics["WindowActive"] = _currentVoiceInputWindow is not null;
 
             return healthStatus;
         }
 
-        private async Task OnConfigurationChangedAsync(ASRConfiguration oldConfiguration, ASRConfiguration newConfiguration)
+        protected override Task OnConfigurationChangedAsync()
         {
-            LogInformation("Configuration changed, updating voice input service");
+            if (Status is not (InfraServiceStatus.Starting or InfraServiceStatus.Running))
+                return Task.CompletedTask;
 
-            // 重新初始化快捷键
-            await CleanupHotkeyAsync();
-            await InitializeHotkeyAsync();
-
-            LogInformation("Voice input service configuration updated successfully");
+            var registration = InitializeHotkeyAsync();
+            // Keep configuration events flowing while the portal waits for user consent.
+            return GlobalHotkey.RequiresAsyncRegistration ? Task.CompletedTask : registration;
         }
 
         public async Task InitializeHotkeyAsync()
         {
             try
             {
-                if (!_configuration.IsEnabled)
+                var attempt = await UiDispatcher.InvokeAsync<(GlobalHotkey Hotkey, Task<bool> Registration, string Modifiers, string Key)?>(() =>
                 {
-                    LogInformation("ASR is disabled, skipping hotkey registration");
-                    return;
-                }
+                    if (Status is InfraServiceStatus.Stopping or InfraServiceStatus.Stopped or InfraServiceStatus.Disposed)
+                        return null;
 
-                var mainWindow = Application.Current.MainWindow;
-                if (mainWindow is null)
-                {
-                    LogWarning("Main window not found, cannot register voice input hotkey");
-                    return;
-                }
+                    var configuration = _configuration;
+                    string keyName = configuration.HotkeyKey;
+                    string modifierNames = configuration.HotkeyModifiers;
+                    uint key = configuration.IsEnabled ? GlobalHotkey.ParseKey(keyName) : 0;
+                    uint modifiers = configuration.IsEnabled ? GlobalHotkey.ParseModifiers(modifierNames) : 0;
+                    if (key != 0 && _voiceInputHotkey?.HasCurrentWaylandRegistration(modifiers, key) == true)
+                        return null;
 
-                var windowHandle = new System.Windows.Interop.WindowInteropHelper(mainWindow).Handle;
-                if (windowHandle == IntPtr.Zero)
-                {
-                    LogWarning("Window handle is zero, cannot register voice input hotkey");
-                    return;
-                }
-
-                _voiceInputHotkey = new GlobalHotkey(windowHandle, VOICE_INPUT_HOTKEY_ID);
-
-                uint modifiers = GlobalHotkey.ParseModifiers(_configuration.HotkeyModifiers);
-                uint key = GlobalHotkey.ParseKey(_configuration.HotkeyKey);
-
-                if (key == 0)
-                {
-                    LogWarning($"Invalid hotkey key: {_configuration.HotkeyKey}");
-                    return;
-                }
-
-                bool registered = _voiceInputHotkey.Register(modifiers, key);
-                if (registered)
-                {
-                    _voiceInputHotkey.HotkeyPressed += OnVoiceInputHotkeyPressed;
-                    LogInformation($"Voice input hotkey registered: {_configuration.HotkeyModifiers}+{_configuration.HotkeyKey}");
-
-                    // 发布快捷键注册成功事�?
-                    await PublishEventAsync(new VoiceInputHotkeyRegisteredEvent
+                    CleanupHotkey();
+                    if (!configuration.IsEnabled)
                     {
-                        Modifiers = _configuration.HotkeyModifiers,
-                        Key = _configuration.HotkeyKey
-                    });
-                }
-                else
+                        LogInformation("ASR is disabled, skipping hotkey registration");
+                        return null;
+                    }
+                    if (key == 0)
+                    {
+                        LogWarning($"Invalid hotkey key: {keyName}");
+                        return null;
+                    }
+
+#if VPET_AVALONIA
+                    var mainWindow = _plugin.MW;
+#else
+                    var mainWindow = Application.Current.MainWindow;
+#endif
+                    if (mainWindow is null)
+                    {
+                        LogWarning("Main window not found, cannot register voice input hotkey");
+                        return null;
+                    }
+
+                    var hotkey = new GlobalHotkey(mainWindow, VOICE_INPUT_HOTKEY_ID);
+                    hotkey.HotkeyPressed += OnVoiceInputHotkeyPressed;
+                    _voiceInputHotkey = hotkey;
+                    var registration = hotkey.RegisterAsync(modifiers, key, "VPetLLM Voice Input");
+                    return (hotkey, registration, modifierNames, keyName);
+                });
+                if (attempt is not { } pending) return;
+
+                bool registered = await pending.Registration;
+                var notification = await UiDispatcher.InvokeAsync<Task>(() =>
                 {
-                    LogWarning($"Failed to register voice input hotkey: {_configuration.HotkeyModifiers}+{_configuration.HotkeyKey}");
-                }
+                    if (!ReferenceEquals(_voiceInputHotkey, pending.Hotkey)) return Task.CompletedTask;
+                    if (!registered || !pending.Hotkey.IsRegistered)
+                    {
+                        CleanupHotkey();
+                        LogWarning($"Failed to register voice input hotkey: {pending.Modifiers}+{pending.Key}");
+                        return Task.CompletedTask;
+                    }
+
+                    LogInformation($"Voice input hotkey registered: {pending.Modifiers}+{pending.Key}");
+                    return PublishEventAsync(new VoiceInputHotkeyRegisteredEvent
+                    {
+                        Modifiers = pending.Modifiers,
+                        Key = pending.Key
+                    });
+                });
+                await notification;
             }
             catch (Exception ex)
             {
@@ -186,21 +220,11 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
             }
         }
 
-        private async Task CleanupHotkeyAsync()
+        private void CleanupHotkey()
         {
-            if (_voiceInputHotkey is not null)
-            {
-                try
-                {
-                    _voiceInputHotkey.Dispose();
-                    _voiceInputHotkey = null;
-                    LogInformation("Voice input hotkey cleaned up");
-                }
-                catch (Exception ex)
-                {
-                    LogError("Error cleaning up voice input hotkey", ex);
-                }
-            }
+            var hotkey = _voiceInputHotkey;
+            _voiceInputHotkey = null;
+            hotkey?.Dispose();
         }
 
         private async void OnVoiceInputHotkeyPressed(object? sender, EventArgs e)
@@ -209,19 +233,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
             {
                 LogDebug($"Voice input hotkey pressed, current state: {_currentState}");
 
-                // 注意：async lambda 传给 InvokeAsync(Action) 会成为 async void，
-                // await 之后的异常不会传回外层 try，必须在 lambda 内部兜底
-                await Application.Current.Dispatcher.InvokeAsync(async () =>
-                {
-                    try
-                    {
-                        await HandleHotkeyPressedAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        LogError("Error handling voice input hotkey", ex);
-                    }
-                });
+                await HandleHotkeyPressedAsync();
             }
             catch (Exception ex)
             {
@@ -381,18 +393,19 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
         /// <summary>
         /// 更新快捷键
         /// </summary>
-        public async Task UpdateHotkeyAsync()
-        {
-            await CleanupHotkeyAsync();
-            await InitializeHotkeyAsync();
-        }
+        public Task UpdateHotkeyAsync() => InitializeHotkeyAsync();
 
         /// <summary>
         /// 显示语音输入窗口
         /// </summary>
         public async Task ShowVoiceInputWindowAsync()
         {
+#if VPET_AVALONIA
+            var handling = await UiDispatcher.InvokeAsync<Task>(HandleHotkeyPressedAsync);
+            await handling;
+#else
             await HandleHotkeyPressedAsync();
+#endif
         }
 
         private async void OnWindowTranscriptionCompleted(object? sender, string transcription)
@@ -465,8 +478,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
         {
             base.OnDispose();
 
-            _voiceInputHotkey?.Dispose();
-            _voiceInputHotkey = null;
+            UiDispatcher.Invoke(CleanupHotkey);
 
             if (_currentVoiceInputWindow is not null)
             {

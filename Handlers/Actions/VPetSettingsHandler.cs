@@ -159,23 +159,7 @@ namespace VPetLLM.Handlers.Actions
 
             try
             {
-                // 从 mainWindow 获取 Dispatcher（更可靠的方式）
-                var window = mainWindow as System.Windows.Window;
-                if (window is not null)
-                {
-                    window.Dispatcher.Invoke(() =>
-                    {
-                        mainWindow.Set.SetTopMost(topMostValue);
-                    });
-                }
-                else
-                {
-                    // 回退到 Application.Current.Dispatcher
-                    System.Windows.Application.Current?.Dispatcher?.Invoke(() =>
-                    {
-                        mainWindow.Set.SetTopMost(topMostValue);
-                    });
-                }
+                mainWindow.Dispatcher.Invoke(() => mainWindow.Set.SetTopMost(topMostValue));
 
                 // 记录执行日志
                 Logger.Log($"VPetSettingsHandler: {GetLocalizedMessage("VPetSettings_Log_TopmostSuccess", topMostValue)}");
@@ -208,9 +192,7 @@ namespace VPetLLM.Handlers.Actions
 
             try
             {
-                // 从 mainWindow 获取 Dispatcher（更可靠的方式）
-                var window = mainWindow as System.Windows.Window;
-                var dispatcher = window?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
+                var dispatcher = mainWindow.Dispatcher;
 
                 if (dispatcher is not null)
                 {
@@ -263,9 +245,7 @@ namespace VPetLLM.Handlers.Actions
 
             try
             {
-                // 从 mainWindow 获取 Dispatcher（更可靠的方式）
-                var window = mainWindow as System.Windows.Window;
-                var dispatcher = window?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
+                var dispatcher = mainWindow.Dispatcher;
 
                 if (dispatcher is not null)
                 {

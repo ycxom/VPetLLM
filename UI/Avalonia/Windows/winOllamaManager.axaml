@@ -1,0 +1,670 @@
+<Window x:Class="VPetLLM.UI.Windows.winOllamaManager"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:CompileBindings="False"
+        xmlns:utils="clr-namespace:VPetLLM.Utils.Localization"
+        xmlns:local="using:VPetLLM.UI.Windows"
+        Title="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}"
+        Width="1120"
+        Height="720"
+        MinWidth="720"
+        MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BackgroundBrush}">
+    <Window.Styles>
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/QuickSetupStyles.axaml"/>
+
+        <Style Selector="TextBox.OllamaTextBox">
+            <Setter Property="Padding" Value="6,4"/>
+        </Style>
+
+        <Style Selector="ComboBox.OllamaComboBox">
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <Style Selector="TextBlock.OllamaFitBadge">
+            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <Style Selector="Border.OllamaPanel">
+            <Setter Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="12"/>
+        </Style>
+
+        <Style Selector="Border.OllamaModelCard">
+            <Setter Property="Padding" Value="14,14,14,12"/>
+            <Setter Property="Margin" Value="0,0,12,12"/>
+        </Style>
+
+        <Style Selector="TextBlock.OllamaStatLabel">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+        </Style>
+
+        <Style Selector="TextBlock.OllamaStatValue">
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+
+        <Style Selector="TextBlock.OllamaFilterTitle">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,12,0,8"/>
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+        </Style>
+
+        <Style Selector="Button.OllamaChip">
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Name="PART_ContentPresenter" VerticalAlignment="Center"
+                                          Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                    </Border>
+                </ControlTemplate>
+                </Setter>
+            </Style>
+    
+            <Style Selector="Button.OllamaFilterChip">
+                <Setter Property="Margin" Value="0,0,6,6"/>
+            </Style>
+    
+            <Style Selector="RadioButton.OllamaSegment">
+                <Setter Property="Padding" Value="10,4"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Name="PART_ContentPresenter" VerticalAlignment="Center"
+                                          Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                    </Border>
+                </ControlTemplate>
+                </Setter>
+            </Style>
+    
+            <Style Selector="TextBlock.OllamaFitBadge.slow">
+                <Setter Property="Foreground" Value="{DynamicResource WarningBrush}"/>
+            </Style>
+            <Style Selector="TextBlock.OllamaFitBadge.too-large">
+                <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}"/>
+            </Style>
+            <Style Selector="Border.OllamaModelCard:pointerover">
+                <Setter Property="BorderBrush" Value="{DynamicResource HoverBorderBrush}"/>
+            </Style>
+            <Style Selector="Border.OllamaModelCard.highlighted">
+                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
+            </Style>
+            <Style Selector="Button.OllamaChip:pointerover">
+                <Setter Property="BorderBrush" Value="{DynamicResource HoverBorderBrush}"/>
+            </Style>
+            <Style Selector="Button.OllamaChip:disabled">
+                <Setter Property="Opacity" Value="0.5"/>
+            </Style>
+            <Style Selector="Button.OllamaFilterChip.selected">
+                <Setter Property="Background" Value="{DynamicResource QuickSelectedBackgroundBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
+            </Style>
+            <Style Selector="RadioButton.OllamaSegment:checked">
+                <Setter Property="Background" Value="{DynamicResource SecondaryBackgroundBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+            </Style>
+            <Style Selector="ListBox.OllamaLibrary > ListBoxItem">
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+    </Window.Styles>
+
+    <Window.Resources>
+        <DataTemplate x:Key="OllamaCardHeader">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Width="40" Height="40" CornerRadius="8" Background="{DynamicResource BackgroundBrush}">
+                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" FontWeight="Bold"
+                               Foreground="{DynamicResource SecondaryTextBrush}" Text="{Binding Initial}"/>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Classes="OllamaStatValue" Margin="0" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Name}" Text="{Binding Name}"/>
+                    <TextBlock Classes="QuickHint OllamaFitBadge" Classes.slow="{Binding IsSlow}" Classes.too-large="{Binding IsTooLarge}" Margin="0,3,0,0" MinHeight="16" Text="{Binding Badge}"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
+        <ItemsPanelTemplate x:Key="OllamaCardPanel">
+            <UniformGrid VerticalAlignment="Top" Columns="{Binding CardGridColumns, RelativeSource={RelativeSource AncestorType=local:winOllamaManager}}"/>
+        </ItemsPanelTemplate>
+
+        <DataTemplate x:Key="OllamaChipTemplate">
+            <Button Classes="OllamaChip OllamaFilterChip" Classes.selected="{Binding Selected}" IsEnabled="{Binding CanPick}" Tag="{Binding}" Click="FilterChip_Click">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{Binding Text}"/>
+                    <Border Margin="6,0,0,0" Padding="5,0" CornerRadius="4" Background="{DynamicResource BackgroundBrush}">
+                        <TextBlock FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Text="{Binding Count}"/>
+                    </Border>
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <ItemsPanelTemplate x:Key="OllamaChipPanel">
+            <WrapPanel/>
+        </ItemsPanelTemplate>
+    </Window.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Classes="QuickTitle" Margin="0,0,0,8"
+                   Text="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}"/>
+
+        <StackPanel Grid.Row="1" Margin="0,0,0,8">
+            <TextBlock x:Name="Tb_Hardware" Classes="QuickHint"/>
+            <TextBlock x:Name="Tb_Capacity" Classes="QuickGuideLine" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <TabControl x:Name="Tabs" Grid.Row="2" Classes="ModernTabControl">
+            <TabItem Classes="ModernTabItem" Header="{utils:Localize KeyPath=OllamaManager.TabDeploy, Default=部署}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel VerticalAlignment="Top">
+                    <Border Classes="CardContainer" Margin="0,12,8,4" VerticalAlignment="Top">
+                        <StackPanel>
+                            <TextBlock x:Name="Tb_State" Classes="QuickCardTitle"/>
+                            <TextBlock x:Name="Tb_Version" Classes="QuickHint"/>
+                            <TextBlock x:Name="Tb_Plan" Classes="QuickGuideLine" Margin="0,12,0,0"/>
+                            <TextBlock x:Name="Tb_SlowWarning" Classes="QuickHint" Margin="0,6,0,0"
+                                       Foreground="{DynamicResource WarningBrush}" IsVisible="False"/>
+                            <WrapPanel x:Name="Panel_Actions" Margin="0,16,0,0">
+                                <Button x:Name="Btn_Deploy" Classes="PrimaryButton" Margin="0,0,8,8" Click="Deploy_Click"
+                                        Content="{utils:Localize KeyPath=OllamaManager.Deploy, Default=一键部署}"/>
+                                <Button x:Name="Btn_Install" Classes="SecondaryButton" Margin="0,0,8,8" Click="Install_Click"/>
+                                <Button x:Name="Btn_Start" Classes="SecondaryButton" Margin="0,0,8,8" Click="Start_Click"
+                                        Content="{utils:Localize KeyPath=OllamaManager.Start, Default=启动服务}"/>
+                                <Button x:Name="Btn_Refresh" Classes="SecondaryButton" Margin="0,0,8,8" Click="Refresh_Click"
+                                        Content="{utils:Localize KeyPath=OllamaManager.Refresh, Default=刷新}"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="CardContainer" Margin="0,8,8,4" VerticalAlignment="Top">
+                        <StackPanel>
+                            <TextBlock Classes="QuickCardTitle"
+                                       Text="{utils:Localize KeyPath=OllamaManager.ContextTitle, Default=上下文窗口}"/>
+                            <TextBlock Classes="QuickHint"
+                                       Text="{utils:Localize KeyPath=OllamaManager.ContextDesc, Default=模型一次能看的文字长度。桌宠的角色设定、插件说明和记忆都要装进去，太小会报“上下文装不下”。}"/>
+                            <ComboBox x:Name="Cb_Context" Classes="ModernComboBox OllamaComboBox" Width="240" HorizontalAlignment="Left"
+                                      Margin="0,12,0,0" SelectionChanged="Context_SelectionChanged"/>
+                            <Grid x:Name="Panel_ContextCustom" Width="240" HorizontalAlignment="Left" Margin="0,8,0,0" IsVisible="False">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="Tb_ContextCustom" Classes="ModernTextBox OllamaTextBox" KeyDown="ContextCustom_KeyDown"
+                                     PlaceholderText="{utils:Localize KeyPath=OllamaManager.ContextCustomPlaceholder, Default=比如 12288}"/>
+                                <Button x:Name="Btn_ContextApply" Grid.Column="1" Classes="SecondaryButton" Margin="8,0,0,0"
+                                        Click="ContextApply_Click"
+                                        Content="{utils:Localize KeyPath=OllamaManager.ContextApply, Default=应用}"/>
+                            </Grid>
+                            <TextBlock x:Name="Tb_ContextState" Classes="QuickHint" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem x:Name="Tab_Catalog" Header="{utils:Localize KeyPath=OllamaManager.TabCatalog, Default=推荐模型}">
+                <Grid Margin="0,12,0,4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid x:Name="Panel_Custom" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="Tb_CustomModel" Classes="ModernTextBox OllamaTextBox"
+                                     PlaceholderText="{utils:Localize KeyPath=OllamaManager.CustomLabel, Default=其他模型（填 ollama.com 上的名字）}"/>
+                        <Button x:Name="Btn_PullCustom" Grid.Column="1" Classes="SecondaryButton" Margin="8,0,0,0" Click="PullCustom_Click"
+                                Content="{utils:Localize KeyPath=OllamaManager.Download, Default=下载}"/>
+                    </Grid>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="240"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Classes="OllamaPanel" Margin="0,0,12,12" Padding="12,12,4,12">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel Margin="0,0,6,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   Text="{utils:Localize KeyPath=OllamaManager.LibraryFilters, Default=筛选}"/>
+                                        <Button x:Name="Btn_CatalogReset" Grid.Column="1" Classes="OllamaChip" Click="CatalogReset_Click"
+                                                Content="{utils:Localize KeyPath=OllamaManager.LibraryReset, Default=重置}"/>
+                                    </Grid>
+
+                                    <StackPanel x:Name="Panel_CatalogFit">
+                                        <TextBlock Classes="OllamaFilterTitle"
+                                                   Text="{utils:Localize KeyPath=OllamaManager.CatalogFit, Default=运行情况}"/>
+                                        <ItemsControl x:Name="Items_CatalogFitChips" ItemsPanel="{StaticResource OllamaChipPanel}" ItemTemplate="{StaticResource OllamaChipTemplate}"/>
+                                    </StackPanel>
+
+                                    <TextBlock Classes="OllamaFilterTitle"
+                                               Text="{utils:Localize KeyPath=OllamaManager.LibraryStatus, Default=状态}"/>
+                                    <ItemsControl x:Name="Items_CatalogStateChips" ItemsPanel="{StaticResource OllamaChipPanel}" ItemTemplate="{StaticResource OllamaChipTemplate}"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+
+                        <Grid Grid.Column="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <Border Classes="OllamaPanel" Padding="12,8" Margin="0,0,0,12">
+                                <TextBlock x:Name="Tb_CatalogState" Classes="QuickHint" Margin="0" VerticalAlignment="Center"/>
+                            </Border>
+
+                            <ScrollViewer x:Name="Scroll_Catalog" Grid.Row="1" VerticalScrollBarVisibility="Auto" SizeChanged="CardScroll_SizeChanged">
+                                <ItemsControl x:Name="Items_Catalog" ItemsPanel="{StaticResource OllamaCardPanel}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Classes="OllamaPanel OllamaModelCard" Classes.highlighted="{Binding Highlighted}">
+                                                <StackPanel>
+                                                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource OllamaCardHeader}"/>
+
+                                                    <TextBlock Classes="QuickHint" Margin="0,10,0,0" Height="36" LineHeight="18"
+                                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Description}" Text="{Binding Description}"/>
+
+                                                    <Grid Margin="0,8,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel>
+                                                            <TextBlock Classes="OllamaStatLabel"
+                                                                       Text="{utils:Localize KeyPath=OllamaManager.LibrarySizeLabel, Default=体积}"/>
+                                                            <TextBlock Classes="OllamaStatValue" Text="{Binding Size}"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1">
+                                                            <TextBlock Classes="OllamaStatLabel"
+                                                                       Text="{utils:Localize KeyPath=OllamaManager.LibraryStatus, Default=状态}"/>
+                                                            <TextBlock Classes="OllamaStatValue" Text="{Binding StateText}"/>
+                                                        </StackPanel>
+                                                    </Grid>
+
+                                                    <Border Margin="0,10" Height="1" Background="{DynamicResource BorderBrush}"/>
+
+                                                    <Button Classes="SecondaryButton" Margin="0"
+                                                            Content="{Binding ActionText}" IsEnabled="{Binding CanAct}" Tag="{Binding}" Click="CatalogAction_Click"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <TabItem x:Name="Tab_Library" Header="{utils:Localize KeyPath=OllamaManager.TabLibrary, Default=模型库}">
+                <Grid Margin="0,12,0,4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Margin="0,0,0,12">
+                        <TextBox x:Name="Tb_LibrarySearch" Classes="ModernTextBox OllamaTextBox" TextChanged="LibrarySearch_TextChanged"
+                                     PlaceholderText="{utils:Localize KeyPath=OllamaManager.LibrarySearchHint, Default=搜索模型名称或说明…}"/>
+                    </Grid>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="240"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Classes="OllamaPanel" Margin="0,0,12,12" Padding="12,12,4,12">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel Margin="0,0,6,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   Text="{utils:Localize KeyPath=OllamaManager.LibraryFilters, Default=筛选}"/>
+                                        <Button x:Name="Btn_LibraryReset" Grid.Column="1" Classes="OllamaChip" Click="LibraryReset_Click"
+                                                Content="{utils:Localize KeyPath=OllamaManager.LibraryReset, Default=重置}"/>
+                                    </Grid>
+
+                                    <TextBlock Classes="OllamaFilterTitle"
+                                               Text="{utils:Localize KeyPath=OllamaManager.LibraryStatus, Default=状态}"/>
+                                    <ItemsControl x:Name="Items_StateChips" ItemsPanel="{StaticResource OllamaChipPanel}" ItemTemplate="{StaticResource OllamaChipTemplate}"/>
+
+                                    <TextBlock Classes="OllamaFilterTitle"
+                                               Text="{utils:Localize KeyPath=OllamaManager.LibraryCapability, Default=能力}"/>
+                                    <ItemsControl x:Name="Items_CapabilityChips" ItemsPanel="{StaticResource OllamaChipPanel}" ItemTemplate="{StaticResource OllamaChipTemplate}"/>
+
+                                    <TextBlock Classes="OllamaFilterTitle"
+                                               Text="{utils:Localize KeyPath=OllamaManager.LibrarySeries, Default=系列}"/>
+                                    <ItemsControl x:Name="Items_SeriesChips" ItemsPanel="{StaticResource OllamaChipPanel}" ItemTemplate="{StaticResource OllamaChipTemplate}"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+
+                        <Grid Grid.Column="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <Border Classes="OllamaPanel" Padding="12,8" Margin="0,0,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="Tb_LibraryState" Classes="QuickHint" Margin="0" VerticalAlignment="Center"/>
+                                    <Button x:Name="Btn_LibraryRetry" Grid.Column="1" Classes="SecondaryButton" Margin="8,0,0,0"
+                                            IsVisible="False" Click="LibraryRetry_Click"
+                                            Content="{utils:Localize KeyPath=OllamaManager.LibraryRetry, Default=重试}"/>
+                                    <Border Grid.Column="2" Margin="12,0,0,0" Padding="2" CornerRadius="7" VerticalAlignment="Center" Background="{DynamicResource BackgroundBrush}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton x:Name="Rb_SortPopular" Classes="OllamaSegment" IsChecked="True" Click="LibrarySort_Click"
+                                                         Content="{utils:Localize KeyPath=OllamaManager.LibrarySortPopular, Default=热度}"/>
+                                            <RadioButton x:Name="Rb_SortName" Classes="OllamaSegment" Click="LibrarySort_Click"
+                                                         Content="{utils:Localize KeyPath=OllamaManager.LibrarySortName, Default=名称}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <!-- 两百多张卡，按排虚拟化，只生成看得见的。放在 * 行里才有高度，不能再套 ScrollViewer -->
+                            <ListBox x:Name="Items_Library" Classes="OllamaLibrary" Grid.Row="1" Background="Transparent" BorderThickness="0" SizeChanged="Library_SizeChanged"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                 <ListBox.ItemsPanel>
+                                     <ItemsPanelTemplate>
+                                         <VirtualizingStackPanel/>
+                                     </ItemsPanelTemplate>
+                                 </ListBox.ItemsPanel>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <ItemsControl ItemsSource="{Binding Rows}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <!-- 列数固定，最后一排不满也和上面对齐 -->
+                                                    <UniformGrid Rows="1" Columns="{Binding Columns}"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Classes="OllamaPanel OllamaModelCard" DataContextChanged="LibraryRow_DataContextChanged" Loaded="LibraryRow_Loaded">
+                                                        <StackPanel>
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <Border Width="40" Height="40" CornerRadius="8" Background="{DynamicResource BackgroundBrush}">
+                                                                    <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" FontWeight="Bold"
+                                                                               Foreground="{DynamicResource SecondaryTextBrush}" Text="{Binding Initial}"/>
+                                                                </Border>
+                                                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                                    <TextBlock Classes="OllamaStatValue" Margin="0" TextTrimming="CharacterEllipsis"
+                                                                               ToolTip.Tip="{Binding Name}" Text="{Binding Name}"/>
+                                                                    <TextBlock Classes="OllamaStatLabel" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                                                               Text="{Binding CapabilityText}"/>
+                                                                </StackPanel>
+                                                            </Grid>
+
+                                                            <TextBlock Classes="QuickHint" Margin="0,10,0,0" Height="36" LineHeight="18"
+                                                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Description}" Text="{Binding Description}"/>
+
+                                                            <TextBlock Classes="QuickHint OllamaFitBadge" Classes.slow="{Binding IsSlow}" Classes.too-large="{Binding IsTooLarge}" Margin="0,8,0,0" MinHeight="16" Text="{Binding FitText}"/>
+
+                                                            <Grid Margin="0,6,0,0">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <StackPanel>
+                                                                    <TextBlock Classes="OllamaStatLabel"
+                                                                               Text="{utils:Localize KeyPath=OllamaManager.LibraryPullsLabel, Default=下载量}"/>
+                                                                    <TextBlock Classes="OllamaStatValue" Text="{Binding Pulls}"/>
+                                                                </StackPanel>
+                                                                <StackPanel Grid.Column="1">
+                                                                    <TextBlock Classes="OllamaStatLabel"
+                                                                               Text="{utils:Localize KeyPath=OllamaManager.LibrarySizeLabel, Default=体积}"/>
+                                                                    <TextBlock Classes="OllamaStatValue" Text="{Binding SizeText}"/>
+                                                                </StackPanel>
+                                                            </Grid>
+
+                                                            <Border Margin="0,10" Height="1" Background="{DynamicResource BorderBrush}"/>
+
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <ComboBox Classes="ModernComboBox OllamaComboBox" ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}" DisplayMemberBinding="{Binding Text}"/>
+                                                                <Button Grid.Column="1" Classes="SecondaryButton" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                                        Content="{Binding Action.Text}" IsEnabled="{Binding Action.Enabled}" Tag="{Binding}" Click="LibraryAction_Click"/>
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <TabItem Classes="ModernTabItem" Header="{utils:Localize KeyPath=OllamaManager.TabLocal, Default=我的模型}">
+                <Grid Margin="0,12,0,4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Margin="0,0,0,12">
+                        <TextBox x:Name="Tb_LocalSearch" Classes="ModernTextBox OllamaTextBox" TextChanged="LocalSearch_TextChanged"
+                                     PlaceholderText="{utils:Localize KeyPath=OllamaManager.LocalSearchHint, Default=搜索模型名称…}"/>
+                    </Grid>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="240"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Classes="OllamaPanel" Margin="0,0,12,12" Padding="12,12,4,12">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel Margin="0,0,6,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   Text="{utils:Localize KeyPath=OllamaManager.LibraryFilters, Default=筛选}"/>
+                                        <Button x:Name="Btn_LocalReset" Grid.Column="1" Classes="OllamaChip" Click="LocalReset_Click"
+                                                Content="{utils:Localize KeyPath=OllamaManager.LibraryReset, Default=重置}"/>
+                                    </Grid>
+
+                                    <StackPanel x:Name="Panel_LocalFit">
+                                        <TextBlock Classes="OllamaFilterTitle"
+                                                   Text="{utils:Localize KeyPath=OllamaManager.CatalogFit, Default=运行情况}"/>
+                                        <ItemsControl x:Name="Items_LocalFitChips" ItemsPanel="{StaticResource OllamaChipPanel}" ItemTemplate="{StaticResource OllamaChipTemplate}"/>
+                                    </StackPanel>
+
+                                    <TextBlock Classes="OllamaFilterTitle"
+                                               Text="{utils:Localize KeyPath=OllamaManager.LocalPurpose, Default=用途}"/>
+                                    <ItemsControl x:Name="Items_LocalPurposeChips" ItemsPanel="{StaticResource OllamaChipPanel}" ItemTemplate="{StaticResource OllamaChipTemplate}"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+
+                        <Grid Grid.Column="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <Border Classes="OllamaPanel" Padding="12,8" Margin="0,0,0,12">
+                                <TextBlock x:Name="Tb_LocalState" Classes="QuickHint" Margin="0" VerticalAlignment="Center"/>
+                            </Border>
+
+                            <ScrollViewer x:Name="Scroll_Local" Grid.Row="1" VerticalScrollBarVisibility="Auto" SizeChanged="CardScroll_SizeChanged">
+                                <ItemsControl x:Name="Items_Local" ItemsPanel="{StaticResource OllamaCardPanel}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Classes="OllamaPanel OllamaModelCard" Classes.highlighted="{Binding Highlighted}">
+                                                <StackPanel>
+                                                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource OllamaCardHeader}"/>
+
+                                                    <Grid Margin="0,10,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel>
+                                                            <TextBlock Classes="OllamaStatLabel"
+                                                                       Text="{utils:Localize KeyPath=OllamaManager.LibrarySizeLabel, Default=体积}"/>
+                                                            <TextBlock Classes="OllamaStatValue" Text="{Binding Size}"/>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="1">
+                                                            <TextBlock Classes="OllamaStatLabel"
+                                                                       Text="{utils:Localize KeyPath=OllamaManager.LibrarySeries, Default=系列}"/>
+                                                            <TextBlock Classes="OllamaStatValue" TextTrimming="CharacterEllipsis" Text="{Binding Series}"/>
+                                                        </StackPanel>
+                                                    </Grid>
+
+                                                    <Border Margin="0,10" Height="1" Background="{DynamicResource BorderBrush}"/>
+
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Classes="SecondaryButton" Margin="0,0,4,0"
+                                                                Content="{Binding UseText}" IsEnabled="{Binding CanUse}" Tag="{Binding}" Click="UseModel_Click"/>
+                                                        <Button Grid.Column="1" Classes="SecondaryButton" Margin="4,0,0,0"
+                                                                Content="{utils:Localize KeyPath=OllamaManager.Delete, Default=删除}" Tag="{Binding}" Click="DeleteModel_Click"/>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <Grid x:Name="Panel_Progress" Grid.Row="3" Margin="0,12,0,0" IsVisible="False">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="Tb_TaskTitle" Classes="QuickGuideLine"/>
+                <ProgressBar x:Name="Bar_Task" Height="6" Margin="0,6,0,4" Maximum="100"
+                             Foreground="{DynamicResource PrimaryBrush}"/>
+                <TextBlock x:Name="Tb_TaskDetail" Classes="QuickHint"/>
+            </StackPanel>
+            <Button x:Name="Btn_Cancel" Grid.Column="1" Classes="SecondaryButton" Margin="12,0,0,0"
+                    VerticalAlignment="Center" Click="Cancel_Click"
+                    Content="{utils:Localize KeyPath=OllamaManager.Cancel, Default=取消}"/>
+
+            <!-- 下载慢时才出现：安装包问要不要走代理，模型给断开重连 -->
+            <Border x:Name="Panel_Slow" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,10,0,0" Padding="12,10"
+                    CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource WarningBrush}"
+                    Background="{DynamicResource SecondaryBackgroundBrush}" IsVisible="False">
+                <StackPanel>
+                    <TextBlock x:Name="Tb_SlowHint" Classes="QuickGuideLine" TextWrapping="Wrap"/>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid x:Name="Panel_Proxy">
+                            <TextBox x:Name="Tb_Proxy" Classes="ModernTextBox OllamaTextBox"
+                                     PlaceholderText="{utils:Localize KeyPath=OllamaManager.ProxyPlaceholder, Default=代理地址，例如 http://127.0.0.1:7890}"/>
+                        </Grid>
+                        <Button x:Name="Btn_DetectProxy" Grid.Column="1" Classes="SecondaryButton" Margin="8,0,0,0"
+                                Click="DetectProxy_Click" Content="{utils:Localize KeyPath=OllamaManager.DetectProxy, Default=自动检测}"/>
+                        <Button x:Name="Btn_UseProxy" Grid.Column="2" Classes="PrimaryButton" Margin="8,0,0,0"
+                                Click="UseProxy_Click" Content="{utils:Localize KeyPath=OllamaManager.UseProxy, Default=使用代理}"/>
+                        <Button x:Name="Btn_Reconnect" Classes="PrimaryButton" Margin="0"
+                                HorizontalAlignment="Left" Click="Reconnect_Click"
+                                Content="{utils:Localize KeyPath=OllamaManager.Reconnect, Default=断开重连}"/>
+                        <Button x:Name="Btn_SlowDismiss" Grid.Column="3" Classes="SecondaryButton" Margin="8,0,0,0"
+                                Click="SlowDismiss_Click" Content="{utils:Localize KeyPath=OllamaManager.SlowDismiss, Default=不用了}"/>
+                    </Grid>
+                    <TextBlock x:Name="Tb_ProxyFound" Classes="QuickGuideLine" TextWrapping="Wrap"
+                               Margin="0,6,0,0" IsVisible="False"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <TextBlock x:Name="Tb_Status" Grid.Row="4" Classes="QuickGuideLine" Margin="0,10,0,0" IsVisible="False"/>
+    </Grid>
+</Window>

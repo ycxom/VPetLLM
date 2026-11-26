@@ -1,5 +1,10 @@
 using VPet_Simulator.Windows.Interface;
 using static VPet_Simulator.Core.GraphInfo;
+#if VPET_AVALONIA
+using WorkingState = VPet_Simulator.Core.MutiPlatform.Display.Main.WorkingState;
+#else
+using WorkingState = VPet_Simulator.Core.Main.WorkingState;
+#endif
 
 namespace VPetLLM.Core.Services
 {
@@ -46,8 +51,7 @@ namespace VPetLLM.Core.Services
                 return false;
 
             var state = mainWindow.Main.State;
-            return state is not (VPet_Simulator.Core.Main.WorkingState.Work
-                              or VPet_Simulator.Core.Main.WorkingState.Sleep);
+            return state is not (WorkingState.Work or WorkingState.Sleep);
         }
 
         /// <summary>

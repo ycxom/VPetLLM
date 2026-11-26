@@ -1,5 +1,10 @@
 using System.Reflection;
 using VPet_Simulator.Windows.Interface;
+#if VPET_AVALONIA
+using Main = VPet_Simulator.Core.MutiPlatform.Display.Main;
+#else
+using Main = VPet_Simulator.Core.Main;
+#endif
 
 namespace VPetLLM.Core.Services
 {
@@ -21,6 +26,7 @@ namespace VPetLLM.Core.Services
         private static FieldInfo _stateField;
         private static PropertyInfo _stateProperty;
         private static FieldInfo _voicePlayerField;
+        private static PropertyInfo _voicePlayerProperty;
         private static FieldInfo _petGridCrlfField;
         private static FieldInfo _petGridField;
         private static FieldInfo _petGrid2Field;
@@ -44,6 +50,7 @@ namespace VPetLLM.Core.Services
                 // petgridcrlf/looptimes 是 code-behind 私有字段——统一两种可见性都查
                 const BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
                 _voicePlayerField = type.GetField("VoicePlayer", any);
+                _voicePlayerProperty = _voicePlayerField is null ? type.GetProperty("VoicePlayer", any) : null;
                 _petGridCrlfField = type.GetField("petgridcrlf", any);
                 _petGridField = type.GetField("PetGrid", any);
                 _petGrid2Field = type.GetField("PetGrid2", any);
@@ -53,7 +60,7 @@ namespace VPetLLM.Core.Services
 
                 var missing = new List<string>();
                 if (_stateField is null && _stateProperty is null) missing.Add("State");
-                if (_voicePlayerField is null) missing.Add("VoicePlayer");
+                if (_voicePlayerField is null && _voicePlayerProperty is null) missing.Add("VoicePlayer");
                 if (_petGridCrlfField is null) missing.Add("petgridcrlf");
                 if (_petGridField is null || _petGrid2Field is null) missing.Add("PetGrid/PetGrid2");
                 if (_loopTimesField is null) missing.Add("looptimes");
@@ -121,8 +128,8 @@ namespace VPetLLM.Core.Services
 
                 // 旅行的起止归宿主/旅行 DLC 管；返回 false 让调用方走 DisplayToNomal 兜底，
                 // 宿主会把它带回 DisplayTravel
-                if (mainWindow.Main?.State == VPet_Simulator.Core.Main.WorkingState.Travel
-                    && !Equals(value, VPet_Simulator.Core.Main.WorkingState.Travel))
+                if (mainWindow.Main?.State == Main.WorkingState.Travel
+                    && !Equals(value, Main.WorkingState.Travel))
                 {
                     Logger.Log($"VPetHostAdapter: 宠物正在旅行，放弃把状态改为 '{stateName}'");
                     return false;
@@ -138,13 +145,15 @@ namespace VPetLLM.Core.Services
         }
 
         /// <summary>
-        /// Main.VoicePlayer 私有字段（MediaPlayer，用于估算语音剩余时长）。
+        /// Main.VoicePlayer 字段或属性，用于估算语音剩余时长。
         /// </summary>
         public static object GetVoicePlayer(IMainWindow mainWindow)
         {
             if (mainWindow?.Main is null) return null;
             EnsureStateAccessor(mainWindow.Main);
-            return _voicePlayerField?.GetValue(mainWindow.Main);
+            return _voicePlayerField is not null
+                ? _voicePlayerField.GetValue(mainWindow.Main)
+                : _voicePlayerProperty?.GetValue(mainWindow.Main);
         }
 
         /// <summary>
@@ -189,7 +198,7 @@ namespace VPetLLM.Core.Services
         /// </summary>
         public static bool TryDisplayToMove(IMainWindow mainWindow)
         {
-            if (mainWindow?.Main is null) return false;
+            if (mainWindow?.Main is null || !CanPositionWindow(mainWindow)) return false;
             EnsureStateAccessor(mainWindow.Main);
             if (_displayToMoveMethod is null) return false;
 
@@ -248,6 +257,23 @@ namespace VPetLLM.Core.Services
         {
             if (mainWindow is null) return false;
 
+#if VPET_AVALONIA
+            if (mainWindow is not VPet_Simulator.MutiPlatform.MainWindow window) return false;
+            var index = window.TalkAPI.FindIndex(api => api.APIName == apiName);
+            if (index < 0)
+            {
+                Logger.Log($"VPetHostAdapter: 聊天接口 '{apiName}' 尚未注册");
+                return false;
+            }
+
+            window.RemoveTalkBox();
+            window.TalkAPIIndex = index;
+            var config = mainWindow.Set["CGPT"];
+            config[(LinePutScript.gstr)"type"] = "DIY";
+            config[(LinePutScript.gstr)"DIY"] = apiName;
+            window.LoadTalkDIY();
+            return true;
+#else
             var type = mainWindow.GetType();
             var indexField = type.GetField("TalkAPIIndex");
             var removeMethod = type.GetMethod("RemoveTalkBox");
@@ -275,17 +301,55 @@ namespace VPetLLM.Core.Services
 
             loadMethod.Invoke(mainWindow, null);
             return true;
+#endif
         }
 
         // ---- Core.Controller 成员（移动区域，接口包未暴露）----
         private static volatile Type _controllerType;
         private static PropertyInfo _isPrimaryScreenProperty;
         private static PropertyInfo _screenBorderProperty;
+#if VPET_AVALONIA
+        private static PropertyInfo _canPositionWindowProperty;
+#endif
         private static volatile Type _borderType;
         private static PropertyInfo _borderXProperty;
         private static PropertyInfo _borderYProperty;
         private static PropertyInfo _borderWidthProperty;
         private static PropertyInfo _borderHeightProperty;
+
+        private static void EnsureControllerAccessors(object controller)
+        {
+            var type = controller.GetType();
+            if (_controllerType != type)
+            {
+                lock (_lock)
+                {
+                    if (_controllerType != type)
+                    {
+                        _isPrimaryScreenProperty = type.GetProperty("IsPrimaryScreen");
+                        _screenBorderProperty = type.GetProperty("ScreenBorder");
+#if VPET_AVALONIA
+                        _canPositionWindowProperty = type.GetProperty("CanPositionWindow");
+#endif
+                        _controllerType = type;
+                    }
+                }
+            }
+        }
+
+        internal static bool CanPositionWindow(IMainWindow mainWindow)
+        {
+#if VPET_AVALONIA
+            var controller = mainWindow?.Core?.Controller;
+            if (controller is null) return false;
+            EnsureControllerAccessors(controller);
+
+            // Native Wayland uses compositor-controlled drag and disallows programmatic moves.
+            return _canPositionWindowProperty?.GetValue(controller) is not false;
+#else
+            return true;
+#endif
+        }
 
         /// <summary>
         /// 读取自定义移动区域（Controller.ScreenBorder，仅当 IsPrimaryScreen=false 时有意义）。
@@ -296,20 +360,7 @@ namespace VPetLLM.Core.Services
             x = y = width = height = 0;
             var controller = mainWindow?.Core?.Controller;
             if (controller is null) return false;
-
-            var type = controller.GetType();
-            if (_controllerType != type)
-            {
-                lock (_lock)
-                {
-                    if (_controllerType != type)
-                    {
-                        _isPrimaryScreenProperty = type.GetProperty("IsPrimaryScreen");
-                        _screenBorderProperty = type.GetProperty("ScreenBorder");
-                        _controllerType = type;
-                    }
-                }
-            }
+            EnsureControllerAccessors(controller);
 
             if (_isPrimaryScreenProperty is null || _screenBorderProperty is null) return false;
             if (_isPrimaryScreenProperty.GetValue(controller) is true) return false;

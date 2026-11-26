@@ -1,4 +1,7 @@
 using VPet_Simulator.Core;
+#if VPET_AVALONIA
+using VPet_Simulator.Core.MutiPlatform;
+#endif
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Interfaces;
 

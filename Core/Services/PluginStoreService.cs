@@ -662,7 +662,13 @@ namespace VPetLLM.Core.Services
         /// 哈希对不上时由 <paramref name="confirmForceInstall"/> 决定要不要强装，
         /// 传 null 就是不提供强装：简易界面的用户没有判断文件来源的条件，这种情况一律不装。
         /// </summary>
-        public async Task<PluginOperationResult> InstallOrUpdateAsync(UnifiedPluginItem plugin, Func<string, bool>? confirmForceInstall = null)
+        public Task<PluginOperationResult> InstallOrUpdateAsync(UnifiedPluginItem plugin, Func<string, bool>? confirmForceInstall = null)
+            => InstallOrUpdateWithConfirmationAsync(plugin, confirmForceInstall is null
+                ? null
+                : message => Task.FromResult(confirmForceInstall(message)));
+
+        internal async Task<PluginOperationResult> InstallOrUpdateWithConfirmationAsync(
+            UnifiedPluginItem plugin, Func<string, Task<bool>>? confirmForceInstall)
         {
             try
             {
@@ -742,7 +748,7 @@ namespace VPetLLM.Core.Services
                                          $"是否要强制安装此插件？\n" +
                                          $"(仅在确信文件来源安全时选择'是')";
 
-                        if (!confirmForceInstall(errorMessage))
+                        if (!await confirmForceInstall(errorMessage))
                         {
                             // 用户自己按的取消，不算失败，也别再进汇总里烦他一次。
                             return PluginOperationResult.Cancelled();
@@ -785,7 +791,7 @@ namespace VPetLLM.Core.Services
                         }
                     }
 
-                    var pluginDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VPetLLM", "Plugin");
+                    var pluginDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify), "VPetLLM", "Plugin");
                     if (!Directory.Exists(pluginDir))
                     {
                         Directory.CreateDirectory(pluginDir);

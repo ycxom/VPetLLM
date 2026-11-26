@@ -1,7 +1,16 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Controls.Shapes;
+using UIElement = Avalonia.Controls.Control;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
+#endif
 using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.UI.Windows
@@ -28,6 +37,13 @@ namespace VPetLLM.UI.Windows
         private string T(string path, string fallback)
             => LanguageHelper.Get(path, _plugin.Settings.Language, fallback);
 
+#if VPET_AVALONIA
+        public winOnboarding()
+            : this(global::VPetLLM.VPetLLM.Instance ?? throw new InvalidOperationException("VPetLLM is not initialized."), firstRun: false)
+        {
+        }
+#endif
+
         public winOnboarding(global::VPetLLM.VPetLLM plugin, bool firstRun)
         {
             _plugin = plugin;
@@ -51,7 +67,11 @@ namespace VPetLLM.UI.Windows
 
             Cb_ReadAloud.IsChecked = settings.TTS.IsEnabled;
             Cb_VoiceInput.IsChecked = settings.ASR.IsEnabled;
+#if VPET_AVALONIA
+            Panel_SetDefault.IsVisible = !(_plugin.IsVPetLLMDefaultPlugin());
+#else
             Panel_SetDefault.Visibility = _plugin.IsVPetLLMDefaultPlugin() ? Visibility.Collapsed : Visibility.Visible;
+#endif
 
             Closed += OnWindowClosed;
             ShowStep(0);
@@ -62,11 +82,24 @@ namespace VPetLLM.UI.Windows
             _step = step;
             for (var i = 0; i < _pages.Length; i++)
             {
+#if VPET_AVALONIA
+                _pages[i].IsVisible = i == step;
+#else
                 _pages[i].Visibility = i == step ? Visibility.Visible : Visibility.Collapsed;
+#endif
+#if VPET_AVALONIA
+                ((Rectangle)Panel_Progress.Children[i]).Fill =
+                    this.FindResource(i <= step ? "PrimaryBrush" : "BorderBrush") as IBrush;
+#else
                 ((Rectangle)Panel_Progress.Children[i]).Fill =
                     (Brush)FindResource(i <= step ? "PrimaryBrush" : "BorderBrush");
+#endif
             }
+#if VPET_AVALONIA
+            Scroll_Pages.ScrollToHome();
+#else
             Scroll_Pages.ScrollToTop();
+#endif
             UpdateTexts();
         }
 
@@ -75,8 +108,16 @@ namespace VPetLLM.UI.Windows
         {
             var isLast = _step == _pages.Length - 1;
             Tb_StepCounter.Text = string.Format(T("QuickSetup.StepCounter", "第 {0} / {1} 步"), _step + 1, _pages.Length);
+#if VPET_AVALONIA
+            Btn_Back.IsVisible = !(_step == 0);
+#else
             Btn_Back.Visibility = _step == 0 ? Visibility.Collapsed : Visibility.Visible;
+#endif
+#if VPET_AVALONIA
+            Btn_Skip.IsVisible = !(isLast);
+#else
             Btn_Skip.Visibility = isLast ? Visibility.Collapsed : Visibility.Visible;
+#endif
             Btn_Next.Content = isLast
                 ? T("QuickSetup.Finish", "开始使用")
                 : _testFailed && ReferenceEquals(_pages[_step], Page_Channel)
@@ -86,7 +127,11 @@ namespace VPetLLM.UI.Windows
             var hotkey = $"{_plugin.Settings.ASR.HotkeyModifiers}+{_plugin.Settings.ASR.HotkeyKey}";
             Tb_VoiceInputHint.Text = string.Format(T("QuickSetup.VoiceInputHint", "按一下 {0} 开始说话，再按一下结束。"), hotkey);
             Tb_GuideVoice.Text = string.Format(T("QuickSetup.GuideVoice", "语音输入：按一下 {0} 开始说话，再按一下结束。"), hotkey);
+#if VPET_AVALONIA
+            Tb_GuideVoice.IsVisible = Cb_VoiceInput.IsChecked == true;
+#else
             Tb_GuideVoice.Visibility = Cb_VoiceInput.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+#endif
 
             // VPetTTS 在时朗读归它管，VPetLLM 这边开着也不会发声
             var ttsPlugin = _plugin.IsVPetTTSPluginDetected;
@@ -169,12 +214,22 @@ namespace VPetLLM.UI.Windows
             QuickSetupService.ApplyVoice(settings, Cb_ReadAloud.IsChecked == true, Cb_VoiceInput.IsChecked == true);
             _plugin.ApplyQuickSettings(oldProvider, _languageChanged);
 
+#if VPET_AVALONIA
+            if (Panel_SetDefault.IsVisible && Cb_SetDefault.IsChecked == true
+#else
             if (Panel_SetDefault.Visibility == Visibility.Visible && Cb_SetDefault.IsChecked == true
+#endif
                 && !_plugin.SetAsDefaultChatPlugin())
             {
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(
+                    T("QuickSetup.SetDefaultFail", "没能自动设置。请打开桌宠的设置，在“聊天设置”里选择自定义接口并选中 VPetLLM。"),
+                    Title ?? "VPetLLM");
+#else
                 MessageBox.Show(this,
                     T("QuickSetup.SetDefaultFail", "没能自动设置。请打开桌宠的设置，在“聊天设置”里选择自定义接口并选中 VPetLLM。"),
                     Title);
+#endif
             }
             Close();
         }

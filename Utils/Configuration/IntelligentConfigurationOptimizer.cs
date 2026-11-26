@@ -15,7 +15,7 @@ namespace VPetLLM.Utils.Configuration
         public IntelligentConfigurationOptimizer(Setting settings)
         {
             _settings = settings;
-            _settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "VPetLLM", "VPetLLM.json");
+            _settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify), "VPetLLM", "VPetLLM.json");
             _settingType = typeof(Setting);
         }
 

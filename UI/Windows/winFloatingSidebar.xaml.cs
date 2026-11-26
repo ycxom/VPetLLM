@@ -1,7 +1,16 @@
+#if VPET_AVALONIA
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using UIElement = Avalonia.Controls.Control;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
+#endif
 using VPetLLM.UI.Controls;
 
 namespace VPetLLMPlugin.UI.Windows
@@ -12,8 +21,10 @@ namespace VPetLLMPlugin.UI.Windows
     public partial class winFloatingSidebar : Window
     {
         private readonly Dictionary<string, SidebarButton> _buttons = new();
+#if !VPET_AVALONIA
         private bool _isDragging = false;
         private Point _dragStartPoint;
+#endif
         private bool _isClosing = false;
 
         public event EventHandler<SidebarButtonClickedEventArgs>? ButtonClicked;
@@ -84,16 +95,25 @@ namespace VPetLLMPlugin.UI.Windows
                     RemoveButton(sidebarButton.ButtonId);
                 }
 
+#if !VPET_AVALONIA
                 var buttonStyle = TryFindResource("SidebarButtonStyle") as Style;
+#endif
                 var button = new Button
                 {
+#if VPET_AVALONIA
+                    Classes = { "sidebar-button" },
+#else
                     Style = buttonStyle,
-                    Content = sidebarButton.GetContent(),
                     ToolTip = sidebarButton.ToolTip,
+#endif
+                    Content = sidebarButton.GetContent(),
                     IsEnabled = sidebarButton.IsEnabled,
                     Tag = sidebarButton.ButtonId
                 };
 
+#if VPET_AVALONIA
+                ToolTip.SetTip(button, sidebarButton.ToolTip);
+#endif
                 button.Click += (sender, e) =>
                 {
                     try
@@ -215,6 +235,13 @@ namespace VPetLLMPlugin.UI.Windows
                 // 确保透明度在有效范围内
                 double safeOpacity = Math.Max(0.1, Math.Min(1.0, opacity));
 
+#if VPET_AVALONIA
+                SidebarContainer.Transitions ??= new Transitions
+                {
+                    new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(300), Easing = new QuadraticEaseOut() }
+                };
+                SidebarContainer.Opacity = safeOpacity;
+#else
                 var animation = new DoubleAnimation
                 {
                     To = safeOpacity,
@@ -223,6 +250,7 @@ namespace VPetLLMPlugin.UI.Windows
                 };
 
                 SidebarContainer.BeginAnimation(OpacityProperty, animation);
+#endif
             }
             catch (Exception ex)
             {
@@ -316,6 +344,13 @@ namespace VPetLLMPlugin.UI.Windows
             }
         }
 
+#if VPET_AVALONIA
+        private void Window_PointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (e.ClickCount == 1 && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                BeginMoveDrag(e);
+        }
+#else
         private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             try
@@ -357,6 +392,7 @@ namespace VPetLLMPlugin.UI.Windows
                 Logger.Log($"Error handling location change: {ex.Message}");
             }
         }
+#endif
     }
 
     /// <summary>

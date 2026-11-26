@@ -1,5 +1,22 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Collections;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using DataGridSortingEventArgs = Avalonia.Controls.DataGridColumnEventArgs;
+using Brush = Avalonia.Media.IBrush;
+using FrameworkElement = Avalonia.Controls.Control;
+using MouseButtonEventArgs = Avalonia.Input.TappedEventArgs;
+using TemperatureChangedEventArgs = Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -7,6 +24,8 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using TemperatureChangedEventArgs = System.Windows.RoutedPropertyChangedEventArgs<double>;
+#endif
 using VPetLLM.Core.Routing;
 using VPetLLM.UI.Windows;
 using VPetLLM.Utils.Data;
@@ -26,7 +45,23 @@ namespace VPetLLM.UI.Controls
         private Action? _onChanged;
 
         private readonly ObservableCollection<ChannelRow> _rows = new();
+#if VPET_AVALONIA
+        private DataGridCollectionView? _view;
+        private string? _sortPath;
+        private ListSortDirection _sortDirection;
+        private DataGridColumn Col_Name => Grid_Channels.Columns[1];
+        private DataGridColumn Col_Type => Grid_Channels.Columns[2];
+        private DataGridColumn Col_Status => Grid_Channels.Columns[3];
+        private DataGridColumn Col_Mode => Grid_Channels.Columns[4];
+        private DataGridColumn Col_Priority => Grid_Channels.Columns[5];
+        private DataGridColumn Col_Weight => Grid_Channels.Columns[6];
+        private DataGridColumn Col_Usage => Grid_Channels.Columns[7];
+        private DataGridColumn Col_Latency => Grid_Channels.Columns[8];
+        private DataGridColumn Col_LastTest => Grid_Channels.Columns[9];
+        private DataGridColumn Col_Actions => Grid_Channels.Columns[10];
+#else
         private ListCollectionView? _view;
+#endif
         private DispatcherTimer? _clock;
         private bool _subscribed;
 
@@ -75,10 +110,14 @@ namespace VPetLLM.UI.Controls
 
             if (_view is null)
             {
+#if VPET_AVALONIA
+                _view = new DataGridCollectionView(_rows);
+#else
                 _view = (ListCollectionView)CollectionViewSource.GetDefaultView(_rows);
+#endif
                 _view.Filter = FilterRow;
-                ApplySort(Col_Priority, "Priority", ListSortDirection.Descending);
                 Grid_Channels.ItemsSource = _view;
+                ApplySort(Col_Priority, "Priority", ListSortDirection.Descending);
             }
 
             CheckBox_Failover.IsChecked = settings.EnableFallback;
@@ -88,11 +127,67 @@ namespace VPetLLM.UI.Controls
             ShowList();
         }
 
+        private Window? OwnerWindow()
+        {
+#if VPET_AVALONIA
+            return TopLevel.GetTopLevel(this) as Window;
+#else
+            return Window.GetWindow(this);
+#endif
+        }
+
+        private Brush SecondaryTextBrush()
+        {
+#if VPET_AVALONIA
+            return this.TryFindResource("SecondaryTextBrush", out var value) && value is Brush brush
+                ? brush
+                : Brushes.Gray;
+#else
+            return (Brush)FindResource("SecondaryTextBrush");
+#endif
+        }
+
+        private void PostToUi(Action action)
+        {
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(action);
+#else
+            Dispatcher.BeginInvoke(action);
+#endif
+        }
+
+        private void PostToUi(Action action, DispatcherPriority priority)
+        {
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(action, priority);
+#else
+            Dispatcher.BeginInvoke(action, priority);
+#endif
+        }
+
+        private static bool ViewIsVisible(FrameworkElement control)
+        {
+#if VPET_AVALONIA
+            return control.IsVisible;
+#else
+            return control.Visibility == Visibility.Visible;
+#endif
+        }
+
+        private static void SetViewVisible(FrameworkElement control, bool visible)
+        {
+#if VPET_AVALONIA
+            control.IsVisible = visible;
+#else
+            control.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+#endif
+        }
+
         private void Subscribe()
         {
             if (_subscribed || _settings is null) return;
             ChannelStatsRecorder.Changed += OnStatsChanged;
-            _onPluginsChanged = () => Dispatcher.BeginInvoke(QueuePluginsRefresh);
+            _onPluginsChanged = () => PostToUi(QueuePluginsRefresh);
             PluginManager.PluginsChanged += _onPluginsChanged;
             _clock ??= new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
             _clock.Tick += Clock_Tick;
@@ -121,7 +216,7 @@ namespace VPetLLM.UI.Controls
 
         private void OnStatsChanged(Setting.ChannelNodeBase node)
         {
-            Dispatcher.BeginInvoke(() =>
+            PostToUi(() =>
             {
                 _rows.FirstOrDefault(r => ReferenceEquals(r.Node, node))?.RefreshAll();
             });
@@ -152,7 +247,7 @@ namespace VPetLLM.UI.Controls
         private void RefreshForPluginsChanged()
         {
             ReloadRows();
-            if (_draft is not null && Page_Editor.Visibility == Visibility.Visible)
+            if (_draft is not null && ViewIsVisible(Page_Editor))
                 RefreshPurposeChecks(Setting.GetNodePurposes(_draft));
         }
 
@@ -207,7 +302,7 @@ namespace VPetLLM.UI.Controls
             Text_Summary.Text = text;
 
             var anyVisible = _view is not null && !_view.IsEmpty;
-            Panel_Empty.Visibility = anyVisible ? Visibility.Collapsed : Visibility.Visible;
+            SetViewVisible(Panel_Empty, !(anyVisible));
             Text_Empty.Text = _rows.Count == 0
                 ? T("Empty", "还没有渠道，点「添加渠道」开始。")
                 : T("EmptyFiltered", "没有符合筛选条件的渠道");
@@ -219,7 +314,7 @@ namespace VPetLLM.UI.Controls
             UpdateSummary();
             _onChanged?.Invoke();
             // 等这次编辑的焦点流程走完再重排，否则正在编辑的单元格会被回收
-            Dispatcher.BeginInvoke(() => _view?.Refresh(), DispatcherPriority.Background);
+            PostToUi(() => _view?.Refresh(), DispatcherPriority.Background);
         }
 
         private void CellNumberBox_KeyDown(object sender, KeyEventArgs e)
@@ -227,14 +322,24 @@ namespace VPetLLM.UI.Controls
             if (sender is not TextBox box) return;
             if (e.Key == Key.Enter)
             {
+#if VPET_AVALONIA
+                BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateSource();
+                Grid_Channels.Focus();
+#else
                 box.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
                 Keyboard.ClearFocus();
+#endif
                 e.Handled = true;
             }
             else if (e.Key == Key.Escape)
             {
+#if VPET_AVALONIA
+                BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateTarget();
+                Grid_Channels.Focus();
+#else
                 box.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
                 Keyboard.ClearFocus();
+#endif
                 e.Handled = true;
             }
         }
@@ -255,7 +360,7 @@ namespace VPetLLM.UI.Controls
 
         private void Filter_Changed(object sender, RoutedEventArgs e)
         {
-            Text_SearchPlaceholder.Visibility = string.IsNullOrEmpty(TextBox_Search.Text) ? Visibility.Visible : Visibility.Collapsed;
+            SetViewVisible(Text_SearchPlaceholder, string.IsNullOrEmpty(TextBox_Search.Text));
             if (_view is null) return;
             _view.Refresh();
             UpdateSummary();
@@ -270,9 +375,14 @@ namespace VPetLLM.UI.Controls
             var path = e.Column.SortMemberPath;
             if (string.IsNullOrEmpty(path)) return;
 
-            var direction = e.Column.SortDirection == ListSortDirection.Descending
+#if VPET_AVALONIA
+            ListSortDirection? oldDirection = _sortPath == path ? _sortDirection : null;
+#else
+            var oldDirection = e.Column.SortDirection;
+#endif
+            var direction = oldDirection == ListSortDirection.Descending
                 ? ListSortDirection.Ascending
-                : e.Column.SortDirection == ListSortDirection.Ascending
+                : oldDirection == ListSortDirection.Ascending
                     ? ListSortDirection.Descending
                     // 第一次点：数值类的列默认从大到小更有用
                     : path is "Priority" or "Weight" or "RequestCount" or "LastTestSort"
@@ -285,6 +395,17 @@ namespace VPetLLM.UI.Controls
         private void ApplySort(DataGridColumn column, string path, ListSortDirection direction)
         {
             if (_view is null) return;
+#if VPET_AVALONIA
+            _sortPath = path;
+            _sortDirection = direction;
+            using (_view.DeferRefresh())
+            {
+                _view.SortDescriptions.Clear();
+                _view.SortDescriptions.Add(DataGridSortDescription.FromPath(path, direction));
+                if (path != "Id")
+                    _view.SortDescriptions.Add(DataGridSortDescription.FromPath("Id", ListSortDirection.Ascending));
+            }
+#else
             foreach (var c in Grid_Channels.Columns) c.SortDirection = null;
             column.SortDirection = direction;
 
@@ -295,6 +416,7 @@ namespace VPetLLM.UI.Controls
                 if (path != "Id")
                     _view.SortDescriptions.Add(new SortDescription("Id", ListSortDirection.Ascending));
             }
+#endif
         }
 
         private void CheckBox_Failover_Click(object sender, RoutedEventArgs e)
@@ -308,14 +430,22 @@ namespace VPetLLM.UI.Controls
 
         private void Button_Add_Click(object sender, RoutedEventArgs e)
         {
+#if VPET_AVALONIA
+            var menu = new ContextMenu { Placement = PlacementMode.Bottom };
+#else
             var menu = new ContextMenu { PlacementTarget = Button_Add, Placement = PlacementMode.Bottom };
+#endif
             foreach (var kind in AllKinds)
             {
                 var item = new MenuItem { Header = KindDisplayName(kind), Tag = kind };
                 item.Click += (_, _) => OpenEditor(null, kind);
                 menu.Items.Add(item);
             }
+#if VPET_AVALONIA
+            menu.Open(Button_Add);
+#else
             menu.IsOpen = true;
+#endif
         }
 
         // ── 行操作 ──
@@ -325,7 +455,11 @@ namespace VPetLLM.UI.Controls
         private void Grid_Channels_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
             // 双击在输入框/按钮上不算
+#if VPET_AVALONIA
+            if (e.Source is Visual visual && !visual.GetSelfAndVisualAncestors().Any(x => x is Button or TextBox)
+#else
             if (e.OriginalSource is DependencyObject d && FindAncestor<ButtonBase>(d) is null && FindAncestor<TextBox>(d) is null
+#endif
                 && Grid_Channels.SelectedItem is ChannelRow row)
             {
                 OpenEditor(row.Node, null);
@@ -357,7 +491,11 @@ namespace VPetLLM.UI.Controls
         {
             if (_settings is null || RowOf(sender) is not { } row) return;
 
+#if VPET_AVALONIA
+            var menu = new ContextMenu { Placement = PlacementMode.Bottom };
+#else
             var menu = new ContextMenu { PlacementTarget = sender as UIElement, Placement = PlacementMode.Bottom };
+#endif
 
             var top = new MenuItem { Header = T("Action.MakeTop", "设为最高优先级") };
             top.Click += (_, _) =>
@@ -394,12 +532,22 @@ namespace VPetLLM.UI.Controls
             menu.Items.Add(new Separator());
 
             var delete = new MenuItem { Header = T("Action.Delete", "删除"), Foreground = new SolidColorBrush(Color.FromRgb(0xD1, 0x34, 0x38)) };
+#if VPET_AVALONIA
+            delete.Click += async (_, _) =>
+#else
             delete.Click += (_, _) =>
+#endif
             {
+#if VPET_AVALONIA
+                if (OwnerWindow() is not { } owner || !await NativeSettingsConfirm.ShowAsync(owner,
+                    string.Format(T("Confirm.Delete", "Delete channel #{0} '{1}'?"), row.Id, row.Name),
+                    T("Title", "Channel management"))) return;
+#else
                 var confirm = MessageBox.Show(
                     string.Format(T("Confirm.Delete", "确定删除渠道 #{0}「{1}」吗？"), row.Id, row.Name),
                     T("Title", "渠道管理"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (confirm != MessageBoxResult.Yes) return;
+#endif
                 _settings.RemoveChannel(row.Node);
                 _settings.SyncPrimaryProvider();
                 ReloadRows();
@@ -407,7 +555,11 @@ namespace VPetLLM.UI.Controls
             };
             menu.Items.Add(delete);
 
+#if VPET_AVALONIA
+            menu.Open((Control)sender);
+#else
             menu.IsOpen = true;
+#endif
         }
 
         private async Task TestRowAsync(ChannelRow row)
@@ -415,7 +567,33 @@ namespace VPetLLM.UI.Controls
             var core = _coreProvider?.Invoke();
             if (core is null)
             {
+#if VPET_AVALONIA
+                if (OwnerWindow() is { } owner)
+                {
+                    var close = new Button { Content = T("Cancel", "Close"), IsDefault = true, IsCancel = true };
+                    var notice = new Window
+                    {
+                        Title = T("Title", "Channel management"),
+                        Width = 380,
+                        SizeToContent = SizeToContent.Height,
+                        WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                        Content = new StackPanel
+                        {
+                            Margin = new Thickness(16),
+                            Spacing = 12,
+                            Children =
+                            {
+                                new TextBlock { Text = T("NoCore", "The chat core is still starting. Try again shortly.") },
+                                close
+                            }
+                        }
+                    };
+                    close.Click += (_, _) => notice.Close();
+                    await notice.ShowDialog(owner);
+                }
+#else
                 MessageBox.Show(T("NoCore", "聊天核心尚未就绪，稍后再试。"), T("Title", "渠道管理"));
+#endif
                 return;
             }
 
@@ -459,8 +637,8 @@ namespace VPetLLM.UI.Controls
         private void ShowList()
         {
             _modelFetchCts?.Cancel();
-            Page_Editor.Visibility = Visibility.Collapsed;
-            Page_List.Visibility = Visibility.Visible;
+            SetViewVisible(Page_Editor, false);
+            SetViewVisible(Page_List, true);
             _original = null;
             _draft = null;
         }
@@ -487,8 +665,8 @@ namespace VPetLLM.UI.Controls
                 : string.Format(T("Editor.EditTitle", "编辑渠道 #{0} {1}"), node.Id, node.Name);
 
             LoadForm();
-            Page_List.Visibility = Visibility.Collapsed;
-            Page_Editor.Visibility = Visibility.Visible;
+            SetViewVisible(Page_List, false);
+            SetViewVisible(Page_Editor, true);
             Ed_Name.Focus();
             _ = EnsurePresetsAsync();
         }
@@ -512,34 +690,33 @@ namespace VPetLLM.UI.Controls
                 Ed_Name.Text = d.Name;
 
                 // 地址
-                Ed_UrlRow.Visibility = isFree ? Visibility.Collapsed : Visibility.Visible;
-                Ed_UrlPreset.Visibility = isOpenAI ? Visibility.Visible : Visibility.Collapsed;
+                SetViewVisible(Ed_UrlRow, !(isFree));
+                SetViewVisible(Ed_UrlPreset, isOpenAI);
                 Ed_Url.Text = UrlOf(d) ?? "";
                 SelectMatchingPreset();
                 UpdateUrlPreview();
 
                 // 密钥
                 var key = KeyOf(d);
-                Ed_KeyRow.Visibility = key is null && !(d is Setting.OpenAINodeSetting or Setting.GeminiNodeSetting)
-                    ? Visibility.Collapsed : Visibility.Visible;
-                Ed_KeyPassword.Password = key ?? "";
+                SetViewVisible(Ed_KeyRow, !(key is null && !(d is Setting.OpenAINodeSetting or Setting.GeminiNodeSetting)));
+                SetMaskedKey(key ?? "");
                 Ed_KeyPlain.Text = key ?? "";
                 // 多 Key 用明文多行框才看得清
                 SetKeyPlainMode(key?.IndexOfAny(new[] { '\n', '\r' }) >= 0);
 
                 // 模型
-                Ed_ModelRow.Visibility = Visibility.Visible;
-                Ed_RefreshModels.Visibility = isFree ? Visibility.Collapsed : Visibility.Visible;
+                SetViewVisible(Ed_ModelRow, true);
+                SetViewVisible(Ed_RefreshModels, !(isFree));
                 Ed_Model.IsEnabled = !isFree;
                 Ed_Model.ItemsSource = isFree ? new List<string> { "auto" } : (CachedModels(UrlOf(d)) ?? new List<string>());
                 Ed_Model.Text = isFree ? "auto" : d.Model ?? "";
-                Ed_ModelStatus.Visibility = Visibility.Collapsed;
-                Ed_OllamaManager.Visibility = d is Setting.OllamaNodeSetting ? Visibility.Visible : Visibility.Collapsed;
+                SetViewVisible(Ed_ModelStatus, false);
+                SetViewVisible(Ed_OllamaManager, d is Setting.OllamaNodeSetting);
 
-                Ed_GeminiOpenAIAuth.Visibility = d is Setting.GeminiNodeSetting ? Visibility.Visible : Visibility.Collapsed;
+                SetViewVisible(Ed_GeminiOpenAIAuth, d is Setting.GeminiNodeSetting);
                 Ed_GeminiOpenAIAuth.IsChecked = (d as Setting.GeminiNodeSetting)?.UseOpenAIAuth == true;
 
-                Ed_FreeInfo.Visibility = isFree ? Visibility.Visible : Visibility.Collapsed;
+                SetViewVisible(Ed_FreeInfo, isFree);
                 if (isFree) Ed_FreeInfo.Text = FreeInfoText();
 
                 // 路由
@@ -547,15 +724,15 @@ namespace VPetLLM.UI.Controls
                 Ed_Priority.Text = d.Priority.ToString();
                 Ed_Weight.Text = d.Weight.ToString();
                 RefreshPurposeChecks(Setting.GetNodePurposes(d));
-                Ed_ProxyRow.Visibility = isFree ? Visibility.Collapsed : Visibility.Visible;
+                SetViewVisible(Ed_ProxyRow, !(isFree));
                 SelectByTag(Ed_Proxy, d.ProxyMode);
 
                 // 能力
                 Ed_Streaming.IsChecked = d.EnableStreaming;
                 Ed_Vision.IsChecked = d.EnableVision;
                 // Free 端点后端不确定，工具调用由云端策略 + 本地探测决定，不给开关
-                Ed_ToolCall.Visibility = isFree ? Visibility.Collapsed : Visibility.Visible;
-                Ed_ToolCallTip.Visibility = Ed_ToolCall.Visibility;
+                SetViewVisible(Ed_ToolCall, !(isFree));
+                SetViewVisible(Ed_ToolCallTip, ViewIsVisible(Ed_ToolCall));
                 Ed_ToolCall.IsChecked = d.EnableToolCall;
                 SelectByTag(Ed_Thinking, d.ThinkingEffort);
 
@@ -592,7 +769,7 @@ namespace VPetLLM.UI.Controls
                 d.Model = Ed_Model.Text.Trim();
             }
 
-            var key = Ed_KeyPlain.Visibility == Visibility.Visible ? Ed_KeyPlain.Text : Ed_KeyPassword.Password;
+            var key = ViewIsVisible(Ed_KeyPlain) ? Ed_KeyPlain.Text : GetMaskedKey();
             switch (d)
             {
                 case Setting.OpenAINodeSetting o: o.ApiKey = key.Trim(); break;
@@ -685,7 +862,7 @@ namespace VPetLLM.UI.Controls
             Ed_UrlPreview.Text = actual is null
                 ? (_draft is Setting.GeminiNodeSetting ? T("Hint.GeminiUrl", "填到版本号即可，例如 https://generativelanguage.googleapis.com/v1beta") : "")
                 : string.Format(T("Hint.ActualUrl", "实际请求：{0}"), actual);
-            Ed_UrlPreview.Visibility = string.IsNullOrEmpty(Ed_UrlPreview.Text) ? Visibility.Collapsed : Visibility.Visible;
+            SetViewVisible(Ed_UrlPreview, !(string.IsNullOrEmpty(Ed_UrlPreview.Text)));
         }
 
         private async Task EnsurePresetsAsync()
@@ -760,23 +937,45 @@ namespace VPetLLM.UI.Controls
         }
 
         private void Ed_KeyToggle_Click(object sender, RoutedEventArgs e)
-            => SetKeyPlainMode(Ed_KeyPlain.Visibility != Visibility.Visible);
+            => SetKeyPlainMode(!ViewIsVisible(Ed_KeyPlain));
+
+        private string GetMaskedKey()
+        {
+#if VPET_AVALONIA
+            return Ed_KeyPassword.Text ?? "";
+#else
+            return Ed_KeyPassword.Password;
+#endif
+        }
+
+        private void SetMaskedKey(string key)
+        {
+#if VPET_AVALONIA
+            Ed_KeyPassword.Text = key;
+#else
+            Ed_KeyPassword.Password = key;
+#endif
+        }
 
         private void SetKeyPlainMode(bool plain)
         {
             if (plain)
             {
-                if (Ed_KeyPassword.Visibility == Visibility.Visible) Ed_KeyPlain.Text = Ed_KeyPassword.Password;
-                Ed_KeyPassword.Visibility = Visibility.Collapsed;
-                Ed_KeyPlain.Visibility = Visibility.Visible;
+                if (ViewIsVisible(Ed_KeyPassword)) Ed_KeyPlain.Text = GetMaskedKey();
+                SetViewVisible(Ed_KeyPassword, false);
+                SetViewVisible(Ed_KeyPlain, true);
             }
             else
             {
-                if (Ed_KeyPlain.Visibility == Visibility.Visible) Ed_KeyPassword.Password = Ed_KeyPlain.Text;
-                Ed_KeyPlain.Visibility = Visibility.Collapsed;
-                Ed_KeyPassword.Visibility = Visibility.Visible;
+                if (ViewIsVisible(Ed_KeyPlain)) SetMaskedKey(Ed_KeyPlain.Text ?? "");
+                SetViewVisible(Ed_KeyPlain, false);
+                SetViewVisible(Ed_KeyPassword, true);
             }
+#if VPET_AVALONIA
+            Ed_KeyToggle.Content = plain ? "\uECB7" : "\uECB5"; // Remix Icon eye-off-line / eye-line
+#else
             Ed_KeyToggle.Content = plain ? "" : ""; // Hide / View
+#endif
         }
 
         private async void Ed_RefreshModels_Click(object sender, RoutedEventArgs e)
@@ -834,7 +1033,7 @@ namespace VPetLLM.UI.Controls
                 return;
             }
 
-            winOllamaManager.Open(Window.GetWindow(this), _settings, url, Ed_Model.Text,
+            winOllamaManager.Open(OwnerWindow(), _settings, url, Ed_Model.Text,
                 (model, chosenUrl) => ApplyOllamaChoice(draft, model, chosenUrl));
         }
 
@@ -851,7 +1050,7 @@ namespace VPetLLM.UI.Controls
                 return;
             }
 
-            winOllamaManager.Open(Window.GetWindow(this), _settings, url, node?.Model, ApplyDeployChoice);
+            winOllamaManager.Open(OwnerWindow(), _settings, url, node?.Model, ApplyDeployChoice);
         }
 
         /// <summary>列表页的入口没有打开的渠道：选好模型才进 Ollama 渠道的编辑页，保存前什么都不写。</summary>
@@ -889,14 +1088,14 @@ namespace VPetLLM.UI.Controls
         private void ShowModelStatus(string text, bool error)
         {
             Ed_ModelStatus.Text = text;
-            Ed_ModelStatus.Foreground = error ? new SolidColorBrush(Color.FromRgb(0xD1, 0x34, 0x38)) : (Brush)FindResource("SecondaryTextBrush");
-            Ed_ModelStatus.Visibility = Visibility.Visible;
+            Ed_ModelStatus.Foreground = error ? new SolidColorBrush(Color.FromRgb(0xD1, 0x34, 0x38)) : SecondaryTextBrush();
+            SetViewVisible(Ed_ModelStatus, true);
         }
 
         private void Ed_Advanced_Click(object sender, RoutedEventArgs e)
             => Ed_AdvancedPanel.IsEnabled = Ed_Advanced.IsChecked == true;
 
-        private void Ed_Temperature_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        private void Ed_Temperature_ValueChanged(object sender, TemperatureChangedEventArgs e)
         {
             if (Ed_TemperatureValue is not null)
                 Ed_TemperatureValue.Text = e.NewValue.ToString("0.00");
@@ -939,12 +1138,16 @@ namespace VPetLLM.UI.Controls
         private void ShowTestResult(string text, bool? ok)
         {
             Ed_TestResult.Text = text;
+#if VPET_AVALONIA
+            ToolTip.SetTip(Ed_TestResult, text);
+#else
             Ed_TestResult.ToolTip = text;
+#endif
             Ed_TestResult.Foreground = ok switch
             {
                 true => new SolidColorBrush(Color.FromRgb(0x10, 0x7C, 0x10)),
                 false => new SolidColorBrush(Color.FromRgb(0xD1, 0x34, 0x38)),
-                _ => (Brush)FindResource("SecondaryTextBrush")
+                _ => SecondaryTextBrush()
             };
         }
 
@@ -984,7 +1187,11 @@ namespace VPetLLM.UI.Controls
             ShowList();
             ReloadRows();
             Grid_Channels.SelectedItem = _rows.FirstOrDefault(r => ReferenceEquals(r.Node, saved));
+#if VPET_AVALONIA
+            Grid_Channels.ScrollIntoView(Grid_Channels.SelectedItem ?? _rows.FirstOrDefault(), null);
+#else
             Grid_Channels.ScrollIntoView(Grid_Channels.SelectedItem ?? _rows.FirstOrDefault());
+#endif
         }
 
         // ═══════════════════════ 本地化 / 下拉项 ═══════════════════════
@@ -1051,12 +1258,22 @@ namespace VPetLLM.UI.Controls
                 {
                     Content = p.DisplayName,
                     Tag = p.Key,
+#if VPET_AVALONIA
+                    Classes = { "ModernCheckBox" },
+#else
                     Style = TryFindResource("ModernCheckBox") as Style,
+#endif
                     FontSize = 13,
                     Margin = new Thickness(0, 0, 0, 4),
                     IsChecked = selected.Contains(p.Key),
+#if !VPET_AVALONIA
                     ToolTip = p.IsFromPlugin ? null : T("Purpose.BuiltInTip", "聊天、总结、记忆由宿主内置提供")
+#endif
                 };
+#if VPET_AVALONIA
+                if (!p.IsFromPlugin)
+                    ToolTip.SetTip(box, T("Purpose.BuiltInTip", "Chat, summary, and memory are provided by the host."));
+#endif
                 box.Click += Ed_PurposeCheck_Click;
                 Ed_PurposeList.Children.Add(box);
             }
@@ -1066,7 +1283,11 @@ namespace VPetLLM.UI.Controls
                 {
                     Content = $"{key}（{T("Purpose.Missing", "提供它的插件未启用")}）",
                     Tag = key,
+#if VPET_AVALONIA
+                    Classes = { "ModernCheckBox" },
+#else
                     Style = TryFindResource("ModernCheckBox") as Style,
+#endif
                     FontSize = 13,
                     Margin = new Thickness(0, 0, 0, 4),
                     IsChecked = true,
@@ -1079,21 +1300,21 @@ namespace VPetLLM.UI.Controls
         /// <summary>用途明细的展开/收起。收起时明细藏起来，顶层只剩「无限制 / 可选用途」两项并列。</summary>
         private void SetPurposeExpanded(bool expanded)
         {
-            Ed_PurposeList.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-            Ed_PurposeHint.Visibility = Visibility.Collapsed;
+            SetViewVisible(Ed_PurposeList, expanded);
+            SetViewVisible(Ed_PurposeHint, false);
         }
 
         private void UpdatePurposeHint()
         {
             var anyChecked = Ed_PurposeList.Children.OfType<CheckBox>().Any(c => c.IsChecked == true);
-            if (Ed_PurposeToggle.IsChecked == true && !anyChecked && Ed_PurposeList.Visibility == Visibility.Visible)
+            if (Ed_PurposeToggle.IsChecked == true && !anyChecked && ViewIsVisible(Ed_PurposeList))
             {
                 // 「可选用途」开着但一个都没勾：提示去勾选，别急着收回——用户可能正要点
                 Ed_PurposeHint.Text = T("Purpose.HintError", "至少勾选一个用途，或选「无限制」");
-                Ed_PurposeHint.Visibility = Visibility.Visible;
+                SetViewVisible(Ed_PurposeHint, true);
                 return;
             }
-            Ed_PurposeHint.Visibility = Visibility.Collapsed;
+            SetViewVisible(Ed_PurposeHint, false);
         }
 
         private void Ed_AllPurposes_Click(object sender, RoutedEventArgs e)
@@ -1268,6 +1489,7 @@ namespace VPetLLM.UI.Controls
         private static string Truncate(string? s, int max)
             => string.IsNullOrEmpty(s) ? "" : s.Length <= max ? s : s.Substring(0, max) + "…";
 
+#if !VPET_AVALONIA
         private static T? FindAncestor<T>(DependencyObject? d) where T : DependencyObject
         {
             while (d is not null)
@@ -1277,5 +1499,6 @@ namespace VPetLLM.UI.Controls
             }
             return null;
         }
+#endif
     }
 }

@@ -1,7 +1,19 @@
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+#else
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+#endif
 using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.UI.Windows
@@ -22,6 +34,12 @@ namespace VPetLLM.UI.Windows
         // 公开IsRecording属性供外部检查
         public bool IsRecording => _isRecording;
 
+#if VPET_AVALONIA
+        private static Dispatcher UiDispatcher => Dispatcher.UIThread;
+#else
+        private System.Windows.Threading.Dispatcher UiDispatcher => Dispatcher;
+#endif
+
         public winVoiceInput(VPetLLM plugin, bool quickDisplayMode = false)
         {
             InitializeComponent();
@@ -36,7 +54,11 @@ namespace VPetLLM.UI.Windows
             _asrService.TranscriptionCompleted += OnTranscriptionCompleted;
             _asrService.TranscriptionError += OnTranscriptionError;
 
+#if VPET_AVALONIA
+            Opened += (s, e) =>
+#else
             Loaded += (s, e) =>
+#endif
             {
                 // 窗口加载后定位到屏幕底部中央
                 PositionWindowAtBottomCenter();
@@ -63,6 +85,15 @@ namespace VPetLLM.UI.Windows
             try
             {
                 // 获取工作区域（排除任务栏）
+#if VPET_AVALONIA
+                var screen = Screens.Primary;
+                if (screen is null) return;
+                var workArea = screen.WorkingArea;
+                var x = workArea.X + (workArea.Width - Bounds.Width * screen.Scaling) / 2;
+                var y = workArea.Bottom - (Bounds.Height + 20) * screen.Scaling;
+                Position = new PixelPoint((int)Math.Round(x), (int)Math.Round(y));
+                Logger.Log($"VoiceInput: Positioned at ({Position.X}, {Position.Y})");
+#else
                 var workArea = SystemParameters.WorkArea;
 
                 // 计算窗口位置
@@ -73,6 +104,7 @@ namespace VPetLLM.UI.Windows
                 Top = workArea.Bottom - ActualHeight - 20;
 
                 Logger.Log($"VoiceInput: Positioned at ({Left:F0}, {Top:F0})");
+#endif
             }
             catch (Exception ex)
             {
@@ -83,13 +115,27 @@ namespace VPetLLM.UI.Windows
         /// <summary>
         /// 处理气泡框拖动
         /// </summary>
+#if VPET_AVALONIA
+        private void BubbleContainer_MouseLeftButtonDown(object? sender, PointerPressedEventArgs e)
+        {
+            for (var control = e.Source as Visual; control is not null && control != BubbleContainer; control = control.GetVisualParent())
+            {
+                if (control is Button or TextBox) return;
+            }
+            if (e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed)
+#else
         private void BubbleContainer_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (e.ChangedButton == MouseButton.Left)
+#endif
             {
                 try
                 {
+#if VPET_AVALONIA
+                    BeginMoveDrag(e);
+#else
                     DragMove();
+#endif
                 }
                 catch (Exception ex)
                 {
@@ -182,7 +228,11 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"VoiceInput: Error starting recording: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"启动录音失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"启动录音失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
@@ -195,13 +245,17 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"VoiceInput: Error stopping recording: {ex.Message}");
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage($"停止录音失败: {ex.Message}", "错误");
+#else
                 MessageBox.Show($"停止录音失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             }
         }
 
         private void OnRecordingStarted(object? sender, EventArgs e)
         {
-            Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 // 检查是否已取消
                 if (_cancellationTokenSource?.IsCancellationRequested == true)
@@ -215,14 +269,18 @@ namespace VPetLLM.UI.Windows
                 StatusHint.Text = LanguageHelper.Get("VoiceInput.RecordingHint", _plugin.Settings.Language) ?? "再次点击停止录音";
 
                 // 显示录音动画
+#if VPET_AVALONIA
+                RecordingPulse.IsVisible = true;
+#else
                 RecordingPulse.Visibility = Visibility.Visible;
+#endif
                 StartPulseAnimation();
             });
         }
 
         private void OnRecordingStopped(object? sender, EventArgs e)
         {
-            Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 // 检查是否已取消
                 if (_cancellationTokenSource?.IsCancellationRequested == true)
@@ -236,7 +294,11 @@ namespace VPetLLM.UI.Windows
                 StatusHint.Text = "";
 
                 // 停止录音动画
+#if VPET_AVALONIA
+                RecordingPulse.IsVisible = false;
+#else
                 RecordingPulse.Visibility = Visibility.Collapsed;
+#endif
                 StopPulseAnimation();
 
                 // 触发录音停止事件
@@ -246,7 +308,7 @@ namespace VPetLLM.UI.Windows
 
         private void OnTranscriptionCompleted(object? sender, string transcription)
         {
-            Dispatcher.Invoke(async () =>
+            UiDispatcher.Invoke(async () =>
             {
                 // 检查是否已取消
                 if (_cancellationTokenSource?.IsCancellationRequested == true)
@@ -275,8 +337,16 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private void ShowEditableTranscription(string transcription)
         {
+#if VPET_AVALONIA
+            RecordingPanel.IsVisible = false;
+#else
             RecordingPanel.Visibility = Visibility.Collapsed;
+#endif
+#if VPET_AVALONIA
+            TranscriptionPanel.IsVisible = true;
+#else
             TranscriptionPanel.Visibility = Visibility.Visible;
+#endif
             TranscriptionTextBox.Text = transcription;
             TranscriptionTextBox.Focus();
             TranscriptionTextBox.SelectAll();
@@ -287,8 +357,16 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         private async Task ShowQuickDisplay(string transcription)
         {
+#if VPET_AVALONIA
+            RecordingPanel.IsVisible = false;
+#else
             RecordingPanel.Visibility = Visibility.Collapsed;
+#endif
+#if VPET_AVALONIA
+            QuickDisplayPanel.IsVisible = true;
+#else
             QuickDisplayPanel.Visibility = Visibility.Visible;
+#endif
             QuickDisplayText.Text = transcription;
 
             // 触发事件
@@ -306,6 +384,21 @@ namespace VPetLLM.UI.Windows
                 await Task.Delay(TimeSpan.FromSeconds(readingTime), _cancellationTokenSource.Token);
 
                 // 渐变消失动画
+#if VPET_AVALONIA
+                var fadeOut = new Animation
+                {
+                    Duration = TimeSpan.FromSeconds(0.3),
+                    Easing = new CubicEaseIn(),
+                    Children =
+                    {
+                        new KeyFrame { Cue = new Cue(0), Setters = { new Setter(OpacityProperty, 1.0) } },
+                        new KeyFrame { Cue = new Cue(1), Setters = { new Setter(OpacityProperty, 0.0) } }
+                    }
+                };
+                var token = _cancellationTokenSource.Token;
+                await fadeOut.RunAsync(BubbleContainer, token);
+                if (!token.IsCancellationRequested) Close();
+#else
                 var fadeOut = new DoubleAnimation
                 {
                     From = 1.0,
@@ -320,6 +413,7 @@ namespace VPetLLM.UI.Windows
                 };
 
                 BubbleContainer.BeginAnimation(OpacityProperty, fadeOut);
+#endif
             }
             catch (TaskCanceledException)
             {
@@ -330,7 +424,7 @@ namespace VPetLLM.UI.Windows
 
         private void OnTranscriptionError(object? sender, Exception error)
         {
-            Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 // 检查是否已取消
                 if (_cancellationTokenSource?.IsCancellationRequested == true)
@@ -342,12 +436,19 @@ namespace VPetLLM.UI.Windows
                 Logger.Log($"VoiceInput: Transcription error: {errorMessage}");
                 StatusText.Text = $"错误: {errorMessage}";
                 StatusHint.Text = "";
+#if VPET_AVALONIA
+                _plugin.Host.ShowMessage(errorMessage, "语音识别错误");
+#else
                 MessageBox.Show(errorMessage, "语音识别错误", MessageBoxButton.OK, MessageBoxImage.Error);
+#endif
             });
         }
 
         private void StartPulseAnimation()
         {
+#if VPET_AVALONIA
+            RecordingPulse.Classes.Add("recording");
+#else
             var scaleAnimation = new DoubleAnimation
             {
                 From = 1.0,
@@ -369,13 +470,18 @@ namespace VPetLLM.UI.Windows
             PulseTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleAnimation);
             PulseTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnimation);
             RecordingPulse.BeginAnimation(OpacityProperty, opacityAnimation);
+#endif
         }
 
         private void StopPulseAnimation()
         {
+#if VPET_AVALONIA
+            RecordingPulse.Classes.Remove("recording");
+#else
             PulseTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
             PulseTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             RecordingPulse.BeginAnimation(OpacityProperty, null);
+#endif
         }
 
         protected override void OnClosed(EventArgs e)

@@ -1,6 +1,14 @@
 using System.Collections.ObjectModel;
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using VPet_Simulator.Core.MutiPlatform.Display.Shell;
+using MessageBox = VPet_Simulator.Core.MutiPlatform.Display.Shell.MessageBoxX;
+using MessageBoxImage = VPet_Simulator.Core.MutiPlatform.Display.Shell.MessageBoxIcon;
+#else
 using System.Windows;
 using System.Windows.Controls;
+#endif
 using VPetLLM.Core.Abstractions.Base;
 using VPetLLM.Core.Data.Database;
 using VPetLLM.Core.Services.MemoryGraph;
@@ -92,6 +100,11 @@ namespace VPetLLM.UI.Windows
         private readonly PagerState _recordsPager = new();
         private readonly PagerState _overflowPager = new();
 
+#if VPET_AVALONIA
+        // Avalonia's XAML factory requires this constructor. Editing requires an initialized plugin.
+        public winRecordEditor() => throw new InvalidOperationException("Open the record editor with its plugin.");
+#endif
+
         public winRecordEditor(VPetLLM plugin)
         {
             InitializeComponent();
@@ -99,11 +112,15 @@ namespace VPetLLM.UI.Windows
 
             DataContext = this;
             DataGrid_Overflow.ItemsSource = DisplayOverflowSummaries;
-
+#if VPET_AVALONIA
+            DataGrid_Records.RowEditEnded += (_, _) => UpdateDirtyHint();
+            DataGrid_Overflow.RowEditEnded += (_, _) => UpdateDirtyHint();
+#else
             // 行编辑提交后刷一次底栏的"待保存"计数。RowEditEnding 在写回绑定之前就抛出来了，
             // 所以推到下一轮再读，否则数出来的是改动前的状态。
             DataGrid_Records.RowEditEnding += (_, _) => Dispatcher.BeginInvoke(new Action(UpdateDirtyHint));
             DataGrid_Overflow.RowEditEnding += (_, _) => Dispatcher.BeginInvoke(new Action(UpdateDirtyHint));
+#endif
 
             // "删除选中"没选中就点不动——留着能点却什么都不发生比禁用更让人困惑
             DataGrid_Records.SelectionChanged += (_, _) =>
@@ -114,7 +131,11 @@ namespace VPetLLM.UI.Windows
             // 不生效的行只给看不给改：改了也不进提示词，反倒让人以为改动起了作用
             DataGrid_Overflow.BeginningEdit += (_, e) =>
             {
+#if VPET_AVALONIA
+                if (e.Row.DataContext is OverflowSummaryItem { IsActive: false })
+#else
                 if (e.Row.Item is OverflowSummaryItem { IsActive: false })
+#endif
                     e.Cancel = true;
             };
 
@@ -122,7 +143,12 @@ namespace VPetLLM.UI.Windows
             // 页签里的 DataGrid 等子控件的 SelectionChanged 也会冒泡到这里，只认 TabControl 自己发的
             TabControl_Main.SelectionChanged += (_, e) =>
             {
-                if (e.OriginalSource == TabControl_Main && TabControl_Main.SelectedItem == TabItem_Nebula && _nebulaStale)
+#if VPET_AVALONIA
+                var source = e.Source;
+#else
+                var source = e.OriginalSource;
+#endif
+                if (source == TabControl_Main && TabControl_Main.SelectedItem == TabItem_Nebula && _nebulaStale)
                     ReloadNebula(reloadData: true);
             };
 
@@ -321,7 +347,11 @@ namespace VPetLLM.UI.Windows
                     LanguageHelper.Get("RecordEditor.SaveSuccess", _plugin.Settings.Language),
                     LanguageHelper.Get("RecordEditor.Title", _plugin.Settings.Language),
                     MessageBoxButton.OK,
+#if VPET_AVALONIA
+                    MessageBoxImage.Info);
+#else
                     MessageBoxImage.Information);
+#endif
 
                 Close();
             }
@@ -606,8 +636,20 @@ namespace VPetLLM.UI.Windows
                 "桌宠长期记住的事实，每轮对话都会随提示词一起带上。权重越高越优先保留。");
             Text_Overflow_Hint.Text = T("RecordEditor.OverflowHint",
                 "上下文超出长度上限时，被压缩归档的旧对话。删除会连带回滚对应的检查点。");
-
-            // 列上带 x:Name，XAML 已经生成了同名字段，直接赋值即可
+#if VPET_AVALONIA
+            var recordsColumns = DataGrid_Records.Columns;
+            var overflowColumns = DataGrid_Overflow.Columns;
+            var Column_Id = recordsColumns[0];
+            var Column_Content = recordsColumns[1];
+            var Column_Weight = recordsColumns[2];
+            var Column_CreatedAt = recordsColumns[3];
+            var Column_Overflow_Id = overflowColumns[0];
+            var Column_Overflow_Summary = overflowColumns[1];
+            var Column_Overflow_Status = overflowColumns[2];
+            var Column_Overflow_Range = overflowColumns[3];
+            var Column_Overflow_Tokens = overflowColumns[4];
+            var Column_Overflow_CreatedAt = overflowColumns[5];
+#endif
             Column_Id.Header = T("RecordEditor.Id", "ID");
             Column_Content.Header = T("RecordEditor.Content", "内容");
             Column_Weight.Header = T("RecordEditor.Weight", "权重");
@@ -633,15 +675,25 @@ namespace VPetLLM.UI.Windows
             CheckBox_Nebula_ShowFacts.Content = T("RecordEditor.NebulaShowFacts", "显示事实");
             Button_Nebula_Relayout.Content = T("RecordEditor.NebulaRelayout", "重新布局");
 
-            Button_Records_First.ToolTip = Button_Overflow_First.ToolTip = T("RecordEditor.FirstPage", "第一页");
-            Button_Records_Prev.ToolTip = Button_Overflow_Prev.ToolTip = T("RecordEditor.PrevPage", "上一页");
-            Button_Records_Next.ToolTip = Button_Overflow_Next.ToolTip = T("RecordEditor.NextPage", "下一页");
-            Button_Records_Last.ToolTip = Button_Overflow_Last.ToolTip = T("RecordEditor.LastPage", "最后一页");
+            SetPagerTip(Button_Records_First, Button_Overflow_First, T("RecordEditor.FirstPage", "第一页"));
+            SetPagerTip(Button_Records_Prev, Button_Overflow_Prev, T("RecordEditor.PrevPage", "上一页"));
+            SetPagerTip(Button_Records_Next, Button_Overflow_Next, T("RecordEditor.NextPage", "下一页"));
+            SetPagerTip(Button_Records_Last, Button_Overflow_Last, T("RecordEditor.LastPage", "最后一页"));
+        }
+
+        private static void SetPagerTip(Button records, Button overflow, string text)
+        {
+#if VPET_AVALONIA
+            ToolTip.SetTip(records, text);
+            ToolTip.SetTip(overflow, text);
+#else
+            records.ToolTip = overflow.ToolTip = text;
+#endif
         }
 
         private string GetDatabasePath()
         {
-            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var docPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify);
             var dataPath = System.IO.Path.Combine(docPath, "VPetLLM", "Chat");
             return System.IO.Path.Combine(dataPath, "chat_history.db");
         }

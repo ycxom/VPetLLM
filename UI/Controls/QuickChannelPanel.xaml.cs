@@ -1,8 +1,17 @@
 using System.Threading;
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia;
+using Avalonia.Controls.Primitives;
+using Avalonia.Threading;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+#endif
 using VPetLLM.UI.Windows;
 using VPetLLM.Utils.Data;
 using VPetLLM.Utils.Localization;
@@ -43,11 +52,21 @@ namespace VPetLLM.UI.Controls
 
         private ApiPresetItem? SelectedPreset => (Cb_Preset.SelectedItem as ComboBoxItem)?.Tag as ApiPresetItem;
 
-        private string ApiUrl => SelectedPreset?.Url ?? Tb_Url.Text.Trim();
+        private string ApiUrl => SelectedPreset?.Url ?? (Tb_Url.Text ?? "").Trim();
+
+#if VPET_AVALONIA
+        private string ApiKey => Pb_ApiKey.Text ?? "";
+#else
+        private string ApiKey => Pb_ApiKey.Password;
+#endif
 
         public QuickChannelPanel()
         {
             InitializeComponent();
+#if VPET_AVALONIA
+            Cb_Model.PropertyChanged += ModelText_Changed;
+            Cb_LocalModel.PropertyChanged += ModelText_Changed;
+#endif
         }
 
         public void Attach(Setting settings, Func<RoutedChatCore?> coreProvider)
@@ -117,8 +136,8 @@ namespace VPetLLM.UI.Controls
                 return QuickSetupService.BuildDraft(_settings!, Setting.ChannelKind.Free, null, null, null, null);
 
             var isLocal = Rb_Local.IsChecked == true;
-            var url = isLocal ? Tb_LocalUrl.Text.Trim() : ApiUrl;
-            var model = (isLocal ? Cb_LocalModel.Text : Cb_Model.Text).Trim();
+            var url = isLocal ? (Tb_LocalUrl.Text ?? "").Trim() : ApiUrl;
+            var model = ((isLocal ? Cb_LocalModel.Text : Cb_Model.Text) ?? "").Trim();
 
             if (!IsHttpUrl(url))
                 return Reject(T("QuickSetup.InvalidUrl", "接口地址要以 http:// 或 https:// 开头。"));
@@ -129,7 +148,7 @@ namespace VPetLLM.UI.Controls
                 return QuickSetupService.BuildDraft(_settings!, LocalKind, null, url, null, model);
 
             var draft = (Setting.OpenAINodeSetting)QuickSetupService.BuildDraft(
-                _settings!, Setting.ChannelKind.OpenAIChat, SelectedPreset?.Name, url, Pb_ApiKey.Password, model);
+                _settings!, Setting.ChannelKind.OpenAIChat, SelectedPreset?.Name, url, ApiKey, model);
 
             // 自定义地址可能是不要密钥的本地转发，只有预设的服务商才强制要求
             if (SelectedPreset is not null && string.IsNullOrWhiteSpace(draft.ApiKey))
@@ -173,7 +192,7 @@ namespace VPetLLM.UI.Controls
         {
             var ollama = LocalNode(Setting.ChannelKind.Ollama);
             var (url, model) = Rb_Ollama.IsChecked == true
-                ? (Tb_LocalUrl.Text.Trim(), Cb_LocalModel.Text)
+                ? ((Tb_LocalUrl.Text ?? "").Trim(), Cb_LocalModel.Text)
                 : (ollama.Endpoint ?? "", ollama.Model);
 
             if (url.Length > 0 && !IsHttpUrl(url))
@@ -181,7 +200,11 @@ namespace VPetLLM.UI.Controls
                 ShowStatus(T("QuickSetup.InvalidUrl", "接口地址要以 http:// 或 https:// 开头。"), false);
                 return false;
             }
+#if VPET_AVALONIA
+            winOllamaManager.Open(TopLevel.GetTopLevel(this) as Window, _settings!, url, model, ApplyOllamaChoice);
+#else
             winOllamaManager.Open(Window.GetWindow(this), _settings!, url, model, ApplyOllamaChoice);
+#endif
             return true;
         }
 
@@ -261,7 +284,7 @@ namespace VPetLLM.UI.Controls
                 Logger.Log($"读取免费服务说明失败: {ex.Message}");
             }
             Tb_FreeInfo.Text = info;
-            Tb_FreeInfo.Visibility = info.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SetVisible(Tb_FreeInfo, info.Length > 0);
         }
 
         private void FillPresets()
@@ -305,30 +328,37 @@ namespace VPetLLM.UI.Controls
 
         private void UpdateVisibility()
         {
-            Panel_ApiKey.Visibility = Rb_ApiKey.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            Panel_Local.Visibility = Rb_Local.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            Panel_OllamaManager.Visibility = Rb_Ollama.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            Panel_CustomUrl.Visibility = ReferenceEquals(Cb_Preset.SelectedItem, _customPreset)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            SetVisible(Panel_ApiKey, Rb_ApiKey.IsChecked == true);
+            SetVisible(Panel_Local, Rb_Local.IsChecked == true);
+            SetVisible(Panel_OllamaManager, Rb_Ollama.IsChecked == true);
+            SetVisible(Panel_CustomUrl, ReferenceEquals(Cb_Preset.SelectedItem, _customPreset));
 
             var existing = QuickSetupService.FindExisting(_settings!, Setting.ChannelKind.OpenAIChat, ApiUrl);
-            Tb_KeySaved.Visibility = existing is Setting.OpenAINodeSetting { ApiKey.Length: > 0 }
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            SetVisible(Tb_KeySaved, existing is Setting.OpenAINodeSetting { ApiKey.Length: > 0 });
         }
 
         private void ShowStatus(string? text, bool? ok)
         {
             Tb_Status.Text = text ?? "";
-            Tb_Status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
-            Tb_Status.Foreground = (Brush)FindResource(ok switch
+            SetVisible(Tb_Status, !string.IsNullOrEmpty(text));
+            var resource = ok switch
             {
                 true => "SuccessBrush",
                 false => "ErrorBrush",
                 _ => "SecondaryTextBrush"
-            });
+            };
+#if VPET_AVALONIA
+            Tb_Status.Foreground = this.TryFindResource(resource, out var brush) ? brush as IBrush : null;
+#else
+            Tb_Status.Foreground = (Brush)FindResource(resource);
+#endif
         }
+
+#if VPET_AVALONIA
+        private static void SetVisible(Control control, bool visible) => control.IsVisible = visible;
+#else
+        private static void SetVisible(UIElement control, bool visible) => control.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+#endif
 
         private void NotifyChanged()
         {
@@ -341,13 +371,16 @@ namespace VPetLLM.UI.Controls
         private void Mode_Checked(object sender, RoutedEventArgs e)
         {
             if (_settings is null) return;
-            UpdateVisibility();
-            NotifyChanged();
+            if (sender is RadioButton { IsChecked: true })
+            {
+                UpdateVisibility();
+                NotifyChanged();
+            }
         }
 
         private void LocalKind_Checked(object sender, RoutedEventArgs e)
         {
-            if (_settings is null) return;
+            if (_settings is null || sender is not RadioButton { IsChecked: true }) return;
             LoadLocal(LocalKind);
             UpdateVisibility();
             NotifyChanged();
@@ -365,7 +398,11 @@ namespace VPetLLM.UI.Controls
             NotifyChanged();
             ShowStatus(string.Format(T("QuickSetup.OllamaChosen", "已选用 {0}，保存后生效。"), model), true);
             // 提示在表单最下面，这一步可能刚摊开，要等布局完才滚得过去
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(() => Tb_Status.BringIntoView(), DispatcherPriority.Loaded);
+#else
             Dispatcher.InvokeAsync(Tb_Status.BringIntoView, DispatcherPriority.Loaded);
+#endif
             return true;
         }
 
@@ -387,16 +424,25 @@ namespace VPetLLM.UI.Controls
         private void Field_Changed(object sender, RoutedEventArgs e) => NotifyChanged();
 
         // 可编辑下拉首次显示时，内部文本框拿到初值也会冒泡 TextChanged，不能算用户改动
+#if VPET_AVALONIA
+        private void ModelText_Changed(object? sender, AvaloniaPropertyChangedEventArgs e)
+        {
+            if (e.Property == ComboBox.TextProperty && sender is ComboBox { IsKeyboardFocusWithin: true })
+                NotifyChanged();
+        }
+#else
         private void ModelText_Changed(object sender, TextChangedEventArgs e)
         {
             if (((ComboBox)sender).IsKeyboardFocusWithin) NotifyChanged();
         }
 
+#endif
+
         private async void FetchModels_Click(object sender, RoutedEventArgs e)
         {
             var isLocal = ReferenceEquals(sender, Btn_FetchLocalModels);
             var combo = isLocal ? Cb_LocalModel : Cb_Model;
-            var url = isLocal ? Tb_LocalUrl.Text.Trim() : ApiUrl;
+            var url = isLocal ? (Tb_LocalUrl.Text ?? "").Trim() : ApiUrl;
 
             if (!IsHttpUrl(url))
             {
@@ -414,7 +460,7 @@ namespace VPetLLM.UI.Controls
             _fetchCts = new CancellationTokenSource();
             var token = _fetchCts.Token;
             var draft = QuickSetupService.BuildDraft(_settings!,
-                isLocal ? LocalKind : Setting.ChannelKind.OpenAIChat, null, url, Pb_ApiKey.Password, null);
+                isLocal ? LocalKind : Setting.ChannelKind.OpenAIChat, null, url, ApiKey, null);
 
             var button = (Button)sender;
             button.IsEnabled = false;

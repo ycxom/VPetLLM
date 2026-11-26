@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="VPetLLMPlugin.UI.Controls.FloatingSidebar"
+             VerticalAlignment="Center" HorizontalAlignment="Right"
+             PointerEntered="UserControl_MouseEnter" PointerExited="UserControl_MouseLeave">
+    <UserControl.ContextMenu>
+        <ContextMenu>
+            <MenuItem Header="设置" Click="SettingMenuItem_Click" />
+            <Separator />
+            <MenuItem Header="隐藏侧边栏" Click="HideMenuItem_Click" />
+        </ContextMenu>
+    </UserControl.ContextMenu>
+    <UserControl.Styles>
+        <Style Selector="Button.sidebar-small">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter" Background="{TemplateBinding Background}"
+                                      Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.sidebar-small:pointerover">
+            <Setter Property="Background" Value="#33FFFFFF" />
+        </Style>
+    </UserControl.Styles>
+    <Border Background="{DynamicResource DARKPrimaryLighter}" BorderBrush="{DynamicResource DARKPrimaryDark}"
+            BorderThickness="2" CornerRadius="6" Padding="4" Margin="2" BoxShadow="0 1 4 #33000000">
+        <StackPanel x:Name="VerticalLayoutPanel" Orientation="Vertical">
+            <Button x:Name="StatusButton" Classes="sidebar-small" HorizontalAlignment="Center"
+                    Margin="0,2,0,4" Width="18" Height="18" Padding="0" BorderThickness="0"
+                    Focusable="False" Click="StatusButton_Click">
+                <Grid>
+                    <Ellipse x:Name="StatusLight" Width="12" Height="12" Fill="Transparent"
+                             Stroke="White" StrokeThickness="1" />
+                    <Rectangle x:Name="StopGlyph" Width="5" Height="5" RadiusX="1" RadiusY="1" Fill="White"
+                               IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Button>
+            <Button x:Name="CloseButton" Classes="sidebar-small" HorizontalAlignment="Center"
+                    Click="CloseButton_Click" ToolTip.Tip="隐藏侧边栏" Width="18" Height="18"
+                    BorderThickness="0" Padding="0" Cursor="Hand" Margin="0,0,0,2">
+                <TextBlock Text="×" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource DARKPrimaryText}" />
+            </Button>
+            <StackPanel x:Name="ButtonContainer" Orientation="Vertical"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </StackPanel>
+    </Border>
+</UserControl>

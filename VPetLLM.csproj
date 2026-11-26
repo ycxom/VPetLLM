@@ -1,19 +1,45 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+	<!-- SDK 读取 NuGet 还原路径之前隔离各宿主的产物。 -->
+	<PropertyGroup Condition="'$(UseUnifiedWpfHost)' == 'true' and '$(UseAvaloniaHost)' != 'true'">
+		<BaseOutputPath>bin\UnifiedWpf\</BaseOutputPath>
+		<BaseIntermediateOutputPath>obj\UnifiedWpf\</BaseIntermediateOutputPath>
+		<DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+	</PropertyGroup>
+	<PropertyGroup Condition="'$(UseAvaloniaHost)' == 'true'">
+		<BaseOutputPath>bin\Avalonia\</BaseOutputPath>
+		<BaseIntermediateOutputPath>obj\Avalonia\</BaseIntermediateOutputPath>
+	</PropertyGroup>
+	<Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
 
 	<PropertyGroup>
-		<!-- 宿主 VPet 已是 .NET 10 自包含。旧宿主加载不了本体，由 RuntimeCheck 弹窗提示更新游戏。 -->
-		<TargetFramework>net10.0-windows</TargetFramework>
 		<OutputType>Library</OutputType>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
 		<GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+	</PropertyGroup>
+	<PropertyGroup Condition="'$(UseAvaloniaHost)' != 'true'">
+		<!-- 宿主 VPet 已是 .NET 10 自包含。旧宿主加载不了本体，由 RuntimeCheck 弹窗提示更新游戏。 -->
+		<TargetFramework>net10.0-windows</TargetFramework>
 		<UseWPF>true</UseWPF>
 		<ImportWindowsDesktopTargets>true</ImportWindowsDesktopTargets>
-		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
 		<!-- 只包含 Windows x64 和 x86 运行时 -->
 		<RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
 	</PropertyGroup>
+	<PropertyGroup Condition="'$(UseAvaloniaHost)' == 'true'">
+		<TargetFramework>net10.0</TargetFramework>
+		<DefineConstants>$(DefineConstants);VPET_AVALONIA</DefineConstants>
+		<DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+	</PropertyGroup>
+
+	<!-- 用同一份插件源码在 WPF 验证 Unified 生命周期，普通工坊构建仍用 MainPlugin。 -->
+	<PropertyGroup Condition="'$(UseUnifiedWpfHost)' == 'true' and '$(UseAvaloniaHost)' != 'true'">
+		<DefineConstants>$(DefineConstants);VPET_UNIFIED_WPF</DefineConstants>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(UseUnifiedWpfHost)' == 'true' and '$(UseAvaloniaHost)' != 'true'">
+		<PackageReference Include="VPet-Simulator.Unified" Version="[1.0.0]" ExcludeAssets="runtime" />
+	</ItemGroup>
 
 	<ItemGroup>
 		<!-- 气泡独占守卫要改宿主 MessageBar 的行为但不能改它的身份，只能打补丁，理由见 BubbleGuard -->
@@ -24,19 +50,45 @@
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.0" />
 		<PackageReference Include="Microsoft.Data.Sqlite.Core" Version="8.0.0" />
 		<PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.6" />
+	</ItemGroup>
+	<ItemGroup Condition="'$(UseAvaloniaHost)' != 'true'">
 		<PackageReference Include="VPet-Simulator.Windows.Interface" Version="1.1.0.67-a" />
 		<PackageReference Include="VPet-Simulator.Core" Version="1.1.0.67-a" />
 	</ItemGroup>
+	<ItemGroup Condition="'$(UseAvaloniaHost)' == 'true'">
+		<!-- Avalonia 运行时和以下程序集由官方 97ef3447 宿主提供。 -->
+		<PackageReference Include="Avalonia" Version="12.1.1" ExcludeAssets="runtime" />
+		<PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.1" ExcludeAssets="runtime" />
+		<PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.0" />
+		<PackageReference Include="System.Drawing.Common" Version="8.0.0" />
+		<AvaloniaHostAssembly Include="VPet-Simulator.MutiPlatform;VPet-Simulator.Unified;VPet_Simulator.Core.Base;VPet_Simulator.Core.MutiPlatform;LinePutScript;LinePutScript.Localization;Tmds.DBus.Protocol" />
+		<Reference Include="@(AvaloniaHostAssembly)">
+			<HintPath>$(AvaloniaHostOutputPath)\%(Identity).dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<!-- Avalonia NuGet 默认收集所有 .axaml / .paml。只编译专用目录中已经移植的视图。 -->
+		<AvaloniaXaml Remove="@(AvaloniaXaml)" />
+		<AvaloniaXaml Include="UI\Avalonia\**\*.axaml" />
+	</ItemGroup>
+	<ItemGroup Condition="'$(UseAvaloniaHost)' != 'true'">
+		<Compile Remove="UI\Avalonia\**\*.cs" />
+	</ItemGroup>
+
+	<Target Name="ValidateAvaloniaHost" BeforeTargets="PrepareForBuild;CollectPackageReferences" Condition="'$(UseAvaloniaHost)' == 'true'">
+		<Error Condition="'$(UseUnifiedWpfHost)' == 'true'" Text="UseAvaloniaHost and UseUnifiedWpfHost cannot both be enabled." />
+		<Error Condition="'$(AvaloniaHostOutputPath)' == ''" Text="Set AvaloniaHostOutputPath to the output directory of the official VPet-Simulator.MutiPlatform build at 97ef3447." />
+		<Error Condition="!Exists('$(AvaloniaHostOutputPath)\%(AvaloniaHostAssembly.Identity).dll')" Text="Missing host assembly %(AvaloniaHostAssembly.Identity).dll in AvaloniaHostOutputPath ($(AvaloniaHostOutputPath))." />
+	</Target>
 
 	<ItemGroup>
 		<!-- 独立回归检查项目不参与插件程序集编译 -->
 		<Compile Remove="Tests\**\*.cs" />
 		<!-- 旧版游戏本体检测是独立的 net8 程序集，同样不编进本体 -->
-		<Compile Remove="RuntimeCheck\**" />
-		<None Remove="RuntimeCheck\**" />
+		<Compile Remove="RuntimeCheck\**;HostLauncher\**" />
+		<None Remove="RuntimeCheck\**;HostLauncher\**" />
 	</ItemGroup>
 
-	<ItemGroup>
+	<ItemGroup Condition="'$(UseAvaloniaHost)' != 'true'">
 		<!-- 只为让它随本体一起编译，不引用其输出（本体不能依赖它，它也不能依赖本体）；
 			 产物由 CopyResources 放进 plugin 目录 -->
 		<ProjectReference Include="RuntimeCheck\VPetLLM.RuntimeCheck.csproj"
@@ -69,7 +121,7 @@
 	  </None>
 	</ItemGroup>
 
-	<Target Name="CopyResources" AfterTargets="Build" Condition="'$(SkipPluginCopy)' != 'true'">
+	<Target Name="CopyResources" AfterTargets="Build" Condition="'$(SkipPluginCopy)' != 'true' and '$(UseUnifiedWpfHost)' != 'true' and '$(UseAvaloniaHost)' != 'true'">
 		<ItemGroup>
 			<!-- 只复制 Windows x64/x86 运行时，排除其他平台和 e_sqlite3.dll -->
 			<FilesToCopy Include="$(OutDir)*"
@@ -122,4 +174,6 @@
 		<Message Text="✓ SQLite 本地库已复制到正确位置" Importance="high" Condition="Exists('$(ProjectDir)3000_VPetLLM\plugin\runtimes\win-x64\native\e_sqlite3.dll')" />
 		<Warning Text="警告: 未找到 SQLite 本地库" Condition="!Exists('$(ProjectDir)3000_VPetLLM\plugin\runtimes\win-x64\native\e_sqlite3.dll')" />
 	</Target>
+
+	<Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 </Project>

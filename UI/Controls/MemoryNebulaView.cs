@@ -1,7 +1,15 @@
 using System.Globalization;
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using FrameworkElement = Avalonia.Controls.Control;
+#else
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+#endif
 using VPetLLM.Core.Services.MemoryGraph;
 
 namespace VPetLLM.UI.Controls
@@ -29,21 +37,29 @@ namespace VPetLLM.UI.Controls
         private const double MinScale = 0.08;
         private const double MaxScale = 8;
 
-        private static readonly Brush Background = Freeze(new RadialGradientBrush(
-            Color.FromRgb(0x1C, 0x24, 0x44), Color.FromRgb(0x06, 0x08, 0x12))
-        {
-            Center = new Point(0.5, 0.45),
-            GradientOrigin = new Point(0.5, 0.45),
-            RadiusX = 0.75,
-            RadiusY = 0.75
-        });
+        private static readonly Brush Background = CreateRadialGradient(
+            Color.FromRgb(0x1C, 0x24, 0x44), Color.FromRgb(0x06, 0x08, 0x12),
+            new Point(0.5, 0.45), new Point(0.5, 0.45));
 
         private static readonly Brush LabelBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xE6, 0xF2, 0xF4, 0xFF)));
         private static readonly Brush LabelShadow = Freeze(new SolidColorBrush(Color.FromArgb(0xA0, 0x05, 0x07, 0x10)));
         private static readonly Pen PersonRing = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(0xD0, 0xFF, 0xFF, 0xFF)), 1.2));
         private static readonly Pen SelectedRing = Freeze(new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)), 2.0));
+#if VPET_AVALONIA
+        private static readonly Typeface LabelFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"));
+        private static readonly Typeface LabelFaceBold = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), weight: FontWeight.SemiBold);
+        private static readonly Cursor ArrowCursor = new(StandardCursorType.Arrow);
+        private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+        private static readonly Cursor DragCursor = new(StandardCursorType.SizeAll);
+        private double ActualWidth => Bounds.Width;
+        private double ActualHeight => Bounds.Height;
+#else
         private static readonly Typeface LabelFace = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         private static readonly Typeface LabelFaceBold = new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        private static readonly Cursor ArrowCursor = Cursors.Arrow;
+        private static readonly Cursor HandCursor = Cursors.Hand;
+        private static readonly Cursor DragCursor = Cursors.SizeAll;
+#endif
 
         private readonly (double X, double Y, double Size, int Bucket)[] _stars;
         private readonly Brush[] _starBrushes;
@@ -76,7 +92,7 @@ namespace VPetLLM.UI.Controls
         public MemoryNebulaView()
         {
             ClipToBounds = true;
-            Cursor = Cursors.Arrow;
+            Cursor = ArrowCursor;
 
             // 星尘固定种子，按归一化坐标存：窗口怎么缩放，星空都还是那一片
             var random = new Random(20261103);
@@ -149,7 +165,11 @@ namespace VPetLLM.UI.Controls
 
         // ── 绘制 ─────────────────────────────────────────────────────────
 
+#if VPET_AVALONIA
+        public override void Render(DrawingContext dc)
+#else
         protected override void OnRender(DrawingContext dc)
+#endif
         {
             var bounds = new Rect(0, 0, ActualWidth, ActualHeight);
             dc.DrawRectangle(Background, null, bounds);
@@ -184,8 +204,12 @@ namespace VPetLLM.UI.Controls
             // 同一支笔的边合进一个几何体，几百条线只发几次绘制调用
             var groups = new Dictionary<Pen, StreamGeometry>();
             var contexts = new Dictionary<Pen, StreamGeometryContext>();
+#if VPET_AVALONIA
+            var visible = bounds.Inflate(40);
+#else
             var visible = bounds;
             visible.Inflate(40, 40);
+#endif
 
             foreach (var edge in graph.Edges)
             {
@@ -214,14 +238,24 @@ namespace VPetLLM.UI.Controls
                     groups[pen] = geometry;
                     contexts[pen] = ctx;
                 }
+#if VPET_AVALONIA
+                ctx.BeginFigure(pa, false);
+                ctx.LineTo(pb, true);
+                ctx.EndFigure(false);
+#else
                 ctx.BeginFigure(pa, false, false);
                 ctx.LineTo(pb, true, false);
+#endif
             }
 
             foreach (var (pen, geometry) in groups)
             {
+#if VPET_AVALONIA
+                contexts[pen].Dispose();
+#else
                 contexts[pen].Close();
                 geometry.Freeze();
+#endif
                 dc.DrawGeometry(null, pen, geometry);
             }
         }
@@ -243,8 +277,12 @@ namespace VPetLLM.UI.Controls
                 opacity = 0.45;
 
             var (core, glow) = NodeBrushes(ColorIndexOf(node), node.IsAnchor);
+#if VPET_AVALONIA
+            using var opacityState = opacity < 1 ? dc.PushOpacity(opacity) : default;
+#else
             if (opacity < 1)
                 dc.PushOpacity(opacity);
+#endif
 
             dc.DrawEllipse(glow, null, p, glowR, glowR);
             var ring = node.Index == _selected
@@ -252,13 +290,17 @@ namespace VPetLLM.UI.Controls
                 : node.Kind == NebulaNodeKind.Entity && node.EntityType == MemoryEntityType.Person ? PersonRing : null;
             dc.DrawEllipse(core, ring, p, r, r);
 
+#if !VPET_AVALONIA
             if (opacity < 1)
                 dc.Pop();
+#endif
         }
 
         private void DrawLabels(DrawingContext dc, NebulaGraph graph, HashSet<int>? focus, Rect bounds)
         {
+#if !VPET_AVALONIA
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+#endif
             var showAllEntities = _scale >= 1.4;
 
             foreach (var node in graph.Nodes)
@@ -276,21 +318,35 @@ namespace VPetLLM.UI.Controls
                     continue;
 
                 var bold = node.Index == FocusCenter || node.IsAnchor;
+#if VPET_AVALONIA
+                var text = LabelOf(node, bold);
+#else
                 var text = LabelOf(node, bold, dpi);
+#endif
                 var origin = new Point(p.X - text.Width / 2, p.Y + ScreenRadius(node) + 3);
 
-                if (focus is null && node.Kind == NebulaNodeKind.Entity && !node.IsAnchor && node.Index != _hover)
-                    dc.PushOpacity(0.55 + 0.45 * Math.Min(1, node.Radius / 20));
-                else
-                    dc.PushOpacity(1);
-                dc.DrawRoundedRectangle(LabelShadow, null,
-                    new Rect(origin.X - 4, origin.Y - 1, text.Width + 8, text.Height + 2), 4, 4);
+                var opacity = focus is null && node.Kind == NebulaNodeKind.Entity && !node.IsAnchor && node.Index != _hover
+                    ? 0.55 + 0.45 * Math.Min(1, node.Radius / 20)
+                    : 1;
+                var shadow = new Rect(origin.X - 4, origin.Y - 1, text.Width + 8, text.Height + 2);
+#if VPET_AVALONIA
+                using var opacityState = dc.PushOpacity(opacity);
+                dc.DrawRectangle(LabelShadow, null, shadow, 4, 4);
+                dc.DrawText(text, origin);
+#else
+                dc.PushOpacity(opacity);
+                dc.DrawRoundedRectangle(LabelShadow, null, shadow, 4, 4);
                 dc.DrawText(text, origin);
                 dc.Pop();
+#endif
             }
         }
 
+#if VPET_AVALONIA
+        private FormattedText LabelOf(NebulaNode node, bool bold)
+#else
         private FormattedText LabelOf(NebulaNode node, bool bold, double dpi)
+#endif
         {
             if (_labels.TryGetValue((node.Index, bold), out var cached))
                 return cached;
@@ -308,7 +364,11 @@ namespace VPetLLM.UI.Controls
             }
 
             var text = new FormattedText(label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+#if VPET_AVALONIA
+                bold ? LabelFaceBold : LabelFace, node.Kind == NebulaNodeKind.Entity ? 12 : 10.5, LabelBrush);
+#else
                 bold ? LabelFaceBold : LabelFace, node.Kind == NebulaNodeKind.Entity ? 12 : 10.5, LabelBrush, dpi);
+#endif
             _labels[(node.Index, bold)] = text;
             return text;
         }
@@ -321,13 +381,7 @@ namespace VPetLLM.UI.Controls
                 return brushes;
 
             var color = colorIndex < 0 ? AnchorColor : Palette[colorIndex];
-            var core = Freeze(new RadialGradientBrush(Color.FromRgb(0xFF, 0xFF, 0xFF), color)
-            {
-                GradientOrigin = new Point(0.35, 0.35),
-                Center = new Point(0.4, 0.4),
-                RadiusX = 0.75,
-                RadiusY = 0.75
-            });
+            var core = CreateRadialGradient(Colors.White, color, new Point(0.4, 0.4), new Point(0.35, 0.35));
             var glow = new RadialGradientBrush();
             glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x70, color.R, color.G, color.B), 0));
             glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x22, color.R, color.G, color.B), 0.45));
@@ -374,7 +428,7 @@ namespace VPetLLM.UI.Controls
                     if (node.Kind != kind)
                         continue;
                     var p = ToScreen(node);
-                    var distance = (p - point).Length;
+                    var distance = new Vector(p.X - point.X, p.Y - point.Y).Length;
                     if (distance <= ScreenRadius(node) + 4 && distance < bestDistance)
                     {
                         best = node.Index;
@@ -401,9 +455,17 @@ namespace VPetLLM.UI.Controls
             _focus = focus;
         }
 
+#if VPET_AVALONIA
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            base.OnPointerPressed(e);
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                return;
+#else
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             base.OnMouseLeftButtonDown(e);
+#endif
             if (e.ClickCount == 2)
             {
                 FitToView();
@@ -415,22 +477,32 @@ namespace VPetLLM.UI.Controls
             _panAtPress = _pan;
             _pressed = true;
             _dragging = false;
+#if VPET_AVALONIA
+            e.Pointer.Capture(this);
+#else
             CaptureMouse();
+#endif
             e.Handled = true;
         }
 
+#if VPET_AVALONIA
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            base.OnPointerMoved(e);
+#else
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+#endif
             var position = e.GetPosition(this);
 
             if (_pressed)
             {
-                var delta = position - _pressAt;
+                var delta = new Vector(position.X - _pressAt.X, position.Y - _pressAt.Y);
                 if (!_dragging && delta.Length > 3)
                 {
                     _dragging = true;
-                    Cursor = Cursors.SizeAll;
+                    Cursor = DragCursor;
                 }
                 if (_dragging)
                 {
@@ -444,22 +516,32 @@ namespace VPetLLM.UI.Controls
             if (hit != _hover)
             {
                 _hover = hit;
-                Cursor = hit >= 0 ? Cursors.Hand : Cursors.Arrow;
+                Cursor = hit >= 0 ? HandCursor : ArrowCursor;
                 if (_selected < 0)
                     UpdateFocus();
                 InvalidateVisual();
             }
         }
 
+#if VPET_AVALONIA
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            base.OnPointerReleased(e);
+            if (e.InitialPressMouseButton != MouseButton.Left)
+                return;
+#else
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
             base.OnMouseLeftButtonUp(e);
+#endif
             if (!_pressed)
                 return;
 
             _pressed = false;
+#if !VPET_AVALONIA
             ReleaseMouseCapture();
-            Cursor = _hover >= 0 ? Cursors.Hand : Cursors.Arrow;
+#endif
+            Cursor = _hover >= 0 ? HandCursor : ArrowCursor;
 
             if (!_dragging)
             {
@@ -470,12 +552,29 @@ namespace VPetLLM.UI.Controls
                 SelectionChanged?.Invoke(this, SelectedNode);
             }
             _dragging = false;
+#if VPET_AVALONIA
+            e.Pointer.Capture(null);
+#endif
             e.Handled = true;
         }
 
+#if VPET_AVALONIA
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            base.OnPointerCaptureLost(e);
+            _pressed = false;
+            _dragging = false;
+            Cursor = _hover >= 0 ? HandCursor : ArrowCursor;
+        }
+
+        protected override void OnPointerExited(PointerEventArgs e)
+        {
+            base.OnPointerExited(e);
+#else
         protected override void OnMouseLeave(MouseEventArgs e)
         {
             base.OnMouseLeave(e);
+#endif
             if (_hover >= 0 && !_pressed)
             {
                 _hover = -1;
@@ -485,11 +584,19 @@ namespace VPetLLM.UI.Controls
             }
         }
 
+#if VPET_AVALONIA
+        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+        {
+            base.OnPointerWheelChanged(e);
+            var delta = e.Delta.Y;
+#else
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
             base.OnMouseWheel(e);
+            var delta = e.Delta / 120.0;
+#endif
             var position = e.GetPosition(this);
-            var factor = Math.Pow(1.15, e.Delta / 120.0);
+            var factor = Math.Pow(1.15, delta);
             var scale = Math.Clamp(_scale * factor, MinScale, MaxScale);
 
             // 光标下那个世界坐标缩放前后保持在原处
@@ -503,8 +610,10 @@ namespace VPetLLM.UI.Controls
             e.Handled = true;
         }
 
+#if !VPET_AVALONIA
         protected override HitTestResult? HitTestCore(PointHitTestParameters hitTestParameters)
             => new PointHitTestResult(this, hitTestParameters.HitPoint);
+#endif
 
         // ── 工具 ─────────────────────────────────────────────────────────
 
@@ -518,12 +627,44 @@ namespace VPetLLM.UI.Controls
 
         /// <summary>两端都在视口外时粗判一下线段会不会穿过视口（包围盒相交即算）。</summary>
         private static bool SegmentMayCross(Point a, Point b, Rect rect)
+#if VPET_AVALONIA
+            => new Rect(new Point(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y)),
+                new Point(Math.Max(a.X, b.X), Math.Max(a.Y, b.Y))).Intersects(rect);
+#else
             => new Rect(a, b).IntersectsWith(rect);
+#endif
 
-        private static T Freeze<T>(T freezable) where T : Freezable
+        private static Brush CreateRadialGradient(Color start, Color end, Point center, Point origin)
+        {
+#if VPET_AVALONIA
+            return new RadialGradientBrush
+            {
+                Center = new RelativePoint(center, RelativeUnit.Relative),
+                GradientOrigin = new RelativePoint(origin, RelativeUnit.Relative),
+                RadiusX = new RelativeScalar(0.75, RelativeUnit.Relative),
+                RadiusY = new RelativeScalar(0.75, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(start, 0), new GradientStop(end, 1) }
+            };
+#else
+            return Freeze(new RadialGradientBrush(start, end)
+            {
+                Center = center,
+                GradientOrigin = origin,
+                RadiusX = 0.75,
+                RadiusY = 0.75
+            });
+#endif
+        }
+
+        private static T Freeze<T>(T freezable)
+#if VPET_AVALONIA
+            => freezable;
+#else
+            where T : Freezable
         {
             freezable.Freeze();
             return freezable;
         }
+#endif
     }
 }

@@ -1,8 +1,14 @@
 using System.Reflection;
+using HarmonyLib;
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using VPet_Simulator.Core.MutiPlatform.Display;
+#else
 using System.Windows;
 using System.Windows.Controls;
-using HarmonyLib;
 using VPet_Simulator.Core;
+#endif
 
 namespace VPetLLM.Utils.UI
 {
@@ -123,7 +129,13 @@ namespace VPetLLM.Utils.UI
                 var text = ReadBubbleText(__instance);
                 if (text is null) return true;
 
+#if VPET_AVALONIA
+                var clipboard = TopLevel.GetTopLevel(__instance)?.Clipboard;
+                if (clipboard is null) return true;
+                _ = Utils.Common.ClipboardHelper.TrySetTextAsync(clipboard, text);
+#else
                 Utils.Common.ClipboardHelper.TrySetText(text);
+#endif
                 return false;
             }
             catch (Exception ex)
@@ -150,14 +162,18 @@ namespace VPetLLM.Utils.UI
         /// <summary>
         /// 读气泡正文。<c>TText</c> 是 XAML 生成的字段，跨程序集是 internal，
         /// 所以走 <see cref="MessageBarHelper"/> 已有的反射缓存；它拿不到时再退回
-        /// <see cref="FrameworkElement.FindName"/>（公开 API，走 NameScope）。
+        /// 控件的 NameScope 查找。
         /// </summary>
         private static string? ReadBubbleText(MessageBar msgBar)
         {
             if (msgBar is null) return null;
 
             var textBox = MessageBarHelper.GetFieldValue<TextBox>(msgBar, "TText");
+#if VPET_AVALONIA
+            textBox ??= msgBar.FindControl<TextBox>("TText");
+#else
             textBox ??= msgBar.FindName("TText") as TextBox;
+#endif
 
             return textBox?.Text;
         }

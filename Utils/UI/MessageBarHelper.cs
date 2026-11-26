@@ -1,6 +1,13 @@
 using System.Reflection;
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Threading;
+using VPet_Simulator.Core.MutiPlatform.Display;
+#else
 using System.Windows;
 using System.Windows.Controls;
+using VPet_Simulator.Core;
+#endif
 using SystemTimers = System.Timers;
 using VPetLLMUtils = VPetLLM.Utils.System;
 
@@ -415,10 +422,11 @@ namespace VPetLLM.Utils.UI
         {
             if (msgBar is null) return;
 
-            await Application.Current.Dispatcher.InvokeAsync(() =>
-            {
-                ClearStateInternal(msgBar);
-            });
+#if VPET_AVALONIA
+            await Dispatcher.UIThread.InvokeAsync(() => ClearStateInternal(msgBar));
+#else
+            await Application.Current.Dispatcher.InvokeAsync(() => ClearStateInternal(msgBar));
+#endif
         }
 
         /// <summary>
@@ -592,12 +600,19 @@ namespace VPetLLM.Utils.UI
 
             try
             {
-                var uiElement = msgBar as UIElement;
-                if (uiElement is not null)
+#if VPET_AVALONIA
+                if (msgBar is Control uiElement)
+                {
+                    uiElement.IsVisible = visible;
+                    uiElement.Opacity = opacity;
+                }
+#else
+                if (msgBar is UIElement uiElement)
                 {
                     uiElement.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
                     uiElement.Opacity = opacity;
                 }
+#endif
             }
             catch (Exception ex)
             {
@@ -633,7 +648,7 @@ namespace VPetLLM.Utils.UI
                         VPetLLMUtils.Logger.Log("MessageBarHelper.ShowBubbleQuick: Say 动画播放中，降级路径跳过显示");
                         return;
                     }
-                    (msgBar as VPet_Simulator.Core.IMassageBar)?.Show(speakerName, text);
+                    (msgBar as IMassageBar)?.Show(speakerName, text);
                 }
                 catch (Exception ex)
                 {

@@ -25,11 +25,15 @@ namespace VPetLLM.Core.Data.Database
                     {
                         try
                         {
-                            // 设置 DLL 搜索路径
-                            SetDllDirectory();
-
-                            // 初始化 SQLite
-                            SQLitePCL.Batteries.Init();
+                            if (OperatingSystem.IsWindows())
+                            {
+                                SetDllDirectory();
+                                SQLitePCL.Batteries.Init();
+                            }
+                            else if (!SQLiteHelper.Initialize())
+                            {
+                                throw new InvalidOperationException(SQLiteHelper.GetErrorMessage());
+                            }
                             _isInitialized = true;
                             Logger.Log("SQLite 初始化成功");
                         }

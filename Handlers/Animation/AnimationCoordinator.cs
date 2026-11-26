@@ -1,5 +1,8 @@
 using VPet_Simulator.Core;
 using VPet_Simulator.Windows.Interface;
+#if VPET_AVALONIA
+using IGraph = VPet_Simulator.Core.MutiPlatform.Graph.IAvaloniaGraph;
+#endif
 
 namespace VPetLLM.Handlers.Animation
 {

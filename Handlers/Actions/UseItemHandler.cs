@@ -199,7 +199,7 @@ namespace VPetLLM.Handlers.Actions
         {
             try
             {
-                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                await mainWindow.Dispatcher.InvokeAsync(() =>
                 {
                     try
                     {

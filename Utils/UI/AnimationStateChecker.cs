@@ -1,6 +1,12 @@
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
-using static VPet_Simulator.Core.GraphInfo;
+#if VPET_AVALONIA
+using HostMain = VPet_Simulator.Core.MutiPlatform.Display.Main;
+using HostGraphHelper = VPet_Simulator.Core.MutiPlatform.GraphHelper;
+#else
+using HostMain = VPet_Simulator.Core.Main;
+using HostGraphHelper = VPet_Simulator.Core.GraphHelper;
+#endif
 
 namespace VPetLLM.Utils.UI
 {
@@ -24,7 +30,7 @@ namespace VPetLLM.Utils.UI
             var workingState = mainWindow.Main.State;
             switch (workingState)
             {
-                case VPet_Simulator.Core.Main.WorkingState.Work:
+                case HostMain.WorkingState.Work:
                     // 工作状态 - 包括工作、学习、玩耍
                     // 进一步识别具体类型
                     var nowWork = mainWindow.Main.NowWork;
@@ -32,13 +38,13 @@ namespace VPetLLM.Utils.UI
                     {
                         switch (nowWork.Type)
                         {
-                            case VPet_Simulator.Core.GraphHelper.Work.WorkType.Work:
+                            case HostGraphHelper.Work.WorkType.Work:
                                 Logger.Log($"AnimationStateChecker: VPet正在工作 (Work)，阻止VPetLLM动作执行");
                                 break;
-                            case VPet_Simulator.Core.GraphHelper.Work.WorkType.Study:
+                            case HostGraphHelper.Work.WorkType.Study:
                                 Logger.Log($"AnimationStateChecker: VPet正在学习 (Study)，阻止VPetLLM动作执行");
                                 break;
-                            case VPet_Simulator.Core.GraphHelper.Work.WorkType.Play:
+                            case HostGraphHelper.Work.WorkType.Play:
                                 Logger.Log($"AnimationStateChecker: VPet正在玩耍 (Play)，阻止VPetLLM动作执行");
                                 break;
                         }
@@ -49,7 +55,7 @@ namespace VPetLLM.Utils.UI
                     }
                     return true;
 
-                case VPet_Simulator.Core.Main.WorkingState.Sleep:
+                case HostMain.WorkingState.Sleep:
                     // 睡觉状态 - 不应该被打断
                     Logger.Log($"AnimationStateChecker: VPet正在睡觉 (Sleep)，阻止VPetLLM动作执行");
                     return true;
@@ -119,7 +125,7 @@ namespace VPetLLM.Utils.UI
         /// </summary>
         public static bool IsTraveling(IMainWindow mainWindow)
         {
-            return mainWindow?.Main?.State == VPet_Simulator.Core.Main.WorkingState.Travel;
+            return mainWindow?.Main?.State == HostMain.WorkingState.Travel;
         }
 
         /// <summary>

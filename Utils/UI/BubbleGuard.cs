@@ -1,9 +1,15 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Windows;
 using HarmonyLib;
+#if VPET_AVALONIA
+using VPet_Simulator.Core.MutiPlatform;
+using VPet_Simulator.Core.MutiPlatform.Display;
+using BubbleContent = Avalonia.Controls.Control;
+#else
 using VPet_Simulator.Core;
+using BubbleContent = System.Windows.UIElement;
+#endif
 
 namespace VPetLLM.Utils.UI
 {
@@ -133,8 +139,13 @@ namespace VPetLLM.Utils.UI
                 {
                     var harmony = new Harmony(HarmonyId);
 
+#if VPET_AVALONIA
                     Patch(harmony, nameof(MessageBar.Show), nameof(ShowTextPrefix),
-                          typeof(string), typeof(string), typeof(string), typeof(UIElement));
+                          typeof(string), typeof(string), typeof(string), typeof(BubbleContent), typeof(string));
+#else
+                    Patch(harmony, nameof(MessageBar.Show), nameof(ShowTextPrefix),
+                          typeof(string), typeof(string), typeof(string), typeof(BubbleContent));
+#endif
                     Patch(harmony, nameof(MessageBar.Show), nameof(ShowStreamPrefix),
                           typeof(string), typeof(SayInfoWithStream));
                     Patch(harmony, nameof(MessageBar.ForceClose), nameof(ForceClosePrefix));
@@ -547,7 +558,7 @@ namespace VPetLLM.Utils.UI
     /// </summary>
     public static class GuardedSay
     {
-        /// <inheritdoc cref="VPet_Simulator.Core.Main.Say(string, string, bool, string)"/>
+        /// <inheritdoc cref="Main.Say(string, string, bool, string)"/>
         public static void SayGuarded(this Main main, string text, string? graphName = null,
                                       bool force = false, string? desc = null)
         {
@@ -555,7 +566,7 @@ namespace VPetLLM.Utils.UI
             main.Say(text, graphName, force, desc);
         }
 
-        /// <inheritdoc cref="VPet_Simulator.Core.Main.Say(SayInfoWithOutStream)"/>
+        /// <inheritdoc cref="Main.Say(SayInfoWithOutStream)"/>
         public static void SayGuarded(this Main main, SayInfoWithOutStream sayInfo)
         {
             BubbleGuard.AllowOnce(sayInfo?.Text);

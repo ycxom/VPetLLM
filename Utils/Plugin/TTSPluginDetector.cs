@@ -1,4 +1,10 @@
-using VPet_Simulator.Windows.Interface;
+#if VPET_AVALONIA
+using HostMainWindow = VPet_Simulator.MutiPlatform.MainWindow;
+using HostPlugin = VPet_Simulator.Unified.Interface.UnifiedPlugin;
+#else
+using HostMainWindow = VPet_Simulator.Windows.Interface.IMainWindow;
+using HostPlugin = VPet_Simulator.Windows.Interface.MainPlugin;
+#endif
 
 namespace VPetLLM.Utils.Plugin
 {
@@ -144,7 +150,7 @@ namespace VPetLLM.Utils.Plugin
         /// </summary>
         /// <param name="mainWindow">VPet 主窗口接口</param>
         /// <returns>检测结果</returns>
-        public static TTSPluginDetectionResult DetectVPetTTSPlugin(IMainWindow mainWindow)
+        public static TTSPluginDetectionResult DetectVPetTTSPlugin(HostMainWindow mainWindow)
         {
             return DetectSpecificPlugin(mainWindow, VPET_TTS_PLUGIN_NAME);
         }
@@ -156,7 +162,7 @@ namespace VPetLLM.Utils.Plugin
         /// <param name="pluginName">插件名称</param>
         /// <param name="batchId">批次ID</param>
         /// <returns>检测结果</returns>
-        public static TTSPluginDetectionResult DetectWithCache(IMainWindow mainWindow, string pluginName, string batchId)
+        public static TTSPluginDetectionResult DetectWithCache(HostMainWindow mainWindow, string pluginName, string batchId)
         {
             lock (_cacheLock)
             {
@@ -251,7 +257,7 @@ namespace VPetLLM.Utils.Plugin
         /// </summary>
         /// <param name="mainWindow">VPet 主窗口接口</param>
         /// <returns>检测结果</returns>
-        public static OtherTTSPluginsDetectionResult DetectAllOtherTTSPlugins(IMainWindow mainWindow)
+        public static OtherTTSPluginsDetectionResult DetectAllOtherTTSPlugins(HostMainWindow mainWindow)
         {
             return DetectAllOtherTTSPluginsWithCache(mainWindow, null);
         }
@@ -262,13 +268,13 @@ namespace VPetLLM.Utils.Plugin
         /// <param name="mainWindow">VPet 主窗口接口</param>
         /// <param name="batchId">批次ID，为null时不使用缓存</param>
         /// <returns>检测结果</returns>
-        public static OtherTTSPluginsDetectionResult DetectAllOtherTTSPluginsWithCache(IMainWindow mainWindow, string batchId)
+        public static OtherTTSPluginsDetectionResult DetectAllOtherTTSPluginsWithCache(HostMainWindow mainWindow, string batchId)
         {
             var result = new OtherTTSPluginsDetectionResult();
 
             try
             {
-                if (mainWindow?.Plugins is null)
+                if (GetPlugins(mainWindow) is null)
                 {
                     return result;
                 }
@@ -308,7 +314,7 @@ namespace VPetLLM.Utils.Plugin
         /// <summary>
         /// 检测特定插件
         /// </summary>
-        private static TTSPluginDetectionResult DetectSpecificPlugin(IMainWindow mainWindow, string pluginName)
+        private static TTSPluginDetectionResult DetectSpecificPlugin(HostMainWindow mainWindow, string pluginName)
         {
             var result = new TTSPluginDetectionResult
             {
@@ -317,13 +323,14 @@ namespace VPetLLM.Utils.Plugin
 
             try
             {
-                if (mainWindow?.Plugins is null)
+                var plugins = GetPlugins(mainWindow);
+                if (plugins is null)
                 {
                     return result;
                 }
 
                 // 遍历所有已加载的插件
-                foreach (var plugin in mainWindow.Plugins)
+                foreach (var plugin in plugins)
                 {
                     try
                     {
@@ -358,11 +365,20 @@ namespace VPetLLM.Utils.Plugin
             return result;
         }
 
+        internal static IEnumerable<HostPlugin>? GetPlugins(HostMainWindow? mainWindow)
+        {
+#if VPET_AVALONIA
+            return mainWindow?.UnifiedPlugins;
+#else
+            return mainWindow?.Plugins;
+#endif
+        }
+
         /// <summary>
         /// 检查插件的 Enable 属性
         /// 通过反射访问插件的 Set.Enable 属性
         /// </summary>
-        private static bool CheckPluginEnabled(MainPlugin plugin)
+        private static bool CheckPluginEnabled(HostPlugin plugin)
         {
             try
             {
@@ -413,7 +429,7 @@ namespace VPetLLM.Utils.Plugin
         /// <summary>
         /// 获取插件版本信息
         /// </summary>
-        private static string GetPluginVersion(MainPlugin plugin)
+        private static string GetPluginVersion(HostPlugin plugin)
         {
             try
             {

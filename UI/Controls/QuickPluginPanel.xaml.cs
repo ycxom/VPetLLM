@@ -1,6 +1,12 @@
+#if VPET_AVALONIA
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+#else
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+#endif
 using VPetLLM.Utils.Localization;
 using VPetLLM.Utils.Plugin;
 
@@ -81,7 +87,11 @@ namespace VPetLLM.UI.Controls
         private void ShowResult(string text, bool ok)
         {
             Tb_State.Text = text;
+#if VPET_AVALONIA
+            Tb_State.Foreground = this.TryFindResource(ok ? "SuccessBrush" : "ErrorBrush", out var brush) ? brush as IBrush : null;
+#else
             Tb_State.Foreground = (Brush)FindResource(ok ? "SuccessBrush" : "ErrorBrush");
+#endif
         }
 
         // 列表在操作期间是禁用的，一次只会跑一个，用不着完整窗口那条批量队列
@@ -153,8 +163,13 @@ namespace VPetLLM.UI.Controls
         /// <summary>只有内嵌面板的插件没有自己的窗口，这里给它套一个。</summary>
         private void ShowPanelWindow(IPluginTab tab)
         {
+#if VPET_AVALONIA
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            var opened = owner?.OwnedWindows.FirstOrDefault(w => w.Tag == tab);
+#else
             var owner = Window.GetWindow(this);
             var opened = owner?.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.Tag == tab);
+#endif
             if (opened is not null)
             {
                 opened.Activate();
@@ -167,14 +182,23 @@ namespace VPetLLM.UI.Controls
                 Title = tab.TabTitle,
                 Width = 560,
                 Height = 640,
+#if !VPET_AVALONIA
                 Owner = owner,
+#endif
                 Tag = tab,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Content = tab.CreatePanel()
             };
+#if VPET_AVALONIA
+            if (this.TryFindResource("BackgroundBrush", out var brush) && brush is IBrush background)
+                window.Background = background;
+            if (owner is not null) window.Show(owner);
+            else window.Show();
+#else
             window.Resources.MergedDictionaries.Add(Resources);
             window.SetResourceReference(BackgroundProperty, "BackgroundBrush");
             window.Show();
+#endif
         }
 
         private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();

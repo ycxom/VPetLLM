@@ -61,7 +61,7 @@ public class SQLiteSettingStorage : ISettingStorage
     /// </summary>
     private string GetDatabasePath(string baseDirectory)
     {
-        var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments, Environment.SpecialFolderOption.DoNotVerify);
         var vpetLLMPath = Path.Combine(documentsPath, "VPetLLM");
         return Path.Combine(vpetLLMPath, "settings.db");
     }

@@ -1,4 +1,8 @@
+#if VPET_AVALONIA
+using LinePutScript.Localization;
+#else
 using LinePutScript.Localization.WPF;
+#endif
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
 

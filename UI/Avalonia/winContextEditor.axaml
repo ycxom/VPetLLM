@@ -1,0 +1,491 @@
+<Window x:Class="VPetLLM.UI.Windows.winContextEditor"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:CompileBindings="False" RequestedThemeVariant="Light"
+        Title="上下文编辑器"
+        Height="720" Width="900"
+        MinHeight="420" MinWidth="620"
+        WindowStartupLocation="CenterScreen"
+        Background="#FFFFFF"
+        UseLayoutRounding="True">
+
+    <Window.Resources>
+
+        <FontFamily x:Key="UIFont">Segoe UI, Microsoft YaHei UI, sans-serif</FontFamily>
+        <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Microsoft YaHei Mono, monospace</FontFamily>
+
+        <!-- 调色板 -->
+        <SolidColorBrush x:Key="Surface"        Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="SurfaceMuted"   Color="#F9F9F9"/>
+        <SolidColorBrush x:Key="UserBubble"     Color="#F4F4F5"/>
+        <SolidColorBrush x:Key="Hairline"       Color="#ECECEC"/>
+        <SolidColorBrush x:Key="TextPrimary"    Color="#18181B"/>
+        <SolidColorBrush x:Key="TextMuted"      Color="#71717A"/>
+        <SolidColorBrush x:Key="TextFaint"      Color="#A1A1AA"/>
+        <SolidColorBrush x:Key="Ink"            Color="#18181B"/>
+        <SolidColorBrush x:Key="InkHover"       Color="#3F3F46"/>
+        <SolidColorBrush x:Key="Danger"         Color="#DC2626"/>
+        <SolidColorBrush x:Key="NoticeBg"       Color="#FFFBEB"/>
+        <SolidColorBrush x:Key="NoticeBorder"   Color="#FDE68A"/>
+        <SolidColorBrush x:Key="NoticeText"     Color="#92400E"/>
+        <SolidColorBrush x:Key="ChipBg"         Color="#EEF2FF"/>
+        <SolidColorBrush x:Key="ChipBorder"     Color="#E0E7FF"/>
+        <SolidColorBrush x:Key="ChipText"       Color="#4338CA"/>
+        <SolidColorBrush x:Key="PluginChipBg"     Color="#ECFDF5"/>
+        <SolidColorBrush x:Key="PluginChipBorder" Color="#D1FAE5"/>
+        <SolidColorBrush x:Key="PluginChipText"   Color="#047857"/>
+
+        <!-- 简洁模式的单个片段 -->
+        <DataTemplate x:Key="SegmentTemplate">
+            <StackPanel Margin="0,1">
+
+                <!-- 工具回执标头 -->
+                <Border IsVisible="{Binding IsPluginResult}"
+                        Background="{StaticResource SurfaceMuted}" CornerRadius="6"
+                        Padding="8,3" HorizontalAlignment="Left" Margin="0,0,0,6">
+                    <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextMuted}"
+                               FontFamily="{StaticResource UIFont}">
+                        <Run Text="⚙"/>
+                        <Run Text="{Binding Label, Mode=OneWay}"/>
+                    </TextBlock>
+                </Border>
+
+                <!-- 可编辑正文：台词 / 裸文本 / 回执内容 -->
+                <TextBox IsVisible="{Binding IsEditable}"
+                         Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                          Classes="inlineeditor" />
+
+                <!-- 只读命令芯片 -->
+                <Border Classes="chip" Classes.plugin="{Binding IsPluginCommand}" IsVisible="{Binding IsCommand}"
+                        HorizontalAlignment="Left" Margin="0,3,0,3"
+                        CornerRadius="8" Padding="10,5"
+
+                        BorderThickness="1"
+                        ToolTip.Tip="命令片段在简洁模式下只读，需要改请切到完全模式">
+                    <StackPanel>
+                        <TextBlock Text="{Binding Label, Mode=OneWay}"
+                                   FontSize="11.5" FontWeight="SemiBold"
+                                   FontFamily="{StaticResource UIFont}" Classes="chip-label"/>
+                        <TextBlock Text="{Binding Parameters, Mode=OneWay}"
+                                   IsVisible="{Binding HasParameters}"
+                                   FontSize="11" Margin="0,2,0,0"
+                                   FontFamily="{StaticResource MonoFont}"
+                                   Foreground="{StaticResource TextMuted}"
+                                   TextWrapping="Wrap" MaxWidth="520"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- 一条消息 -->
+        <DataTemplate x:Key="MessageTemplate">
+            <Grid Classes="message" Classes.collapsed="{Binding IsCollapsedView}" IsVisible="{Binding !IsDeleted}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- 助手头像（左） -->
+                <Border Grid.Column="0" Width="30" Height="30" CornerRadius="8"
+                        Background="{StaticResource Ink}" VerticalAlignment="Top" Margin="0,2,10,0"
+                        IsVisible="{Binding IsAssistant}">
+                    <TextBlock Text="{Binding AvatarInitial}" Foreground="White"
+                               FontFamily="{StaticResource UIFont}"
+                               FontSize="13" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+
+                <!-- 正文 -->
+                <Border Grid.Column="1" Classes="bubble" Classes.user="{Binding IsUser}" Classes.system="{Binding IsSystemGenerated}" CornerRadius="14">
+                    <StackPanel>
+                        <TextBlock Text="加载中..."
+                                   IsVisible="{Binding IsLoading}"
+                                   Foreground="{StaticResource TextFaint}"
+                                   FontFamily="{StaticResource UIFont}"
+                                   MinHeight="22"/>
+
+                        <!-- 名字 + 悬停操作。整行可点：系统灌入的消息点名字就能展开／收起 -->
+                        <Grid Classes="message-header" Classes.collapsible="{Binding CanCollapse}" Background="Transparent" MinHeight="26"
+                              PointerReleased="MessageHeader_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <!-- 收纳箭头只在"能收纳"时出现（系统灌入 + 简洁模式） -->
+                                <TextBlock Text="{Binding CollapseGlyph}"
+                                           IsVisible="{Binding CanCollapse}"
+                                           FontFamily="{StaticResource UIFont}"
+                                           FontSize="10"
+                                           Foreground="{StaticResource TextFaint}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,5,0"/>
+                                <TextBlock Text="{Binding RoleDisplay}"
+                                           FontFamily="{StaticResource UIFont}"
+                                           FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextMuted}"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <!-- Hidden 而非 Opacity=0：透明按钮照样吃点击，
+                                 会在消息右上角留一个看不见却能误删消息的热区 -->
+                            <Button Classes="iconaction delete-message" Content="✕"
+                                    HorizontalAlignment="Right"
+                                    Click="DeleteMessage_Click"
+                                    ToolTip.Tip="{Binding DataContext.LocDeleteMessage, RelativeSource={RelativeSource FindAncestor, AncestorType=Window}}"/>
+                        </Grid>
+
+                        <!-- 收起态：一行摘要。整行可点，点它展开 -->
+                        <TextBlock Text="{Binding CollapsedPreview}"
+                                   IsVisible="{Binding IsCollapsedView}"
+                                   FontFamily="{StaticResource UIFont}"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextFaint}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Cursor="Hand"
+                                   PointerReleased="MessageHeader_Click"
+                                   ToolTip.Tip="{Binding DataContext.LocExpandMessage, RelativeSource={RelativeSource FindAncestor, AncestorType=Window}}"/>
+
+                        <!-- 简洁模式：渲染后的片段。收起时让位给上面那行摘要 -->
+                        <ItemsControl ItemsSource="{Binding Segments}"
+                                      ItemTemplate="{StaticResource SegmentTemplate}"
+                                      IsVisible="{Binding ShowSegments}"/>
+
+                        <!-- 完全模式：原文，不做任何渲染。这个模式一律不收纳 -->
+                        <TextBox Text="{Binding Content, UpdateSourceTrigger=PropertyChanged}"
+                                  Classes="raweditor"
+                                 IsVisible="{Binding IsFullMode}"/>
+
+                        <!-- 附图。收起时一并藏掉，否则"收起"了还占一大块缩略图 -->
+                        <Grid HorizontalAlignment="Left" Margin="0,10,0,0"
+                              IsVisible="{Binding ShowImage}">
+                            <Border CornerRadius="10" BorderBrush="{StaticResource Hairline}"
+                                    BorderThickness="1" Padding="3" Background="{StaticResource SurfaceMuted}">
+                                <Image Source="{Binding ThumbnailSource}"
+                                       MaxHeight="120" MaxWidth="200" Stretch="Uniform"
+                                       Cursor="Hand" PointerReleased="Thumbnail_Click"
+                                       ToolTip.Tip="{Binding DataContext.LocViewImage, RelativeSource={RelativeSource FindAncestor, AncestorType=Window}}"/>
+                            </Border>
+                            <Button Content="✕"  Classes="iconaction"
+                                    Width="22" Height="22"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="0,-8,-8,0" Background="{StaticResource Surface}"
+                                    Click="RemoveImage_Click"
+                                    ToolTip.Tip="{Binding DataContext.LocRemoveImage, RelativeSource={RelativeSource FindAncestor, AncestorType=Window}}"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 用户头像（右）。系统灌入不画头像，中间那列自动撑满成通栏通知 -->
+                <Border Grid.Column="2" Width="30" Height="30" CornerRadius="8"
+                        Background="#E4E4E7" VerticalAlignment="Top" Margin="10,2,0,0"
+                        IsVisible="{Binding ShowUserAvatar}">
+                    <TextBlock Text="{Binding AvatarInitial}" Foreground="{StaticResource TextPrimary}"
+                               FontFamily="{StaticResource UIFont}"
+                               FontSize="13" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Window.Styles>
+        <Style Selector="Button.primaryaction, Button.ghostaction, Button.iconaction">
+            <Setter Property="FontFamily" Value="{StaticResource UIFont}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="CornerRadius" Value="8"/>
+        </Style>
+        <Style Selector="Button.primaryaction">
+            <Setter Property="Background" Value="{StaticResource Ink}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="18,8"/>
+        </Style>
+        <Style Selector="Button.primaryaction:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource InkHover}"/>
+        </Style>
+        <Style Selector="Button.ghostaction">
+            <Setter Property="Background" Value="{StaticResource Surface}"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="BorderBrush" Value="#E4E4E7"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,8"/>
+        </Style>
+        <Style Selector="Button.iconaction">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource TextFaint}"/>
+            <Setter Property="Width" Value="26"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.iconaction:pointerover /template/ ContentPresenter">
+            <Setter Property="Foreground" Value="{StaticResource Danger}"/>
+        </Style>
+        <Style Selector="RadioButton.segmenttoggle">
+            <Setter Property="FontFamily" Value="{StaticResource UIFont}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="16,6">
+                        <ContentPresenter Content="{TemplateBinding Content}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="RadioButton.segmenttoggle:pointerover, RadioButton.segmenttoggle:checked">
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+        </Style>
+        <Style Selector="RadioButton.segmenttoggle:checked">
+            <Setter Property="Background" Value="{StaticResource Surface}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="TextBox.inlineeditor, TextBox.raweditor">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="FontFamily" Value="{StaticResource UIFont}"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="AcceptsReturn" Value="True"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="22"/>
+            <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="SelectionBrush" Value="#C7D2FE"/>
+        </Style>
+        <Style Selector="TextBox.raweditor">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="MaxHeight" Value="420"/>
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+        </Style>
+        <Style Selector="Border.chip">
+            <Setter Property="Background" Value="{StaticResource ChipBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource ChipBorder}"/>
+        </Style>
+        <Style Selector="Border.chip.plugin">
+            <Setter Property="Background" Value="{StaticResource PluginChipBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource PluginChipBorder}"/>
+        </Style>
+        <Style Selector="TextBlock.chip-label">
+            <Setter Property="Foreground" Value="{StaticResource ChipText}"/>
+        </Style>
+        <Style Selector="Border.chip.plugin TextBlock.chip-label">
+            <Setter Property="Foreground" Value="{StaticResource PluginChipText}"/>
+        </Style>
+        <Style Selector="ListBox.message-list ListBoxItem">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Grid.message">
+            <Setter Property="Margin" Value="0,6"/>
+        </Style>
+        <Style Selector="Grid.message.collapsed">
+            <Setter Property="Margin" Value="0,2"/>
+        </Style>
+        <Style Selector="Border.bubble">
+            <Setter Property="Background" Value="{StaticResource Surface}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Hairline}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,11"/>
+        </Style>
+        <Style Selector="Border.bubble.user">
+            <Setter Property="Background" Value="{StaticResource UserBubble}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="Border.bubble.system">
+            <Setter Property="Background" Value="{StaticResource SurfaceMuted}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Grid.message.collapsed Border.bubble">
+            <Setter Property="Padding" Value="12,6"/>
+        </Style>
+        <Style Selector="Grid.message-header">
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style Selector="Grid.message-header.collapsible">
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Grid.message.collapsed Grid.message-header">
+            <Setter Property="Margin" Value="0,0,0,2"/>
+        </Style>
+        <Style Selector="Button.delete-message">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="Grid.message:pointerover Button.delete-message, Grid.message:focus-within Button.delete-message">
+            <Setter Property="IsVisible" Value="True"/>
+        </Style>
+    </Window.Styles>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Background="{StaticResource Surface}"
+                BorderBrush="{StaticResource Hairline}" BorderThickness="0,0,0,1"
+                Padding="20,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock x:Name="Text_Title" Text="上下文编辑器"
+                               FontFamily="{StaticResource UIFont}"
+                               FontSize="16" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextPrimary}"/>
+                    <TextBlock x:Name="Text_Stats" Margin="0,3,0,0"
+                               FontFamily="{StaticResource UIFont}"
+                               FontSize="11.5" Foreground="{StaticResource TextMuted}"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 渲染模式：正文怎么显示 -->
+                    <Border Background="{StaticResource SurfaceMuted}"
+                            CornerRadius="8" Padding="3" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="Radio_Simple"  Classes="segmenttoggle"
+                                         GroupName="RenderMode"
+                                         Content="简洁模式" IsChecked="True"
+                                         IsCheckedChanged="Mode_Changed"/>
+                            <RadioButton x:Name="Radio_Full"  Classes="segmenttoggle"
+                                         GroupName="RenderMode"
+                                         Content="完全模式"
+                                         IsCheckedChanged="Mode_Changed"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 加载模式：一次把多少条放进列表 -->
+                    <Border Background="{StaticResource SurfaceMuted}"
+                            CornerRadius="8" Padding="3">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="Radio_Continuous"  Classes="segmenttoggle"
+                                         GroupName="LoadMode"
+                                         Content="连续" IsChecked="True"
+                                         IsCheckedChanged="LoadMode_Changed"
+                                         ToolTip.Tip="停在最新消息，向上滚动继续载入更早的"/>
+                            <RadioButton x:Name="Radio_Paged"  Classes="segmenttoggle"
+                                         GroupName="LoadMode"
+                                         Content="分页"
+                                         IsCheckedChanged="LoadMode_Changed"
+                                         ToolTip.Tip="每页 40 条，用底部翻页按钮切换"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 提示条：系统提示词不在此出现 -->
+        <Border Grid.Row="1" Background="{StaticResource NoticeBg}"
+                BorderBrush="{StaticResource NoticeBorder}" BorderThickness="0,0,0,1"
+                Padding="20,9">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="🔒" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock x:Name="Text_Notice" VerticalAlignment="Center"
+                           FontFamily="{StaticResource UIFont}"
+                           FontSize="11.5" TextWrapping="Wrap"
+                           Foreground="{StaticResource NoticeText}"
+                           Text="系统提示词与人设不在此展示，也不会被本窗口修改。"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 消息列表 -->
+        <Grid Grid.Row="2">
+            <ListBox x:Name="List_Messages"
+                     ItemsSource="{Binding Items}"
+                     ItemTemplate="{StaticResource MessageTemplate}"
+                     Background="{StaticResource Surface}"
+                     BorderThickness="0"
+                     Padding="20,14"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     Classes="message-list"/>
+
+            <!--
+                连续模式的顶部提示条。悬在列表上方而不是塞进列表里：
+                当成一个列表项的话，它会跟着虚拟化一起被回收，而且每次向上补数据
+                都要在集合头部反复插删，滚动位置补偿会更难算。
+            -->
+            <Border x:Name="Panel_OlderHint"
+                    VerticalAlignment="Top" HorizontalAlignment="Center"
+                    Margin="0,10,0,0" Padding="12,5"
+                    CornerRadius="12" IsVisible="False"
+                    Background="{StaticResource SurfaceMuted}"
+                    BorderBrush="{StaticResource Hairline}" BorderThickness="1">
+                <TextBlock x:Name="Text_OlderHint"
+                           FontFamily="{StaticResource UIFont}"
+                           FontSize="11.5" Foreground="{StaticResource TextMuted}"/>
+            </Border>
+
+            <!-- 空历史占位 -->
+            <TextBlock x:Name="Text_Empty"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       FontFamily="{StaticResource UIFont}"
+                       FontSize="13" Foreground="{StaticResource TextFaint}"
+                       IsVisible="False"
+                       Text="还没有对话记录"/>
+        </Grid>
+
+        <!-- 底栏 -->
+        <Border Grid.Row="3" Background="{StaticResource Surface}"
+                BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0"
+                Padding="20,12">
+            <Grid>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <Button x:Name="Button_AddUser" Content="+ 用户消息"
+                             Classes="ghostaction"  Margin="0,0,8,0"
+                            Click="AddUserMessage_Click"/>
+                    <Button x:Name="Button_AddAssistant" Content="+ 助手消息"
+                             Classes="ghostaction"
+                            Click="AddAssistantMessage_Click"/>
+                </StackPanel>
+
+                <!-- 翻页条：只在分页模式出现 -->
+                <StackPanel x:Name="Panel_Pager" Orientation="Horizontal"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                            IsVisible="False">
+                    <Button x:Name="Button_FirstPage" Content="«"
+                             Classes="ghostaction"  Padding="10,8"
+                            Click="FirstPage_Click"/>
+                    <Button x:Name="Button_PrevPage" Content="‹"
+                             Classes="ghostaction"  Padding="10,8" Margin="4,0,0,0"
+                            Click="PrevPage_Click"/>
+                    <TextBlock x:Name="Text_PageInfo" VerticalAlignment="Center"
+                               Margin="12,0" MinWidth="88" TextAlignment="Center"
+                               FontFamily="{StaticResource UIFont}"
+                               FontSize="12" Foreground="{StaticResource TextMuted}"/>
+                    <Button x:Name="Button_NextPage" Content="›"
+                             Classes="ghostaction"  Padding="10,8" Margin="0,0,4,0"
+                            Click="NextPage_Click"/>
+                    <Button x:Name="Button_LastPage" Content="»"
+                             Classes="ghostaction"  Padding="10,8"
+                            Click="LastPage_Click"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="Button_Cancel" Content="取消"
+                             Classes="ghostaction"  Margin="0,0,8,0"
+                            Click="Button_Cancel_Click"/>
+                    <Button x:Name="Button_Save" Content="保存"
+                             Classes="primaryaction"
+                            Click="Button_Save_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

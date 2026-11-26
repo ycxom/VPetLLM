@@ -1,40 +1,67 @@
+using System.Runtime.Versioning;
 using NAudio.Wave;
 
 namespace VPetLLM.Utils.Audio
 {
     public class ASRService : IASRService
     {
+        private const int MaxPcmBytes = 25 * 1024 * 1024 - 1024;
+        private static readonly WaveFormat RecordingFormat = new(16000, 16, 1);
+        private readonly object _recordingLock = new();
         private Setting _settings;
         private Setting.ASRSetting _asrSettings;
-        private Setting.ProxySetting _proxySettings;
-        private WaveInEvent? _waveIn;
-        private MemoryStream? _recordingStream;
-        private WaveFileWriter? _waveWriter;
-        private bool _isRecording;
+        private Recording? _recording;
         private ASRCoreBase? _asrCore;
+        private bool _disposed;
+
+        private sealed class Recording(IWaveIn input) : IDisposable
+        {
+            public IWaveIn Input { get; } = input;
+            public MemoryStream Stream { get; } = new();
+            public WaveFileWriter Writer { get; private set; } = null!;
+            public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Stopped { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource<string?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public bool StopRequested { get; set; }
+            public bool LimitReached { get; set; }
+
+            public void OpenWriter() => Writer = new WaveFileWriter(Stream, RecordingFormat);
+
+            public void Dispose()
+            {
+                try
+                {
+                    Input.Dispose();
+                }
+                finally
+                {
+                    Writer?.Dispose();
+                    Stream.Dispose();
+                }
+            }
+        }
 
         public event EventHandler<string>? TranscriptionCompleted;
         public event EventHandler<Exception>? TranscriptionError;
         public event EventHandler? RecordingStarted;
         public event EventHandler? RecordingStopped;
 
-        public bool IsRecording => _isRecording;
+        public bool IsRecording
+        {
+            get
+            {
+                lock (_recordingLock)
+                    return _recording is { StopRequested: false };
+            }
+        }
 
-        /// <summary>
-        /// 服务提供商名称
-        /// </summary>
         public string ProviderName => _asrSettings?.Provider ?? "Unknown";
-
-        /// <summary>
-        /// 服务是否启用
-        /// </summary>
         public bool IsEnabled => _asrSettings?.IsEnabled ?? false;
 
         public ASRService(Setting settings)
         {
             _settings = settings;
             _asrSettings = settings.ASR;
-            _proxySettings = settings.Proxy;
             InitializeASRCore();
         }
 
@@ -61,148 +88,162 @@ namespace VPetLLM.Utils.Audio
         {
             _settings = settings;
             _asrSettings = settings.ASR;
-            _proxySettings = settings.Proxy;
             InitializeASRCore();
         }
 
+        public static IReadOnlyList<(int DeviceNumber, string Name)> GetRecordingDevices() =>
+            OperatingSystem.IsWindows() ? GetWaveInDevices() : FfmpegMicrophone.GetRecordingDevices();
+
+        [SupportedOSPlatform("windows")]
+        private static IReadOnlyList<(int DeviceNumber, string Name)> GetWaveInDevices() =>
+            Enumerable.Range(0, WaveInEvent.DeviceCount)
+                .Select(index => (index, WaveInEvent.GetCapabilities(index).ProductName)).ToArray();
+
+        public static void RefreshDeviceList() => FfmpegMicrophone.RefreshDevices();
+
         public void StartRecording()
         {
-            if (_isRecording)
-            {
-                Logger.Log("ASR: Already recording");
-                return;
-            }
-
+            Recording? recording = null;
             try
             {
-                Logger.Log("ASR: Starting recording...");
-
-                // 列出所有可用的录音设备
-                LogAvailableRecordingDevices();
-
-                _recordingStream = new MemoryStream();
-                _waveIn = new WaveInEvent
+                lock (_recordingLock)
                 {
-                    DeviceNumber = _asrSettings.RecordingDeviceNumber,
-                    WaveFormat = new WaveFormat(16000, 16, 1), // 16kHz, 16-bit, mono - 提高采样率以改善质量
-                    BufferMilliseconds = 50 // 缓冲区大小
-                };
+                    ObjectDisposedException.ThrowIf(_disposed, this);
+                    if (_recording is not null)
+                        return;
 
-                var deviceName = "Unknown";
-                try
-                {
-                    var capabilities = WaveInEvent.GetCapabilities(_waveIn.DeviceNumber);
-                    deviceName = capabilities.ProductName;
+                    int deviceNumber = _asrSettings.RecordingDeviceNumber;
+                    IWaveIn input = OperatingSystem.IsWindows()
+                        ? new WaveInEvent { DeviceNumber = deviceNumber, BufferMilliseconds = 50 }
+                        : new FfmpegMicrophone(deviceNumber);
+                    recording = new Recording(input);
+                    input.WaveFormat = RecordingFormat;
+                    recording.OpenWriter();
+                    input.DataAvailable += (_, args) => OnAudioData(recording, args);
+                    input.RecordingStopped += async (_, args) => await CompleteRecordingAsync(recording, args.Exception);
+                    _recording = recording;
+                    input.StartRecording();
+                    Logger.Log($"ASR: Recording started on device #{deviceNumber}");
                 }
-                catch { }
-
-                Logger.Log($"ASR: Using device #{_waveIn.DeviceNumber}: {deviceName}");
-                Logger.Log($"ASR: Wave format: {_waveIn.WaveFormat.SampleRate}Hz, {_waveIn.WaveFormat.BitsPerSample}-bit, {_waveIn.WaveFormat.Channels} channel(s)");
-
-                _waveWriter = new WaveFileWriter(_recordingStream, _waveIn.WaveFormat);
-
-                _waveIn.DataAvailable += (s, e) =>
-                {
-                    if (e.BytesRecorded > 0)
-                    {
-                        _waveWriter?.Write(e.Buffer, 0, e.BytesRecorded);
-                    }
-                };
-
-                _waveIn.RecordingStopped += async (s, e) =>
-                {
-                    Logger.Log("ASR: Recording stopped event triggered");
-                    await ProcessRecording();
-                };
-
-                _waveIn.StartRecording();
-                _isRecording = true;
                 RecordingStarted?.Invoke(this, EventArgs.Empty);
-                Logger.Log("ASR: Recording started successfully");
             }
             catch (Exception ex)
             {
+                if (recording is not null)
+                {
+                    lock (_recordingLock)
+                    {
+                        if (ReferenceEquals(_recording, recording))
+                            _recording = null;
+                    }
+                    DisposeRecording(recording);
+                }
                 Logger.Log($"ASR: Error starting recording: {ex.Message}");
                 TranscriptionError?.Invoke(this, new InvalidOperationException($"启动录音失败: {ex.Message}", ex));
-                CleanupRecording();
+            }
+            finally
+            {
+                recording?.Started.TrySetResult();
             }
         }
 
-        public void StopRecording()
+        private void OnAudioData(Recording recording, WaveInEventArgs args)
         {
-            if (!_isRecording)
+            lock (_recordingLock)
             {
-                Logger.Log("ASR: Not recording");
-                return;
+                if (!ReferenceEquals(_recording, recording) || recording.LimitReached)
+                    return;
+
+                int available = MaxPcmBytes - (int)recording.Writer.Length;
+                int count = Math.Min(args.BytesRecorded, available);
+                if (count > 0)
+                    recording.Writer.Write(args.Buffer, 0, count);
+                if (count == available)
+                {
+                    recording.LimitReached = true;
+                    _ = Task.Run(() => RequestStop(recording));
+                }
+            }
+        }
+
+        public void StopRecording() => RequestStop();
+
+        private Task<string?> RequestStop(Recording? expected = null)
+        {
+            Recording? recording;
+            lock (_recordingLock)
+            {
+                recording = _recording;
+                if (recording is null || (expected is not null && !ReferenceEquals(recording, expected)))
+                    return Task.FromResult<string?>(null);
+
+                if (recording.StopRequested)
+                    return recording.Result.Task;
+
+                recording.StopRequested = true;
             }
 
             try
             {
-                Logger.Log("ASR: Stopping recording...");
-                _isRecording = false;
-                _waveIn?.StopRecording();
                 RecordingStopped?.Invoke(this, EventArgs.Empty);
+                lock (_recordingLock)
+                {
+                    if (ReferenceEquals(_recording, recording))
+                        recording.Input.StopRecording();
+                }
             }
             catch (Exception ex)
             {
-                Logger.Log($"ASR: Error stopping recording: {ex.Message}");
-                TranscriptionError?.Invoke(this, new InvalidOperationException($"停止录音失败: {ex.Message}", ex));
-                CleanupRecording();
+                _ = CompleteRecordingAsync(recording, ex);
             }
+            finally
+            {
+                recording.Stopped.TrySetResult();
+            }
+            return recording.Result.Task;
         }
 
-        private async Task ProcessRecording()
+        private async Task CompleteRecordingAsync(Recording recording, Exception? captureError)
         {
+            await recording.Started.Task.ConfigureAwait(false);
+            lock (_recordingLock)
+            {
+                if (!ReferenceEquals(_recording, recording))
+                    return;
+                _recording = null;
+            }
+
+            string? result = null;
             try
             {
-                Logger.Log("ASR: Processing recording...");
-
-                // 先刷新数据
-                _waveWriter?.Flush();
-
-                // 检查是否有数据
-                if (_recordingStream is null || _recordingStream.Length == 0)
+                byte[] audioData;
+                try
                 {
-                    Logger.Log("ASR: No audio data recorded");
-                    TranscriptionError?.Invoke(this, new InvalidOperationException("没有录制到音频数据"));
-                    CleanupRecording();
-                    return;
+                    if (recording.StopRequested)
+                        await recording.Stopped.Task.ConfigureAwait(false);
+                    else
+                        RecordingStopped?.Invoke(this, EventArgs.Empty);
+
+                    if (captureError is not null)
+                        throw captureError;
+                    if (recording.Writer.Length < RecordingFormat.BlockAlign)
+                        throw new InvalidOperationException("没有录制到音频数据");
+
+                    recording.Writer.Dispose();
+                    audioData = recording.Stream.ToArray();
+                }
+                finally
+                {
+                    DisposeRecording(recording);
                 }
 
-                Logger.Log($"ASR: Audio data size: {_recordingStream.Length} bytes");
-
-                // 检查音频大小是否合理（不超过 25MB，这是 OpenAI 的限制）
-                if (_recordingStream.Length > 25 * 1024 * 1024)
-                {
-                    Logger.Log("ASR: Audio file too large");
-                    TranscriptionError?.Invoke(this, new InvalidOperationException("录音文件过大，请录制更短的音频"));
-                    CleanupRecording();
-                    return;
-                }
-
-                // 在 Dispose 之前先读取数据到字节数组
-                _recordingStream.Position = 0;
-                byte[] audioData = _recordingStream.ToArray();
-
-                Logger.Log($"ASR: Audio data prepared, size: {audioData.Length} bytes ({audioData.Length / 1024.0:F2} KB)");
-
-                // 现在可以安全地 Dispose
-                _waveWriter?.Dispose();
-                _waveWriter = null;
-
-                // 发送到 ASR 服务
+                Logger.Log($"ASR: Processing {audioData.Length} audio bytes");
                 string transcription = await TranscribeAudio(audioData);
+                if (string.IsNullOrWhiteSpace(transcription))
+                    throw new InvalidOperationException("未识别到语音内容");
 
-                if (!string.IsNullOrWhiteSpace(transcription))
-                {
-                    Logger.Log($"ASR: Transcription result: {transcription}");
-                    TranscriptionCompleted?.Invoke(this, transcription);
-                }
-                else
-                {
-                    Logger.Log("ASR: Empty transcription result");
-                    TranscriptionError?.Invoke(this, new InvalidOperationException("未识别到语音内容"));
-                }
+                result = transcription;
+                TranscriptionCompleted?.Invoke(this, transcription);
             }
             catch (Exception ex)
             {
@@ -211,96 +252,15 @@ namespace VPetLLM.Utils.Audio
             }
             finally
             {
-                CleanupRecording();
+                recording.Result.TrySetResult(result);
             }
         }
 
         private async Task<string> TranscribeAudio(byte[] audioData)
         {
-            try
-            {
-                Logger.Log($"ASR: Sending audio to {_asrSettings.Provider} service...");
-
-                if (_asrCore is null)
-                {
-                    throw new InvalidOperationException($"ASR Core 未初始化");
-                }
-
-                return await _asrCore.TranscribeAsync(audioData);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"ASR: Transcription error: {ex.Message}");
-                throw;
-            }
-        }
-
-
-
-        private static bool _devicesLogged = false;
-
-        private void LogAvailableRecordingDevices()
-        {
-            // 只在程序启动时或用户刷新时记录设备列表
-            if (_devicesLogged)
-            {
-                return;
-            }
-
-            try
-            {
-                var deviceCount = WaveInEvent.DeviceCount;
-                Logger.Log($"ASR: Found {deviceCount} recording device(s)");
-
-                for (int i = 0; i < deviceCount; i++)
-                {
-                    var capabilities = WaveInEvent.GetCapabilities(i);
-                    Logger.Log($"ASR: Device #{i}: {capabilities.ProductName} (Channels: {capabilities.Channels})");
-                }
-
-                if (deviceCount == 0)
-                {
-                    Logger.Log("ASR: WARNING - No recording devices found!");
-                }
-
-                _devicesLogged = true;
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"ASR: Error listing recording devices: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// 刷新设备列表（用户手动触发）
-        /// </summary>
-        public static void RefreshDeviceList()
-        {
-            _devicesLogged = false;
-        }
-
-        // Debug 音频保存功能已移除，以减少不必要的文件生成
-
-        private void CleanupRecording()
-        {
-            try
-            {
-                _waveWriter?.Dispose();
-                _waveWriter = null;
-
-                _recordingStream?.Dispose();
-                _recordingStream = null;
-
-                _waveIn?.Dispose();
-                _waveIn = null;
-
-                _isRecording = false;
-                Logger.Log("ASR: Recording cleanup completed");
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"ASR: Error during cleanup: {ex.Message}");
-            }
+            Logger.Log($"ASR: Sending audio to {_asrSettings.Provider} service...");
+            var core = _asrCore ?? throw new InvalidOperationException("ASR Core 未初始化");
+            return await core.TranscribeAsync(audioData);
         }
 
         public async Task<List<Setting.SonioxModelInfo>> FetchSonioxModels()
@@ -309,33 +269,23 @@ namespace VPetLLM.Utils.Audio
             {
                 if (_asrCore is SonioxASRCore sonioxCore)
                 {
-                    // 使用新的详细模型获取方法
                     var models = await sonioxCore.GetModelsWithDetailsAsync();
                     Logger.Log($"ASR: Fetched {models.Count} Soniox models with details");
                     return models;
                 }
-                else
-                {
-                    Logger.Log($"ASR: Current provider is not Soniox");
-                    return new List<Setting.SonioxModelInfo>();
-                }
+                Logger.Log("ASR: Current provider is not Soniox");
             }
             catch (Exception ex)
             {
                 Logger.Log($"ASR: Error fetching Soniox models: {ex.Message}");
-                return new List<Setting.SonioxModelInfo>();
             }
+            return new List<Setting.SonioxModelInfo>();
         }
 
-        /// <summary>
-        /// 实现 IASRService.TranscribeAsync - 将音频数据转录为文本
-        /// </summary>
         public async Task<string?> TranscribeAsync(byte[] audioData)
         {
             if (!IsEnabled || audioData is null || audioData.Length == 0)
-            {
                 return null;
-            }
 
             try
             {
@@ -349,15 +299,10 @@ namespace VPetLLM.Utils.Audio
             }
         }
 
-        /// <summary>
-        /// 实现 IASRService.TranscribeAsync - 将音频流转录为文本
-        /// </summary>
         public async Task<string?> TranscribeAsync(Stream audioStream)
         {
             if (!IsEnabled || audioStream is null)
-            {
                 return null;
-            }
 
             try
             {
@@ -373,85 +318,51 @@ namespace VPetLLM.Utils.Audio
             }
         }
 
-        /// <summary>
-        /// 实现 IASRService.StopRecordingAsync - 停止录音并返回转录结果
-        /// </summary>
         public async Task<string?> StopRecordingAsync()
         {
-            if (!_isRecording)
+            try
             {
-                Logger.Log("ASR: Not recording");
-                return null;
+                return await RequestStop().WaitAsync(TimeSpan.FromSeconds(60));
             }
-
-            var tcs = new TaskCompletionSource<string?>();
-
-            void OnTranscriptionCompleted(object? sender, string result)
+            catch (TimeoutException)
             {
-                TranscriptionCompleted -= OnTranscriptionCompleted;
-                TranscriptionError -= OnTranscriptionError;
-                tcs.TrySetResult(result);
-            }
-
-            void OnTranscriptionError(object? sender, Exception error)
-            {
-                TranscriptionCompleted -= OnTranscriptionCompleted;
-                TranscriptionError -= OnTranscriptionError;
-                tcs.TrySetResult(null);
-            }
-
-            TranscriptionCompleted += OnTranscriptionCompleted;
-            TranscriptionError += OnTranscriptionError;
-
-            StopRecording();
-
-            // 设置超时
-            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(60));
-            var completedTask = await Task.WhenAny(tcs.Task, timeoutTask);
-
-            if (completedTask == timeoutTask)
-            {
-                TranscriptionCompleted -= OnTranscriptionCompleted;
-                TranscriptionError -= OnTranscriptionError;
                 Logger.Log("ASR: StopRecordingAsync timed out");
                 return null;
             }
-
-            return await tcs.Task;
         }
 
-        /// <summary>
-        /// 实现 IASRService.CancelRecording - 取消录音
-        /// </summary>
-        public void CancelRecording()
-        {
-            if (!_isRecording)
-            {
-                return;
-            }
+        public void CancelRecording() => DiscardRecording(false);
 
+        public void Dispose() => DiscardRecording(true);
+
+        private void DiscardRecording(bool disposing)
+        {
+            Recording? recording;
+            lock (_recordingLock)
+            {
+                _disposed |= disposing;
+                recording = _recording;
+                _recording = null;
+            }
+            if (recording is null)
+                return;
+
+            DisposeRecording(recording);
+            recording.Result.TrySetResult(null);
+            if (!disposing && !recording.StopRequested)
+                RecordingStopped?.Invoke(this, EventArgs.Empty);
+        }
+
+        private static void DisposeRecording(Recording recording)
+        {
             try
             {
-                Logger.Log("ASR: Cancelling recording...");
-                _isRecording = false;
-
-                // 直接清理，不触发处理
-                _waveIn?.StopRecording();
-                CleanupRecording();
-
-                RecordingStopped?.Invoke(this, EventArgs.Empty);
-                Logger.Log("ASR: Recording cancelled");
+                recording.Dispose();
             }
             catch (Exception ex)
             {
-                Logger.Log($"ASR: Error cancelling recording: {ex.Message}");
-                CleanupRecording();
+                Logger.Log($"ASR: Error during cleanup: {ex.Message}");
             }
-        }
-
-        public void Dispose()
-        {
-            CleanupRecording();
         }
     }
 }

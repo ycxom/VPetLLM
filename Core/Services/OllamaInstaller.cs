@@ -17,7 +17,8 @@ namespace VPetLLM.Core.Services
         Setup,
         NotInstalled,
         ServerStart,
-        Api
+        Api,
+        ManualSetup
     }
 
     /// <summary>可以告诉用户怎么办的失败。界面按 <see cref="Failure"/> 选文案。</summary>
@@ -43,7 +44,7 @@ namespace VPetLLM.Core.Services
 
     public sealed record OllamaInstallation(string Directory, string? Version)
     {
-        public string ServerPath => Path.Combine(Directory, "ollama.exe");
+        public string ServerPath => Path.Combine(Directory, OperatingSystem.IsWindows() ? "ollama.exe" : "ollama");
     }
 
     /// <summary>
@@ -136,9 +137,18 @@ namespace VPetLLM.Core.Services
 
         public long MinWindowBytes { get; init; } = 3 * 1024 * 1024;
 
-        /// <summary>安装程序写下的卸载信息最准，其次默认位置，最后是 PATH（手动解压版）。</summary>
+        public static bool SupportsAutomaticSetup => OperatingSystem.IsWindows();
+
+        public static string SetupInstructionsUrl => OperatingSystem.IsMacOS()
+            ? "https://docs.ollama.com/macos"
+            : "https://docs.ollama.com/linux";
+
+        /// <summary>Windows 优先用安装信息。Linux 和 macOS 先找 PATH，再查常见安装位置。</summary>
         public virtual OllamaInstallation? Detect()
         {
+            if (!OperatingSystem.IsWindows())
+                return DetectUnix();
+
             foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
             {
                 using var key = hive.OpenSubKey(UninstallKey);
@@ -149,12 +159,46 @@ namespace VPetLLM.Core.Services
             }
 
             var candidates = new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama") }
-                .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
             return candidates
                 .Where(directory => File.Exists(Path.Combine(directory, "ollama.exe")))
                 .Select(directory => new OllamaInstallation(directory.TrimEnd('\\'), null))
                 .FirstOrDefault();
+        }
+
+        private static OllamaInstallation? DetectUnix()
+        {
+            if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return null;
+
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var usualDirectories = OperatingSystem.IsMacOS()
+                ? new[] { "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/Applications/Ollama.app/Contents/Resources",
+                    Path.Combine(home, "Applications", "Ollama.app", "Contents", "Resources") }
+                : new[] { "/usr/local/bin", "/usr/bin", Path.Combine(home, ".local", "bin") };
+            var candidates = (Environment.GetEnvironmentVariable("PATH") ?? "")
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Concat(usualDirectories)
+                .Where(Path.IsPathFullyQualified)
+                .Distinct(StringComparer.Ordinal);
+
+            const UnixFileMode executable = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            foreach (var directory in candidates)
+            {
+                var installation = new OllamaInstallation(directory, null);
+                if (!File.Exists(installation.ServerPath)) continue;
+
+                try
+                {
+                    if ((File.GetUnixFileMode(installation.ServerPath) & executable) != 0)
+                        return installation;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Logger.Log($"检查 Ollama 可执行文件失败: {ex.Message}");
+                }
+            }
+            return null;
         }
 
         /// <summary>
@@ -163,11 +207,10 @@ namespace VPetLLM.Core.Services
         /// </summary>
         public virtual async Task<string?> GetLatestVersionAsync(CancellationToken token)
         {
-            var direct = new[]
-            {
-                "https://ollama.com/api/update?os=windows&arch=amd64&version=0.0.0&ts=1",
-                "https://api.github.com/repos/ollama/ollama/releases/latest"
-            };
+            const string latestReleaseApi = "https://api.github.com/repos/ollama/ollama/releases/latest";
+            var direct = OperatingSystem.IsWindows()
+                ? new[] { "https://ollama.com/api/update?os=windows&arch=amd64&version=0.0.0&ts=1", latestReleaseApi }
+                : new[] { latestReleaseApi };
             var sources = new List<DownloadRoute>();
             if (DownloadProxy is { } proxy)
                 sources.AddRange(direct.Select(url => new DownloadRoute(url, () => _proxyHandler(proxy))));
@@ -237,6 +280,9 @@ namespace VPetLLM.Core.Services
         /// </summary>
         public virtual async Task<string> DownloadAsync(string version, IProgress<OllamaTaskProgress>? progress, CancellationToken token)
         {
+            if (!OperatingSystem.IsWindows())
+                throw new OllamaOperationException(OllamaFailure.ManualSetup, SetupInstructionsUrl);
+
             // 版本号来自网络，下面要拼进路径和地址
             if (!VersionText.IsMatch(version))
                 throw new OllamaOperationException(OllamaFailure.VersionLookup, version);
@@ -438,6 +484,9 @@ namespace VPetLLM.Core.Services
         /// </summary>
         public virtual async Task InstallAsync(string setupPath, IProgress<OllamaTaskProgress>? progress, CancellationToken token)
         {
+            if (!OperatingSystem.IsWindows())
+                throw new OllamaOperationException(OllamaFailure.ManualSetup, SetupInstructionsUrl);
+
             int exitCode;
             string? rejected;
             using (var guard = new FileStream(setupPath, FileMode.Open, FileAccess.Read, FileShare.Read))

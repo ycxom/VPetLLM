@@ -1,5 +1,3 @@
-using SystemWindows = System.Windows;
-
 namespace VPetLLM.Utils.UI
 {
     /// <summary>
@@ -71,7 +69,7 @@ namespace VPetLLM.Utils.UI
                 }
                 
                 // 原有的直接显示逻辑
-                await SystemWindows.Application.Current.Dispatcher.InvokeAsync(() =>
+                await VPetLLM.UiDispatcher.InvokeAsync(() =>
                 {
                     try
                     {
@@ -175,7 +173,7 @@ namespace VPetLLM.Utils.UI
                 
                 // 原有的直接显示逻辑
                 var result = false;
-                SystemWindows.Application.Current.Dispatcher.Invoke(() =>
+                VPetLLM.UiDispatcher.Invoke(() =>
                 {
                     try
                     {
@@ -225,7 +223,7 @@ namespace VPetLLM.Utils.UI
             {
                 // 确保在UI线程中执行MessageBarHelper操作
                 var result = false;
-                SystemWindows.Application.Current.Dispatcher.Invoke(() =>
+                VPetLLM.UiDispatcher.Invoke(() =>
                 {
                     try
                     {
@@ -275,7 +273,7 @@ namespace VPetLLM.Utils.UI
             {
                 // 确保在UI线程中执行MessageBarHelper操作
                 var result = false;
-                SystemWindows.Application.Current.Dispatcher.Invoke(() =>
+                VPetLLM.UiDispatcher.Invoke(() =>
                 {
                     try
                     {

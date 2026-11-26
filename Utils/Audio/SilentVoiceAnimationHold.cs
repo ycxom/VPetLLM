@@ -1,5 +1,9 @@
 using System.Text;
+#if VPET_AVALONIA
+using Avalonia.Threading;
+#else
 using System.Windows;
+#endif
 using VPetLLM.Core.Services;
 
 namespace VPetLLM.Utils.Audio
@@ -33,9 +37,19 @@ namespace VPetLLM.Utils.Audio
                 var path = EnsureSilentWav();
                 if (path is null) return false;
 
+#if VPET_AVALONIA
+                return Dispatcher.UIThread.Invoke(() =>
+                {
+                    if (main.VoicePlayer is null)
+                        return false;
+                    main.PlayVoice(path);
+                    return main.PlayingVoice;
+                });
+#else
                 var uri = new Uri(path);
                 Application.Current.Dispatcher.Invoke(() => main.PlayVoice(uri));
                 return true;
+#endif
             }
             catch (Exception ex)
             {
@@ -56,6 +70,9 @@ namespace VPetLLM.Utils.Audio
 
             try
             {
+#if VPET_AVALONIA
+                Dispatcher.UIThread.Invoke(main.StopVoice);
+#else
                 Application.Current.Dispatcher.Invoke(() =>
                 {
                     if (VPetHostAdapter.GetVoicePlayer(mainWindow) is global::System.Windows.Controls.MediaElement voicePlayer)
@@ -65,6 +82,7 @@ namespace VPetLLM.Utils.Audio
                     }
                     main.PlayingVoice = false;
                 });
+#endif
             }
             catch (Exception ex)
             {

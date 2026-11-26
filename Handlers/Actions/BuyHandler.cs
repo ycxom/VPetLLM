@@ -203,7 +203,7 @@ namespace VPetLLM.Handlers.Actions
             {
                 Logger.Log($"BuyHandler: 开始播放购买动画 - 物品: {food.Name}, 类型: {itemType}");
 
-                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                await mainWindow.Dispatcher.InvokeAsync(() =>
                 {
                     try
                     {

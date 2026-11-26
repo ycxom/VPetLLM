@@ -1,7 +1,22 @@
-﻿using System.Reflection;
+using System.Reflection;
+#if VPET_AVALONIA
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Layout;
+using Avalonia.Threading;
+using VPet_Simulator.MutiPlatform;
+#else
 using System.Windows;
 using System.Windows.Controls;
+#endif
 using VPet_Simulator.Windows.Interface;
+#if VPET_UNIFIED_WPF || VPET_AVALONIA
+using VPet_Simulator.Unified.Interface;
+using PluginBase = VPet_Simulator.Unified.Interface.UnifiedPlugin;
+#else
+using PluginBase = VPet_Simulator.Windows.Interface.MainPlugin;
+#endif
 using VPetLLM.Handlers.Animation;
 using VPetLLM.Infrastructure.Services.ApplicationServices;
 using VPetLLM.Services;
@@ -22,8 +37,23 @@ namespace VPetLLM
     /// VPetLLM 主插件类 - 重构版本（完整）
     /// 职责：核心协调和生命周期管理，具体功能委托给服务层
     /// </summary>
-    public partial class VPetLLM : MainPlugin
+    public partial class VPetLLM : PluginBase
     {
+#if VPET_AVALONIA
+        public MainWindow MW;
+        internal static Dispatcher UiDispatcher => Dispatcher.UIThread;
+#else
+#if VPET_UNIFIED_WPF
+        public IMainWindow MW;
+        internal MainPlugin LegacyTalkHost { get; }
+
+        private sealed class LegacyDiscoveryEntry(IMainWindow window) : MainPlugin(window)
+        {
+            public override string PluginName => "VPetLLM";
+        }
+#endif
+        internal static System.Windows.Threading.Dispatcher UiDispatcher => Application.Current.Dispatcher;
+#endif
         #region Static Instance
 
         public static VPetLLM? Instance { get; private set; }
@@ -209,8 +239,21 @@ namespace VPetLLM
 
         #region Constructor
 
+#if VPET_UNIFIED_WPF || VPET_AVALONIA
+        public VPetLLM(IPetHost host) : base(host)
+        {
+#if VPET_AVALONIA
+            var mainwin = host.GetService<MainWindow>()
+                ?? throw new InvalidOperationException("The Avalonia host did not provide MainWindow.");
+#else
+            var mainwin = host.GetService<IMainWindow>()
+                ?? throw new InvalidOperationException("The WPF host did not provide IMainWindow.");
+#endif
+            MW = mainwin;
+#else
         public VPetLLM(IMainWindow mainwin) : base(mainwin)
         {
+#endif
             Instance = this;
 
             // 下面 LoadPlugins 会启动子插件，它们可能立刻就回灌消息；在 LoadPlugin 之前一律先排队
@@ -283,6 +326,11 @@ namespace VPetLLM
             // 初始化 LLM 入口点
             InitializeLLMEntry();
 
+#if VPET_UNIFIED_WPF
+            // Legacy mods such as VPetTTS discover VPetLLM and its mpv directory through MW.Plugins.
+            LegacyTalkHost = new LegacyDiscoveryEntry(mainwin);
+            mainwin.Plugins.Add(LegacyTalkHost);
+#endif
             Logger.Log("VPetLLM plugin constructor finished.");
         }
 
@@ -482,7 +530,7 @@ namespace VPetLLM
             if (Settings.AiName == aiName && Settings.UserName == userName)
                 return;
 
-            Application.Current.Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 Settings.AiName = aiName;
                 Settings.UserName = userName;
@@ -571,9 +619,7 @@ namespace VPetLLM
                 var mpvPath = Settings.MediaPlayback?.MpvPath;
                 if (string.IsNullOrWhiteSpace(mpvPath))
                 {
-                    var dllPath = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-                    var mpvDir = Path.Combine(dllPath ?? "", "mpv");
-                    mpvPath = Path.Combine(mpvDir, "mpv.exe");
+                    mpvPath = MpvPlayer.GetDefaultExecutablePath();
                 }
 
                 var mediaConfig = new Infrastructure.Services.ApplicationServices.MediaPlaybackConfiguration
@@ -708,7 +754,7 @@ namespace VPetLLM
                 SubscribeToEvents();
 
                 // 初始化UI组件
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     Logger.Log("Dispatcher.Invoke started.");
 
@@ -724,7 +770,9 @@ namespace VPetLLM
                     var menuItem = new MenuItem()
                     {
                         Header = "VPetLLM",
+#if !VPET_AVALONIA
                         HorizontalContentAlignment = HorizontalAlignment.Center,
+#endif
                     };
                     menuItem.Click += (s, e) => this.Setting();
                     MW.Main.ToolBar.MenuMODConfig.Items.Add(menuItem);
@@ -890,10 +938,12 @@ namespace VPetLLM
                     }
 
                     // 通知设置窗口更新UI
-                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        SettingWindow?.RefreshTTSPluginStatus(hasEnabledPlugin, result.EnabledPluginNames);
-                    }), System.Windows.Threading.DispatcherPriority.Background);
+                    void RefreshStatus() => SettingWindow?.RefreshTTSPluginStatus(hasEnabledPlugin, result.EnabledPluginNames);
+#if VPET_AVALONIA
+                    UiDispatcher.Post(RefreshStatus, DispatcherPriority.Background);
+#else
+                    UiDispatcher.BeginInvoke(new Action(RefreshStatus), System.Windows.Threading.DispatcherPriority.Background);
+#endif
                 }
 
                 return hasEnabledPlugin;
@@ -1204,7 +1254,7 @@ namespace VPetLLM
 
         public override void Setting()
         {
-            Application.Current.Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 // 三个窗口互斥：完整窗口按控件整体写回设置，同时开着时别处的修改会被旧控件值盖掉
                 if (OnboardingWindow is not null)
@@ -1455,10 +1505,13 @@ namespace VPetLLM
             var self = typeof(VPetLLM).Assembly;
 
             // 必须先快照：Close() 会把窗口从 app.Windows 里摘掉，边遍历边改会漏
-            var mine = app.Dispatcher.Invoke(() =>
-                app.Windows.OfType<System.Windows.Window>()
-                   .Where(w => w.GetType().Assembly == self)
-                   .ToArray());
+#if VPET_AVALONIA
+            if (app.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
+            var windows = desktop.Windows;
+#else
+            var windows = app.Windows.OfType<Window>();
+#endif
+            var mine = UiDispatcher.Invoke(() => windows.Where(w => w.GetType().Assembly == self).ToArray());
 
             if (mine.Length > 0)
             {
@@ -1475,7 +1528,7 @@ namespace VPetLLM
             SettingWindow = null;
         }
 
-        private void CloseWindowSafely(System.Windows.Window? window, string name)
+        private void CloseWindowSafely(Window? window, string name)
         {
             if (window is null)
                 return;
@@ -1483,7 +1536,11 @@ namespace VPetLLM
             try
             {
                 // 已经关闭的窗口再 Close() 是无害的空操作，但窗口可能属于别的线程
+#if VPET_AVALONIA
+                UiDispatcher.Invoke(window.Close);
+#else
                 window.Dispatcher.Invoke(window.Close);
+#endif
             }
             catch (Exception ex)
             {
@@ -1543,7 +1600,7 @@ namespace VPetLLM
 
                 if (processingMode == Configuration.ScreenshotProcessingMode.NativeMultimodal)
                 {
-                    Application.Current.Dispatcher.Invoke(() =>
+                    UiDispatcher.Invoke(() =>
                     {
                         ShowScreenshotEditor(e.ImageData);
                     });
@@ -1557,7 +1614,7 @@ namespace VPetLLM
                     // AutoSend 打开时才跳过编辑器，由 ScreenshotService.ProcessScreenshot 直接识别并发送。
                     if (!Settings.Screenshot.AutoSend)
                     {
-                        Application.Current.Dispatcher.Invoke(() =>
+                        UiDispatcher.Invoke(() =>
                         {
                             ShowScreenshotEditorForPreprocessing(e.ImageData);
                         });
@@ -1645,7 +1702,7 @@ namespace VPetLLM
                         {
                             Logger.Log($"Processing {args.Images.Count} screenshot(s) with preprocessing");
 
-                            Application.Current.Dispatcher.Invoke(() =>
+                            UiDispatcher.Invoke(() =>
                             {
                                 TalkBox?.DisplayThink();
                                 TalkBox?.StartThinkingAnimation();
@@ -1658,7 +1715,7 @@ namespace VPetLLM
                             }
                             else
                             {
-                                Application.Current.Dispatcher.Invoke(() =>
+                                UiDispatcher.Invoke(() =>
                                 {
                                     TalkBox?.StopThinkingAnimationWithoutHide();
                                 });
@@ -1684,7 +1741,7 @@ namespace VPetLLM
                     catch (Exception ex)
                     {
                         Logger.Log($"Error processing screenshot: {ex.Message}");
-                        Application.Current.Dispatcher.Invoke(() =>
+                        UiDispatcher.Invoke(() =>
                         {
                             TalkBox?.StopThinkingAnimationWithoutHide();
                         });
@@ -1712,7 +1769,7 @@ namespace VPetLLM
                 {
                     Logger.Log($"Preprocessing completed, provider: {e.UsedProvider}");
 
-                    Application.Current.Dispatcher.Invoke(async () =>
+                    UiDispatcher.Invoke(async () =>
                     {
                         try
                         {
@@ -1733,7 +1790,7 @@ namespace VPetLLM
                 else
                 {
                     Logger.Log($"Preprocessing failed: {e.ErrorMessage}");
-                    Application.Current.Dispatcher.Invoke(() =>
+                    UiDispatcher.Invoke(() =>
                     {
                         TalkBox?.StopThinkingAnimationWithoutHide();
                     });
@@ -1742,7 +1799,7 @@ namespace VPetLLM
             catch (Exception ex)
             {
                 Logger.Log($"Error handling preprocessing: {ex.Message}");
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     TalkBox?.StopThinkingAnimationWithoutHide();
                 });
@@ -1755,7 +1812,7 @@ namespace VPetLLM
             {
                 Logger.Log($"OCR completed, length: {text.Length}");
 
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     if (!string.IsNullOrWhiteSpace(text))
                     {
@@ -1849,7 +1906,7 @@ namespace VPetLLM
                 }
 
                 Logger.Log($"Reached {MAX_CONSECUTIVE_FAILURES} consecutive failures, triggering diagnostic...");
-                Application.Current.Dispatcher.InvokeAsync(async () =>
+                UiDispatcher.InvokeAsync(async () =>
                 {
                     await RunDiagnosticAsync();
                     lock (_failureCountLock)
@@ -1876,7 +1933,7 @@ namespace VPetLLM
 
                 var report = diagService.FormatDiagnosticReport(result);
 
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     var title = LanguageHelper.Get("Diagnostic.UiWindowTitle", lang, "运行诊断结果");
                     UI.Windows.winDiagnosticReport? diagWindow = null;
@@ -1922,7 +1979,11 @@ namespace VPetLLM
                         {
                             OpenSettingWindow();
                         });
+#if VPET_AVALONIA
+                    _ = diagWindow.ShowDialog(MW);
+#else
                     diagWindow.ShowDialog();
+#endif
                 });
             }
             catch (Exception ex)
@@ -1991,7 +2052,7 @@ namespace VPetLLM
                 await Task.Delay(TimeSpan.FromSeconds(2));
 
                 var closed = new TaskCompletionSource();
-                await Application.Current.Dispatcher.InvokeAsync(() =>
+                await UiDispatcher.InvokeAsync(() =>
                 {
                     // 这两秒里用户已经自己打开了设置，就不再打断
                     if (SettingWindow is not null || SimpleSettingWindow is not null)
@@ -2036,7 +2097,11 @@ namespace VPetLLM
                 .Replace("{Latest}", result.LatestVersion.DisplayText)
                 .Replace("{Current}", result.CurrentVersion.DisplayText);
 
+#if VPET_AVALONIA
+            var dispatcher = UiDispatcher;
+#else
             var dispatcher = Application.Current?.Dispatcher;
+#endif
             if (dispatcher is null)
             {
                 // 正常走不到：启动检查是在插件初始化的 Dispatcher 块之后才起的。
@@ -2047,7 +2112,9 @@ namespace VPetLLM
 
             try
             {
-                // NoticeBox 是 WPF 控件，必须回 UI 线程；这里是后台任务，得自己派发
+#if VPET_AVALONIA
+                dispatcher.Invoke(() => Host.Pet.LabelDisplayShow($"{title}\n{message}", UpdateNoticeDurationMs));
+#else
                 dispatcher.Invoke(() =>
                     Panuon.WPF.UI.NoticeBox.Show(
                         message,
@@ -2055,6 +2122,7 @@ namespace VPetLLM
                         Panuon.WPF.UI.MessageBoxIcon.Info,
                         true,
                         UpdateNoticeDurationMs));
+#endif
 
                 Logger.Log($"VersionCheck: 已提示新版本 {result.LatestVersion.DisplayText}");
             }
@@ -2122,7 +2190,7 @@ namespace VPetLLM
                 Logger.Log($"StartupProxyOptimization: 发现 {recommendations.Count} 项代理相关建议，弹窗等待用户确认。");
 
                 // 4) 弹窗确认后应用
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                 {
                     var title = LanguageHelper.Get("Diagnostic.UiProxyWindowTitle", lang, "代理自动优化建议");
                     var status = lang.StartsWith("zh")
@@ -2167,7 +2235,11 @@ namespace VPetLLM
                             }
                         });
                     };
+#if VPET_AVALONIA
+                    _ = diagWindow.ShowDialog(MW);
+#else
                     diagWindow.ShowDialog();
+#endif
                 });
             }
             catch (Exception ex)
@@ -2224,13 +2296,13 @@ namespace VPetLLM
                 var statusMsg = lang.StartsWith("zh")
                     ? $"正在测试 {cr.ChannelType}: {cr.ChannelName}..."
                     : $"Testing {cr.ChannelType}: {cr.ChannelName}...";
-                Application.Current.Dispatcher.Invoke(() =>
+                UiDispatcher.Invoke(() =>
                     diagWindow.ShowProgress(statusMsg));
             });
 
             var finalReport = diagService.FormatDiagnosticReport(result);
 
-            Application.Current.Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 diagWindow.HideProgress();
                 diagWindow.UpdateTitle(
@@ -2263,7 +2335,7 @@ namespace VPetLLM
 
         public void OpenSettingWindow()
         {
-            Application.Current.Dispatcher.Invoke(() =>
+            UiDispatcher.Invoke(() =>
             {
                 if (OnboardingWindow is not null)
                 {
@@ -2309,7 +2381,7 @@ namespace VPetLLM
                 Logger.Log($"New TalkBox should use ChatCore: {ChatCore?.GetType().Name}");
             }
 
-            var dispatcher = Application.Current.Dispatcher;
+            var dispatcher = UiDispatcher;
             if (dispatcher.CheckAccess())
             {
                 SwapTalkBox();
@@ -2576,7 +2648,11 @@ namespace VPetLLM
         /// 拼系统提示词会走到这里，裸解引用当场 NRE，整条回灌被丢掉。
         /// 窗口只有一两秒，但实测撞得上。
         /// </summary>
+        #if VPET_AVALONIA
+        private VPet_Simulator.Core.MutiPlatform.Graph.GraphCore? AnimationGraph
+#else
         private VPet_Simulator.Core.GraphCore? AnimationGraph
+#endif
             => MW?.Main?.Core?.Graph;
 
         /// <summary>
