@@ -1,104 +1,134 @@
-<Window x:Class="VPetLLM.UI.Windows.winDiagnosticReport"
-        xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:CompileBindings="False"
-        Title="运行诊断"
-        Height="680" Width="780"
-        MinHeight="460" MinWidth="560"
-        MaxHeight="950"
-        WindowStartupLocation="CenterScreen"
-        Background="#F5F5F5"
-        RequestedThemeVariant="Light"
-        Topmost="True">
+<Window x:Class="VPetLLM.UI.Windows.winDiagnosticReport" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="运行诊断" Height="680" Width="780" MinHeight="460" MinWidth="560" MaxHeight="950" WindowStartupLocation="CenterScreen" Background="#F5F5F5" x:CompileBindings="False">
+    <Window.Resources>
+        <DataTemplate x:Key="ChannelCardTemplate">
+                <Border Padding="14,8" Classes="CardBorder">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="StatusDot" Classes="StatusIndicator" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <TextBlock x:Name="TxtChType" VerticalAlignment="Center" Classes="CardTitle" />
+                                <TextBlock x:Name="TxtChName" Margin="6,1,0,0" VerticalAlignment="Center" Classes="CardSubtitle" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal">
+                            <TextBlock x:Name="TxtChMetrics" Margin="0,0,12,0" Classes="CardSubtitle" />
+                            <TextBlock x:Name="TxtChModels" Classes="MetricValue" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </DataTemplate>
+    </Window.Resources>
     <Window.Styles>
-        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/CommonSettingsStyles.axaml"/>
-
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/ColorsStyles.axaml" />
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/CommonSettingsStyles.axaml" />
         <Style Selector="Border.CardBorder">
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="BorderBrush" Value="#E1DFDD"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="14,10"/>
-            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#E1DFDD" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="Margin" Value="0,0,0,8" />
         </Style>
-
         <Style Selector="TextBlock.CardTitle">
-            <Setter Property="FontSize" Value="14"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#323130"/>
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#323130" />
         </Style>
-
         <Style Selector="TextBlock.CardSubtitle">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="#605E5C"/>
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#605E5C" />
         </Style>
-
+        <Style Selector="TextBlock.MetricLabel">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="#8A8886" />
+        </Style>
+        <Style Selector="TextBlock.MetricValue">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#323130" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
         <Style Selector="TextBlock.SectionTitle">
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#0078D4"/>
-            <Setter Property="Margin" Value="0,6,0,8"/>
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#0078D4" />
+            <Setter Property="Margin" Value="0,6,0,8" />
         </Style>
-
+        <Style Selector="TextBlock.StatusOk">
+            <Setter Property="Foreground" Value="#107C10" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="TextBlock.StatusWarn">
+            <Setter Property="Foreground" Value="#FF8C00" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="TextBlock.StatusFail">
+            <Setter Property="Foreground" Value="#D13438" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
         <Style Selector="Border.StatusIndicator">
-            <Setter Property="Width" Value="10"/>
-            <Setter Property="Height" Value="10"/>
-            <Setter Property="CornerRadius" Value="5"/>
-            <Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Width" Value="10" />
+            <Setter Property="Height" Value="10" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
     </Window.Styles>
+    
 
     <Grid Margin="16">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- 标题栏 -->
         <Grid Grid.Row="0" Margin="0,0,0,6">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel>
-                <TextBlock x:Name="TxtTitle" Text="运行诊断"
-                           FontSize="18" FontWeight="Bold" Foreground="#323130"/>
-                <TextBlock x:Name="TxtStatus" Text=""
-                           FontSize="12" Foreground="#605E5C" Margin="0,2,0,0"/>
+                <TextBlock x:Name="TxtTitle" Text="运行诊断" FontSize="18" FontWeight="Bold" Foreground="#323130" />
+                <TextBlock x:Name="TxtStatus" Text="" FontSize="12" Foreground="#605E5C" Margin="0,2,0,0" />
             </StackPanel>
-            <Border x:Name="BorderOverall"
-                    Grid.Column="1"
-                    CornerRadius="12" Padding="10,4"
-                    VerticalAlignment="Top">
-                <TextBlock x:Name="TxtOverallStatus"
-                           FontSize="13" FontWeight="Bold"/>
+            <Border x:Name="BorderOverall" Grid.Column="1" CornerRadius="12" Padding="10,4" VerticalAlignment="Top">
+                <TextBlock x:Name="TxtOverallStatus" FontSize="13" FontWeight="Bold" />
             </Border>
         </Grid>
 
-        <Border Grid.Row="1" Height="1" Background="#E1DFDD" Margin="0,4"/>
+        <Border Grid.Row="1" Height="1" Background="#E1DFDD" Margin="0,4" />
 
         <!-- 可视化内容区域 -->
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"
-                      Margin="0,8,0,0">
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
             <StackPanel x:Name="PanelCards">
                 <!-- 网络卡片 -->
                 <Border x:Name="CardNetwork" Classes="CardBorder">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Border x:Name="DotNetwork" Classes="StatusIndicator"/>
-                            <TextBlock x:Name="TxtSectionNetwork" Text="网络连通性" Classes="CardTitle"/>
+                            <Border x:Name="DotNetwork" Classes="StatusIndicator" />
+                            <TextBlock x:Name="TxtSectionNetwork" Text="网络连通性" Classes="CardTitle" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Margin="4,0,0,0">
-                            <TextBlock x:Name="TxtNetworkPing" Classes="CardSubtitle" Margin="0,0,0,2"/>
-                            <TextBlock x:Name="TxtNetworkHttp" Classes="CardSubtitle"/>
+                            <TextBlock x:Name="TxtNetworkPing" Margin="0,0,0,2" Classes="CardSubtitle" />
+                            <TextBlock x:Name="TxtNetworkHttp" Classes="CardSubtitle" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -107,71 +137,51 @@
                 <Border x:Name="CardProxy" Classes="CardBorder">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Border x:Name="DotProxy" Classes="StatusIndicator"/>
-                            <TextBlock x:Name="TxtSectionProxy" Text="代理连接" Classes="CardTitle"/>
+                            <Border x:Name="DotProxy" Classes="StatusIndicator" />
+                            <TextBlock x:Name="TxtSectionProxy" Text="代理连接" Classes="CardTitle" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Margin="4,0,0,0">
-                            <TextBlock x:Name="TxtProxyStatus" Classes="CardSubtitle"/>
+                            <TextBlock x:Name="TxtProxyStatus" Classes="CardSubtitle" />
                         </StackPanel>
                     </Grid>
                 </Border>
 
                 <!-- 渠道区标题 -->
-                <TextBlock x:Name="TxtChannelSection" Text="API 渠道" Classes="SectionTitle"/>
+                <TextBlock x:Name="TxtChannelSection" Text="API 渠道" Classes="SectionTitle" />
 
                 <!-- 渠道卡片容器 -->
                 <ItemsControl x:Name="ItemsChannels">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Background="White" BorderBrush="#E1DFDD" BorderThickness="1"
-                                    CornerRadius="6" Padding="12,8" Margin="0,0,0,6">
+                            <Border Background="White" BorderBrush="#E1DFDD" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,6">
                                 <Grid>
                                     <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,4">
-                                        <Border Width="10" Height="10" CornerRadius="5"
-                                                VerticalAlignment="Center" Margin="0,0,8,0"
-                                                Background="{Binding StatusColor}"/>
-                                        <TextBlock FontSize="14" FontWeight="SemiBold" Foreground="#323130"
-                                                   Text="{Binding ChannelType}"/>
-                                        <TextBlock FontSize="12" Foreground="#605E5C"
-                                                   Margin="6,1,0,0"
-                                                   Text="{Binding ChannelName}"/>
+                                        <Border Width="10" Height="10" CornerRadius="5" VerticalAlignment="Center" Margin="0,0,8,0" Background="{Binding StatusColor}" />
+                                        <TextBlock FontSize="14" FontWeight="SemiBold" Foreground="#323130" Text="{Binding ChannelType}" />
+                                        <TextBlock FontSize="12" Foreground="#605E5C" Margin="6,1,0,0" Text="{Binding ChannelName}" />
                                     </StackPanel>
                                     <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="4,0,0,2">
-                                        <TextBlock FontSize="11" Foreground="#8A8886" Text="{Binding AddressLabel}"/>
-                                        <TextBlock FontSize="11" Foreground="#605E5C"
-                                                   Text="{Binding ApiUrl}" TextTrimming="CharacterEllipsis"
-                                                   MaxWidth="400"/>
+                                        <TextBlock FontSize="11" Foreground="#8A8886" Text="{Binding AddressLabel}" />
+                                        <TextBlock FontSize="11" Foreground="#605E5C" Text="{Binding ApiUrl}" TextTrimming="CharacterEllipsis" MaxWidth="400" />
                                     </StackPanel>
                                     <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="4,0,0,0">
-                                        <TextBlock FontSize="11" Foreground="#8A8886" Text="{Binding DirectLabel}"/>
-                                        <TextBlock FontSize="11" Foreground="#107C10"
-                                                   Text="{Binding DirectStatus}" Margin="0,0,12,0"
-                                                   IsVisible="{Binding HasDirectTest}"/>
-                                        <TextBlock FontSize="11" Foreground="#D13438"
-                                                   Text="{Binding DirectStatus}" Margin="0,0,12,0"
-                                                   IsVisible="{Binding HasDirectFail}"/>
-                                        <TextBlock FontSize="11" Foreground="#8A8886" Text="{Binding ProxyLabel}"/>
-                                        <TextBlock FontSize="11" Foreground="#107C10"
-                                                   Text="{Binding ProxyStatus}" Margin="0,0,12,0"
-                                                   IsVisible="{Binding HasProxyTest}"/>
-                                        <TextBlock FontSize="11" Foreground="#D13438"
-                                                   Text="{Binding ProxyStatus}" Margin="0,0,12,0"
-                                                   IsVisible="{Binding HasProxyFail}"/>
-                                        <TextBlock FontSize="11" Foreground="#0078D4" FontWeight="SemiBold"
-                                                   Text="{Binding ModelCount}" Margin="0,0,12,0"
-                                                   IsVisible="{Binding HasModels}"/>
-                                        <TextBlock FontSize="11" Foreground="#FF8C00"
-                                                   Text="{Binding LLMStatus}" Margin="0,0,12,0"
-                                                   IsVisible="{Binding HasLLMResult}"/>
+                                        <TextBlock FontSize="11" Foreground="#8A8886" Text="{Binding DirectLabel}" />
+                                        <TextBlock FontSize="11" Foreground="#107C10" Text="{Binding DirectStatus}" Margin="0,0,12,0" IsVisible="{Binding HasDirectTest}" />
+                                        <TextBlock FontSize="11" Foreground="#D13438" Text="{Binding DirectStatus}" Margin="0,0,12,0" IsVisible="{Binding HasDirectFail}" />
+                                        <TextBlock FontSize="11" Foreground="#8A8886" Text="{Binding ProxyLabel}" />
+                                        <TextBlock FontSize="11" Foreground="#107C10" Text="{Binding ProxyStatus}" Margin="0,0,12,0" IsVisible="{Binding HasProxyTest}" />
+                                        <TextBlock FontSize="11" Foreground="#D13438" Text="{Binding ProxyStatus}" Margin="0,0,12,0" IsVisible="{Binding HasProxyFail}" />
+                                        <TextBlock FontSize="11" Foreground="#0078D4" FontWeight="SemiBold" Text="{Binding ModelCount}" Margin="0,0,12,0" IsVisible="{Binding HasModels}" />
+                                        <TextBlock FontSize="11" Foreground="#FF8C00" Text="{Binding LLMStatus}" Margin="0,0,12,0" IsVisible="{Binding HasLLMResult}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -183,20 +193,20 @@
                 <Border x:Name="CardStore" Classes="CardBorder">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Border x:Name="DotStore" Classes="StatusIndicator"/>
-                            <TextBlock x:Name="TxtSectionPluginStore" Text="插件商店" Classes="CardTitle"/>
+                            <Border x:Name="DotStore" Classes="StatusIndicator" />
+                            <TextBlock x:Name="TxtSectionPluginStore" Text="插件商店" Classes="CardTitle" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Margin="4,0,0,0">
-                            <TextBlock x:Name="TxtStoreUrl" Classes="CardSubtitle" Margin="0,0,0,2"/>
+                            <TextBlock x:Name="TxtStoreUrl" Margin="0,0,0,2" Classes="CardSubtitle" />
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="TxtStoreDirect" Classes="CardSubtitle" Margin="0,0,16,0"/>
-                                <TextBlock x:Name="TxtStoreProxy" Classes="CardSubtitle" Margin="0,0,16,0"/>
+                                <TextBlock x:Name="TxtStoreDirect" Margin="0,0,16,0" Classes="CardSubtitle" />
+                                <TextBlock x:Name="TxtStoreProxy" Margin="0,0,16,0" Classes="CardSubtitle" />
                             </StackPanel>
-                            <TextBlock x:Name="TxtStoreRec" FontSize="11" Foreground="#0078D4" Margin="0,2,0,0"/>
+                            <TextBlock x:Name="TxtStoreRec" FontSize="11" Foreground="#0078D4" Margin="0,2,0,0" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -205,185 +215,105 @@
                 <Border x:Name="CardTTS" Classes="CardBorder">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                            <Border x:Name="DotTTS" Classes="StatusIndicator"/>
-                            <TextBlock x:Name="TxtSectionTTS" Text="语音合成 (TTS)" Classes="CardTitle"/>
+                            <Border x:Name="DotTTS" Classes="StatusIndicator" />
+                            <TextBlock x:Name="TxtSectionTTS" Text="语音合成 (TTS)" Classes="CardTitle" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Margin="4,0,0,0">
-                            <TextBlock x:Name="TxtTTSMain" Classes="CardSubtitle" Margin="0,0,0,2"/>
-                            <TextBlock x:Name="TxtTTSEndpoint" Classes="CardSubtitle" Margin="0,0,0,2"/>
+                            <TextBlock x:Name="TxtTTSMain" Margin="0,0,0,2" Classes="CardSubtitle" />
+                            <TextBlock x:Name="TxtTTSEndpoint" Margin="0,0,0,2" Classes="CardSubtitle" />
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="TxtTTSDirect" Classes="CardSubtitle" Margin="0,0,16,0"/>
-                                <TextBlock x:Name="TxtTTSProxy" Classes="CardSubtitle"/>
+                                <TextBlock x:Name="TxtTTSDirect" Margin="0,0,16,0" Classes="CardSubtitle" />
+                                <TextBlock x:Name="TxtTTSProxy" Classes="CardSubtitle" />
                             </StackPanel>
                         </StackPanel>
                     </Grid>
                 </Border>
 
                 <!-- 推荐设置区域 -->
-                <Border x:Name="PanelRecommendations"
-                        Background="White" BorderBrush="#E1DFDD"
-                        BorderThickness="1" CornerRadius="6" Margin="0,0,0,8"
-                        IsVisible="False">
+                <Border x:Name="PanelRecommendations" Background="White" BorderBrush="#E1DFDD" BorderThickness="1" CornerRadius="6" Margin="0,0,0,8" IsVisible="False">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="14,12,14,2">
-                            <Border Width="10" Height="10" CornerRadius="5"
-                                    VerticalAlignment="Center" Margin="0,0,8,0"
-                                    Background="#0078D4"/>
-                            <TextBlock x:Name="TxtRecSectionTitle" Text="推荐设置调整"
-                                       FontSize="14" FontWeight="SemiBold" Foreground="#0078D4"/>
-                            <TextBlock x:Name="TxtRecCount" FontSize="12"
-                                       Foreground="#605E5C" VerticalAlignment="Center" Margin="8,2,0,0"/>
+                            <Border Width="10" Height="10" CornerRadius="5" VerticalAlignment="Center" Margin="0,0,8,0" Background="#0078D4" />
+                            <TextBlock x:Name="TxtRecSectionTitle" Text="推荐设置调整" FontSize="14" FontWeight="SemiBold" Foreground="#0078D4" />
+                            <TextBlock x:Name="TxtRecCount" FontSize="12" Foreground="#605E5C" VerticalAlignment="Center" Margin="8,2,0,0" />
                         </StackPanel>
-                        <ItemsControl x:Name="ItemsRecommendations" Grid.Row="1"
-                                      Margin="8,4,8,6">
+                        <ItemsControl x:Name="ItemsRecommendations" Grid.Row="1" Margin="8,4,8,6">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="#FAFAFA" BorderBrush="#E8E8E8"
-                                            BorderThickness="1" CornerRadius="4"
-                                            Padding="12,10" Margin="0,0,0,6">
+                                    <Border Background="#FAFAFA" BorderBrush="#E8E8E8" BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,6">
                                         <Grid>
                                             <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
                                             <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
-                                                <Border Width="8" Height="8" CornerRadius="4"
-                                                        VerticalAlignment="Center" Margin="0,0,8,0"
-                                                        Background="{Binding CategoryColor}"/>
-                                                <TextBlock FontSize="13" FontWeight="SemiBold"
-                                                           Foreground="#323130"
-                                                           Text="{Binding DisplayName}"/>
+                                                <Border Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" Margin="0,0,8,0" Background="{Binding CategoryColor}" />
+                                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="#323130" Text="{Binding DisplayName}" />
                                             </StackPanel>
                                             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="4,0,0,4">
-                                                <TextBlock FontSize="11" Foreground="#8A8886"
-                                                           Text="{Binding CurrentLabel}"/>
-                                                <TextBlock FontSize="11" Foreground="#D13438"
-                                                           FontWeight="SemiBold"
-                                                           Text="{Binding CurrentDisplay}"/>
-                                                <TextBlock FontSize="11" Foreground="#8A8886"
-                                                           Text="  →  "/>
-                                                <TextBlock FontSize="11" Foreground="#107C10"
-                                                           FontWeight="SemiBold"
-                                                           Text="{Binding RecommendedDisplay}"/>
+                                                <TextBlock FontSize="11" Foreground="#8A8886" Text="{Binding CurrentLabel}" />
+                                                <TextBlock FontSize="11" Foreground="#D13438" FontWeight="SemiBold" Text="{Binding CurrentDisplay}" />
+                                                <TextBlock FontSize="11" Foreground="#8A8886" Text="  →  " />
+                                                <TextBlock FontSize="11" Foreground="#107C10" FontWeight="SemiBold" Text="{Binding RecommendedDisplay}" />
                                             </StackPanel>
-                                            <TextBlock Grid.Row="2" FontSize="11"
-                                                       Foreground="#605E5C"
-                                                       Text="{Binding Reason}"
-                                                       Margin="4,0,0,0" TextWrapping="Wrap"/>
+                                            <TextBlock Grid.Row="2" FontSize="11" Foreground="#605E5C" Text="{Binding Reason}" Margin="4,0,0,0" TextWrapping="Wrap" />
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <StackPanel Grid.Row="2" Orientation="Horizontal"
-                                    HorizontalAlignment="Right" Margin="14,6,14,12">
-                            <Button x:Name="BtnRecIgnore" Content="忽略"
-                                    Classes="SecondaryButton"
-                                    Width="70" Margin="0,0,8,0"
-                                    Click="BtnRecIgnore_Click"/>
-                            <Button x:Name="BtnRecApplyAll" Content="全部应用"
-                                    Classes="PrimaryButton"
-                                    Width="90" Click="BtnRecApplyAll_Click"/>
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="14,6,14,12">
+                            <Button x:Name="BtnRecIgnore" Content="忽略" Width="70" Margin="0,0,8,0" Click="BtnRecIgnore_Click" Classes="SecondaryButton" />
+                            <Button x:Name="BtnRecApplyAll" Content="全部应用" Width="90" Click="BtnRecApplyAll_Click" Classes="PrimaryButton" />
                         </StackPanel>
                     </Grid>
                 </Border>
 
                 <!-- 详细文本区域 -->
-                <Border x:Name="CardDetails" Background="White" BorderBrush="#E1DFDD"
-                        BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,8,0,8">
+                <Border x:Name="CardDetails" Background="White" BorderBrush="#E1DFDD" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,8,0,8">
                     <Grid>
                         <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <ToggleButton x:Name="BtnToggleDetails" Grid.Row="0"
-                                      Content="▶ 查看详细文本报告"
-                                      FontSize="12" Foreground="#0078D4"
-                                      Background="Transparent" BorderThickness="0"
-                                      Cursor="Hand" HorizontalAlignment="Left"
-                                      Padding="0,4"
-                                      Click="BtnToggleDetails_Click"/>
-                        <TextBox x:Name="TxtDetailReport"
-                                 Grid.Row="1"
-                                 IsVisible="False"
-                                 Foreground="#323130"
-                                 Background="#F8F8F8"
-                                 FontFamily="Consolas"
-                                 FontSize="11.5"
-                                 IsReadOnly="True"
-                                  AcceptsReturn="True"
-                                 BorderBrush="#E1DFDD"
-                                 BorderThickness="1"
-                                 Padding="10,6"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                                 TextWrapping="NoWrap"
-                                 MaxHeight="300"/>
+                        <ToggleButton x:Name="BtnToggleDetails" Grid.Row="0" Content="▶ 查看详细文本报告" FontSize="12" Foreground="#0078D4" Background="Transparent" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Left" Padding="0,4" Click="BtnToggleDetails_Click" />
+                        <TextBox x:Name="TxtDetailReport" Grid.Row="1" Foreground="#323130" Background="#F8F8F8" FontFamily="Consolas" FontSize="11.5" IsReadOnly="True" BorderBrush="#E1DFDD" BorderThickness="1" Padding="10,6" TextWrapping="NoWrap" MaxHeight="300" IsVisible="False" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
                     </Grid>
                 </Border>
             </StackPanel>
         </ScrollViewer>
 
-        <Border Grid.Row="3" Height="1" Background="#E1DFDD" Margin="0,4"/>
+        <Border Grid.Row="3" Height="1" Background="#E1DFDD" Margin="0,4" />
 
         <!-- 确认面板（替代MessageBox） -->
-        <Border x:Name="BorderConfirm"
-                Grid.Row="3"
-                Background="#F8F8F8"
-                BorderBrush="#E1DFDD"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="14,4,14,10"
-                Margin="0,4,0,8"
-                IsVisible="False">
+        <Border x:Name="BorderConfirm" Grid.Row="3" Background="#F8F8F8" BorderBrush="#E1DFDD" BorderThickness="1" CornerRadius="6" Padding="14,4,14,10" Margin="0,4,0,8" IsVisible="False">
             <StackPanel>
-                <TextBlock x:Name="TxtConfirmTitle"
-                           FontSize="13" FontWeight="SemiBold"
-                           Foreground="#323130" Margin="0,4,0,2"/>
-                <TextBlock x:Name="TxtConfirmMessage"
-                           FontSize="13" Foreground="#605E5C"
-                           TextWrapping="Wrap" Margin="0,8,0,10"/>
+                <TextBlock x:Name="TxtConfirmTitle" FontSize="13" FontWeight="SemiBold" Foreground="#323130" Margin="0,4,0,2" />
+                <TextBlock x:Name="TxtConfirmMessage" FontSize="13" Foreground="#605E5C" TextWrapping="Wrap" Margin="0,8,0,10" />
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button x:Name="BtnConfirmNo" Content="否"
-                            Classes="SecondaryButton"
-                            Width="80" Margin="0,0,8,0"
-                            Click="BtnConfirmNo_Click" IsVisible="False"/>
-                    <Button x:Name="BtnConfirmYes" Content="是"
-                            Classes="PrimaryButton"
-                            Width="80" Click="BtnConfirmYes_Click" IsVisible="False"/>
-                    <Button x:Name="BtnConfirmOk" Content="确定"
-                            Classes="PrimaryButton"
-                            Width="80" Click="BtnConfirmOk_Click" IsVisible="False"/>
+                    <Button x:Name="BtnConfirmNo" Content="否" Width="80" Margin="0,0,8,0" Click="BtnConfirmNo_Click" IsVisible="False" Classes="SecondaryButton" />
+                    <Button x:Name="BtnConfirmYes" Content="是" Width="80" Click="BtnConfirmYes_Click" IsVisible="False" Classes="PrimaryButton" />
+                    <Button x:Name="BtnConfirmOk" Content="确定" Width="80" Click="BtnConfirmOk_Click" IsVisible="False" Classes="PrimaryButton" />
                 </StackPanel>
             </StackPanel>
         </Border>
 
         <!-- 底部操作按钮 -->
-        <StackPanel x:Name="PanelActions"
-                    Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right"
-                    Margin="0,8,0,0">
-            <Button x:Name="BtnTestLLM" Content="测试 LLM 响应"
-                    Classes="ModernButton" Margin="0,0,8,0"
-                    Click="BtnTestLLM_Click" IsVisible="False"/>
-            <Button x:Name="BtnApplyRecs" Content="应用推荐设置"
-                    Classes="PrimaryButton" Margin="0,0,8,0"
-                    Click="BtnApplyRecs_Click" IsVisible="False"/>
-            <Button x:Name="BtnOpenSettings" Content="打开设置"
-                    Classes="ModernButton" Margin="0,0,8,0"
-                    Click="BtnOpenSettings_Click"/>
-            <Button x:Name="BtnClose" Content="关闭"
-                    Classes="SecondaryButton"
-                    Click="BtnClose_Click"/>
+        <StackPanel x:Name="PanelActions" Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button x:Name="BtnTestLLM" Content="测试 LLM 响应" Margin="0,0,8,0" Click="BtnTestLLM_Click" IsVisible="False" Classes="ModernButton" />
+            <Button x:Name="BtnApplyRecs" Content="应用推荐设置" Margin="0,0,8,0" Click="BtnApplyRecs_Click" IsVisible="False" Classes="PrimaryButton" />
+            <Button x:Name="BtnOpenSettings" Content="打开设置" Margin="0,0,8,0" Click="BtnOpenSettings_Click" Classes="ModernButton" />
+            <Button x:Name="BtnClose" Content="关闭" Click="BtnClose_Click" Classes="SecondaryButton" />
         </StackPanel>
     </Grid>
 </Window>

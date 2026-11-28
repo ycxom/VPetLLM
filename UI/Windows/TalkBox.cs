@@ -961,23 +961,12 @@ namespace VPetLLM.UI.Windows
                     Logger.Log("统一流式处理: 启动独占会话（覆盖所有命令）");
                     exclusiveSessionId = await vpetTTSIntegration.StartExclusiveSessionAsync();
                     Logger.Log($"统一流式处理: 独占会话已启动，会话 ID: {exclusiveSessionId}");
-
-                    // 使用 VPetTTSIntegrationManager 提取所有 talk 文本进行批量预加载
-                    var talkTexts = vpetTTSIntegration.ExtractAllTalkTexts(completeMessage);
-                    if (talkTexts.Count > 0)
-                    {
-                        Logger.Log($"统一流式处理: 批量预加载 {talkTexts.Count} 个文本");
-                        var preloadCount = await vpetTTSIntegration.PreloadTextsAsync(talkTexts);
-                        Logger.Log($"统一流式处理: 批量预加载完成，成功: {preloadCount}/{talkTexts.Count}");
-                    }
                 }
 
-                // 预加载可能要跑好几秒，用户很可能就是在这期间按的中断。
-                // 这里不拦一下的话，下面会白建一个处理器再把整条消息喂进去让它逐字丢弃。
-                // 独占会话交给 finally 正常收尾。
+                // 每句语音随命令提交，避免预合成拖住整条回复。
                 if (InterruptManager.IsInterrupted)
                 {
-                    Logger.Log("统一流式处理: 预加载后发现已中断，不再处理本条消息");
+                    Logger.Log("统一流式处理: 已中断，不再处理本条消息");
                     return;
                 }
 

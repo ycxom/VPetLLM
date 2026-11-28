@@ -223,7 +223,7 @@
         </StackPanel>
 
         <TabControl x:Name="Tabs" Grid.Row="2" Style="{StaticResource ModernTabControl}"
-                    ItemContainerStyle="{StaticResource ModernTabItem}" SelectionChanged="Tabs_SelectionChanged">
+                    ItemContainerStyle="{StaticResource ModernTabItem}">
             <TabItem Header="{utils:Localize KeyPath=OllamaManager.TabDeploy, Default=部署}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" controls:SmoothWheelScroll.Enabled="True">
                     <StackPanel VerticalAlignment="Top">

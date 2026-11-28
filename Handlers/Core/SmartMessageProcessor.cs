@@ -287,8 +287,6 @@ namespace VPetLLM.Handlers.Core
         /// </summary>
         private async Task<string> TryStartOwnedExclusiveSessionAsync(string response)
         {
-            string sessionId = null;
-
             try
             {
                 var integration = EnsureVPetTTSIntegration();
@@ -306,29 +304,11 @@ namespace VPetLLM.Handlers.Core
                     return null;
                 }
 
-                sessionId = await integration.StartExclusiveSessionAsync();
-
-                // 先把音频合出来放进缓存，正式提交时就能立刻起播，
-                // 气泡也就不用干等一次网络往返
-                if (TTSCoordinationSettings.Instance.EnablePreload)
-                {
-                    var preloaded = await integration.PreloadTextsAsync(talkTexts);
-                    Logger.LogVerbose($"SmartMessageProcessor: 自建会话预加载完成 {preloaded}/{talkTexts.Count}");
-                }
-
-                return sessionId;
+                return await integration.StartExclusiveSessionAsync();
             }
             catch (Exception ex)
             {
                 Logger.Log($"SmartMessageProcessor: 自建独占会话失败，回退到非会话模式: {ex.Message}");
-
-                // 已经算进参与者了才失败（多半是预加载抛出来的）：必须把这一票还回去。
-                // 不还的话计数永远归不了零，会话再也关不掉 —— VPetTTS 的文本捕获会一直关着，
-                // 之后宿主自己触发的说话就彻底没有语音了。
-                if (!string.IsNullOrEmpty(sessionId))
-                {
-                    await EndOwnedExclusiveSessionAsync(sessionId);
-                }
 
                 return null;
             }
@@ -814,7 +794,12 @@ namespace VPetLLM.Handlers.Core
                         Logger.LogVerbose($"SmartMessageProcessor: 检测到VPetTTS插件，使用TTS序列化处理");
 
                         // 使用TTS请求序列化器确保按顺序处理
-                        var success = await _ttsSerializer.ProcessTTSRequestAsync(talkText, segment.Content);
+                        var cancellationToken = InterruptManager.Token;
+                        var success = await _ttsSerializer.ProcessTTSRequestAsync(talkText, segment.Content, cancellationToken);
+                        if (cancellationToken.IsCancellationRequested || InterruptManager.IsInterrupted)
+                        {
+                            return;
+                        }
 
                         if (success)
                         {

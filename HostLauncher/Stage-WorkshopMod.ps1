@@ -28,10 +28,15 @@ $managed = @(
 $windowsSqlite = @('win-x64', 'win-x86') | ForEach-Object { "runtimes/$_/native/e_sqlite3.dll" }
 $posixSqlite = @('linux-x64', 'linux-arm64', 'linux-musl-x64', 'linux-musl-arm64') | ForEach-Object { "runtimes/$_/native/libe_sqlite3.so" }
 $posixSqlite += @('osx-x64', 'osx-arm64') | ForEach-Object { "runtimes/$_/native/libe_sqlite3.dylib" }
-$secureCommunication = @('win-x64', 'win-x86') | ForEach-Object { "runtimes/$_/native/VPetLLM.SecureCommunication.dll" }
+$windowsSecureCommunication = @('win-x64', 'win-x86') | ForEach-Object { "runtimes/$_/native/VPetLLM.SecureCommunication.dll" }
+$posixSecureCommunication = @(
+    'runtimes/linux-x64/native/libVPetLLM.SecureCommunication.so',
+    'runtimes/osx-arm64/native/libVPetLLM.SecureCommunication.dylib',
+    'runtimes/THIRD-PARTY-NOTICES.txt'
+)
 $assets = 'info.lps', 'icon.png', 'lang'
-$wpfFiles = $managed + $windowsSqlite + $secureCommunication
-$avaloniaFiles = $managed + $windowsSqlite + $posixSqlite + $secureCommunication + @(
+$wpfFiles = $managed + $windowsSqlite + $windowsSecureCommunication
+$avaloniaFiles = $managed + $windowsSqlite + $posixSqlite + $windowsSecureCommunication + $posixSecureCommunication + @(
     'NAudio.Core.dll',
     'NAudio.WinMM.dll',
     'Microsoft.Win32.SystemEvents.dll',

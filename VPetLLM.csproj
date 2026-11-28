@@ -83,6 +83,9 @@
 	<ItemGroup>
 		<!-- 独立回归检查项目不参与插件程序集编译 -->
 		<Compile Remove="Tests\**\*.cs" />
+		<!-- UI 生成器（net10.0 控制台）是独立工具，不编进本体 -->
+		<Compile Remove="Tools\**\*.cs" />
+		<None Remove="Tools\**" />
 		<!-- 旧版游戏本体检测是独立的 net8 程序集，同样不编进本体 -->
 		<Compile Remove="RuntimeCheck\**;HostLauncher\**" />
 		<None Remove="RuntimeCheck\**;HostLauncher\**" />
@@ -103,6 +106,18 @@
 		<None Include="Native\win-x86\VPetLLM.SecureCommunication.dll"
 			  CopyToOutputDirectory="PreserveNewest"
 			  TargetPath="runtimes\win-x86\native\VPetLLM.SecureCommunication.dll" />
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(UseAvaloniaHost)' == 'true'">
+		<None Update="Native\THIRD-PARTY-NOTICES.txt"
+			  CopyToOutputDirectory="PreserveNewest"
+			  TargetPath="runtimes\THIRD-PARTY-NOTICES.txt" />
+		<None Update="Native\linux-x64\libVPetLLM.SecureCommunication.so"
+			  CopyToOutputDirectory="PreserveNewest"
+			  TargetPath="runtimes\linux-x64\native\libVPetLLM.SecureCommunication.so" />
+		<None Update="Native\osx-arm64\libVPetLLM.SecureCommunication.dylib"
+			  CopyToOutputDirectory="PreserveNewest"
+			  TargetPath="runtimes\osx-arm64\native\libVPetLLM.SecureCommunication.dylib" />
 	</ItemGroup>
 
 

@@ -1,154 +1,210 @@
-<UserControl xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:utils="using:VPetLLM.Utils.Localization"
-             x:Class="VPetLLM.UI.Controls.ChannelManagerView"
-             x:CompileBindings="False">
+<UserControl x:Class="VPetLLM.UI.Controls.ChannelManagerView" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:utils="clr-namespace:VPetLLM.Utils.Localization" x:CompileBindings="False">
     <UserControl.Resources>
-        <FontFamily x:Key="IconFont">avares://VPet-Simulator.MutiPlatform/Res/remixicon.ttf#remixicon</FontFamily>
+        <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
     </UserControl.Resources>
     <UserControl.Styles>
-        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/CommonSettingsStyles.axaml"/>
-        <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
+        <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Simple.xaml" />
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/CommonSettingsStyles.axaml" />
         <Style Selector="Button.IconButton">
-            <Setter Property="FontFamily" Value="{StaticResource IconFont}"/>
-            <Setter Property="Width" Value="30"/>
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                            </Border>
+                            
+                        </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.IconButton:pointerover /template/ Border#Bd">
+            <Setter Property="Background" Value="{StaticResource HoverBrush}" />
+        </Style>
+        <Style Selector="Button.IconButton:pressed /template/ Border#Bd">
+            <Setter Property="Background" Value="{StaticResource PressedBrush}" />
+        </Style>
+        <Style Selector="Button.IconButton:disabled">
+            <Setter Property="Opacity" Value="0.4" />
         </Style>
         <Style Selector="TextBox.CellNumberBox">
-            <Setter Property="Width" Value="53"/>
-            <Setter Property="MinHeight" Value="26"/>
-            <Setter Property="Padding" Value="5,2"/>
+            <Setter Property="Width" Value="50" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="Background" Value="{StaticResource ControlBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
         </Style>
-        <Style Selector="TextBox.FormTextBox, TextBox.KeyPasswordBox, ComboBox.FormComboBox">
-            <Setter Property="MinHeight" Value="32"/>
-            <Setter Property="FontSize" Value="13"/>
+        <Style Selector="TextBox.CellNumberBox:pointerover /template/ Border#Bd">
+            <Setter Property="BorderBrush" Value="{StaticResource HoverBorderBrush}" />
         </Style>
-        <Style Selector="Border.FormSection">
-            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="16"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
-        </Style>
-        <Style Selector="TextBlock.FormSectionTitle">
-            <Setter Property="FontSize" Value="15"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
-        </Style>
-        <Style Selector="TextBlock.FormLabel">
-            <Setter Property="Width" Value="112"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        </Style>
-        <Style Selector="TextBlock.FormHint">
-            <Setter Property="Margin" Value="112,4,0,0"/>
-            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="FontSize" Value="12"/>
-        </Style>
-        <Style Selector="DockPanel.FormRow">
-            <Setter Property="Margin" Value="0,0,0,12"/>
+        <Style Selector="TextBox.CellNumberBox:not(:focus) /template/ Border#Bd">
+            <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
         </Style>
         <Style Selector="DataGridColumnHeader">
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}"/>
+            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="10,10" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="DataGridCell">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="DataGridCell:selected">
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="DataGridRow">
+            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="MinHeight" Value="56" />
+        </Style>
+        <Style Selector="DataGridRow:pointerover">
+            <Setter Property="Background" Value="#F7F9FC" />
+        </Style>
+        <Style Selector="DataGridRow:selected">
+            <Setter Property="Background" Value="#EEF5FC" />
+        </Style>
+        <Style Selector="DataGridRow[Tag=False]">
+            <Setter Property="Opacity" Value="0.62" />
+        </Style>
+        <Style Selector="TextBox.KeyPasswordBox">
+            <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBox.KeyPasswordBox:pointerover /template/ Border#Bd">
+            <Setter Property="BorderBrush" Value="{StaticResource HoverBorderBrush}" />
+        </Style>
+        <Style Selector="TextBox.KeyPasswordBox:not(:focus) /template/ Border#Bd">
+            <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
+        </Style>
+        <Style Selector="TextBox.FormTextBox">
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="ComboBox.FormComboBox">
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.FormSection">
+            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="20,16" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+        <Style Selector="TextBlock.FormSectionTitle">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+        <Style Selector="TextBlock.FormLabel">
+            <Setter Property="Width" Value="112" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.FormHint">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="112,4,0,0" />
+        </Style>
+        <Style Selector="DockPanel.FormRow">
+            <Setter Property="Margin" Value="0,0,0,12" />
+            <Setter Property="LastChildFill" Value="True" />
+        </Style>
+        <Style Selector="TextBlock.Inline1.t0_0">
+            <Setter Property="IsVisible" Value="False" />
         </Style>
     </UserControl.Styles>
+    
+
     <Grid>
         <!-- ═══════════════════════ 列表页 ═══════════════════════ -->
         <Grid x:Name="Page_List">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- 标题 + 概要 -->
             <Grid Grid.Row="0" Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Text="{utils:Localize KeyPath=Channels.Title, Default=渠道管理}"
-                               FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}"/>
-                    <TextBlock x:Name="Text_Summary" Margin="0,4,0,0" FontSize="12"
-                               Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{utils:Localize KeyPath=Channels.Title, Default=渠道管理}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" />
+                    <TextBlock x:Name="Text_Summary" Margin="0,4,0,0" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
                 </StackPanel>
-                <Button x:Name="Button_LocalDeploy" Grid.Column="1" Classes="PrimaryButton"
-                        Padding="14,6" Margin="12,0,0,0" VerticalAlignment="Center" Click="Button_LocalDeploy_Click"
-                        Content="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}"
-                        ToolTip.Tip="{utils:Localize KeyPath=QuickSetup.OllamaDeployDesc, Default=不用 API Key，帮你装好 Ollama 和适合这台电脑的模型，对话不离开这台电脑。}"/>
+                <Button x:Name="Button_LocalDeploy" Grid.Column="1" Padding="14,6" Margin="12,0,0,0" VerticalAlignment="Center" Content="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}" Click="Button_LocalDeploy_Click" ToolTip.Tip="{utils:Localize KeyPath=QuickSetup.OllamaDeployDesc, Default=不用 API Key，帮你装好 Ollama 和适合这台电脑的模型，对话不离开这台电脑。}" Classes="PrimaryButton" />
             </Grid>
 
             <!-- 工具栏 -->
             <DockPanel Grid.Row="1" Margin="0,0,0,10" LastChildFill="False">
-                <Button x:Name="Button_Add" DockPanel.Dock="Left" Classes="PrimaryButton"
-                        Padding="14,6" Click="Button_Add_Click">
+                <Button x:Name="Button_Add" DockPanel.Dock="Left" Padding="14,6" Click="Button_Add_Click" Classes="PrimaryButton">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xEA13;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Text="{utils:Localize KeyPath=Channels.Add, Default=添加渠道}" VerticalAlignment="Center"/>
-                        <TextBlock Text="&#xEA4E;" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" Margin="8,1,0,0"/>
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="{utils:Localize KeyPath=Channels.Add, Default=添加渠道}" VerticalAlignment="Center" />
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" Margin="8,1,0,0" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="Button_TestAll" DockPanel.Dock="Left" Classes="SecondaryButton"
-                        Padding="12,6" Margin="8,0,0,0" Click="Button_TestAll_Click">
+                <Button x:Name="Button_TestAll" DockPanel.Dock="Left" Padding="12,6" Margin="8,0,0,0" Click="Button_TestAll_Click" Classes="SecondaryButton">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xED3F;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                        <TextBlock Text="{utils:Localize KeyPath=Channels.TestAll, Default=测试全部启用渠道}" VerticalAlignment="Center"/>
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="{utils:Localize KeyPath=Channels.TestAll, Default=测试全部启用渠道}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <CheckBox x:Name="CheckBox_Failover" DockPanel.Dock="Left" Margin="16,0,0,0" VerticalAlignment="Center"
-                          Classes="ModernCheckBox" FontSize="13"
-                          Content="{utils:Localize KeyPath=Channels.Failover, Default=失败时自动切换到下一个渠道}"
-                          ToolTip.Tip="{utils:Localize KeyPath=Channels.FailoverTip, Default=关闭时每次只用排在最前面的一个渠道；打开后该渠道失败会按优先级依次换下一个，全部失败才报错。已经开始输出的回复不会切换，避免同一句话说两遍。}"
-                          Click="CheckBox_Failover_Click"/>
+                <CheckBox x:Name="CheckBox_Failover" DockPanel.Dock="Left" Margin="16,0,0,0" VerticalAlignment="Center" FontSize="13" Content="{utils:Localize KeyPath=Channels.Failover, Default=失败时自动切换到下一个渠道}" ToolTip.Tip="{utils:Localize KeyPath=Channels.FailoverTip, Default=关闭时每次只用排在最前面的一个渠道；打开后该渠道失败会按优先级依次换下一个，全部失败才报错。已经开始输出的回复不会切换，避免同一句话说两遍。}" Click="CheckBox_Failover_Click" Classes="ModernCheckBox" />
 
-                <ComboBox x:Name="ComboBox_TypeFilter" DockPanel.Dock="Right" Width="130" Margin="8,0,0,0"
-                          Classes="ModernComboBox" FontSize="13" MinHeight="32" Padding="10,5"
-                          SelectionChanged="Filter_Changed"/>
+                <ComboBox x:Name="ComboBox_TypeFilter" DockPanel.Dock="Right" Width="130" Margin="8,0,0,0" FontSize="13" MinHeight="32" Padding="10,5" SelectionChanged="Filter_Changed" Classes="ModernComboBox" />
                 <Grid DockPanel.Dock="Right" Width="200">
-                    <TextBox x:Name="TextBox_Search" Classes="ModernTextBox" FontSize="13"
-                             MinHeight="32" Padding="28,5,8,5" TextChanged="Filter_Changed"/>
-                    <TextBlock Text="&#xF0D1;" FontFamily="{StaticResource IconFont}" FontSize="12" IsHitTestVisible="False"
-                               Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                    <TextBlock x:Name="Text_SearchPlaceholder" IsHitTestVisible="False" FontSize="13" Margin="29,0,0,0"
-                               VerticalAlignment="Center" Foreground="{StaticResource DisabledTextBrush}"
-                               Text="{utils:Localize KeyPath=Channels.Search, Default=搜索名称 / 模型 / 地址}"/>
+                    <TextBox x:Name="TextBox_Search" FontSize="13" MinHeight="32" Padding="28,5,8,5" TextChanged="Filter_Changed" Classes="ModernTextBox" />
+                    <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" IsHitTestVisible="False" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                    <TextBlock x:Name="Text_SearchPlaceholder" IsHitTestVisible="False" FontSize="13" Margin="29,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource DisabledTextBrush}" Text="{utils:Localize KeyPath=Channels.Search, Default=搜索名称 / 模型 / 地址}" />
                 </Grid>
             </DockPanel>
 
             <!-- 表格 -->
-            <Border Grid.Row="2" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8"
-                    Background="{StaticResource SecondaryBackgroundBrush}" ClipToBounds="True">
+            <Border Grid.Row="2" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Background="{StaticResource SecondaryBackgroundBrush}" ClipToBounds="True">
                 <Grid>
-                    <DataGrid x:Name="Grid_Channels"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              CanUserReorderColumns="False"
-                              CanUserSortColumns="True"
-                              SelectionMode="Single"
-                              HeadersVisibility="Column"
-                              GridLinesVisibility="None"
-                              Background="Transparent"
-                              BorderThickness="0"
-                              FontSize="13"
-                              Foreground="{StaticResource PrimaryTextBrush}"
-                              HorizontalScrollBarVisibility="Auto"
-                              VerticalScrollBarVisibility="Auto"
-                              Sorting="Grid_Channels_Sorting"
-                              DoubleTapped="Grid_Channels_MouseDoubleClick">
+                    <DataGrid x:Name="Grid_Channels" AutoGenerateColumns="False" IsReadOnly="True" CanUserReorderColumns="False" CanUserSortColumns="True" SelectionMode="Single" Background="Transparent" BorderThickness="0" FontSize="13" Foreground="{StaticResource PrimaryTextBrush}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Sorting="Grid_Channels_Sorting" DoubleTapped="Grid_Channels_MouseDoubleClick">
                         <DataGrid.Columns>
                             <DataGridTemplateColumn Header="ID" Width="44" SortMemberPath="Id">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Id}" Foreground="{StaticResource SecondaryTextBrush}"/>
+                                        <TextBlock Text="{Binding Id}" Foreground="{StaticResource SecondaryTextBrush}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -157,9 +213,8 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel ToolTip.Tip="{Binding EndpointText}">
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding ModelText}" FontSize="11" Margin="0,2,0,0"
-                                                       Foreground="{StaticResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding ModelText}" FontSize="11" Margin="0,2,0,0" Foreground="{StaticResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -170,12 +225,13 @@
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal">
                                             <Border Background="{Binding TypeBrush}" CornerRadius="5" Width="22" Height="22" Margin="0,0,8,0">
-                                                <TextBlock Text="{Binding TypeBadge}" FontSize="9" FontWeight="Bold" Foreground="White"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding TypeBadge}" FontSize="9" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding TypeText}"/>
-                                                <TextBlock Text="{Binding TypeSubText}" FontSize="10" Foreground="{StaticResource SecondaryTextBrush}" IsVisible="{Binding !!TypeSubText}"/>
+                                                <TextBlock Text="{Binding TypeText}" />
+                                                <TextBlock Text="{Binding TypeSubText}" FontSize="10" Foreground="{StaticResource SecondaryTextBrush}" Classes="Inline0" IsVisible="{Binding TypeSubText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                                    
+                                                </TextBlock>
                                             </StackPanel>
                                         </StackPanel>
                                     </DataTemplate>
@@ -186,7 +242,7 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Border Background="{Binding StatusBackground}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left">
-                                            <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusForeground}" FontSize="12"/>
+                                            <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusForeground}" FontSize="12" />
                                         </Border>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -195,7 +251,7 @@
                             <DataGridTemplateColumn Header="用途" Width="72" SortMemberPath="ModeText">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding ModeText}" Foreground="{Binding ModeBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding ModeText}" Foreground="{Binding ModeBrush}" TextTrimming="CharacterEllipsis" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -203,9 +259,7 @@
                             <DataGridTemplateColumn Header="优先级" Width="70" SortMemberPath="Priority">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBox Classes="CellNumberBox" HorizontalAlignment="Left"
-                                                 Text="{Binding PriorityText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                                 KeyDown="CellNumberBox_KeyDown"/>
+                                        <TextBox HorizontalAlignment="Left" Text="{Binding PriorityText, UpdateSourceTrigger=LostFocus}" KeyDown="CellNumberBox_KeyDown" Classes="CellNumberBox" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -213,9 +267,7 @@
                             <DataGridTemplateColumn Header="权重" Width="70" SortMemberPath="Weight">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBox Classes="CellNumberBox" HorizontalAlignment="Left"
-                                                 Text="{Binding WeightText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                                 KeyDown="CellNumberBox_KeyDown"/>
+                                        <TextBox HorizontalAlignment="Left" Text="{Binding WeightText, UpdateSourceTrigger=LostFocus}" KeyDown="CellNumberBox_KeyDown" Classes="CellNumberBox" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -224,9 +276,10 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel>
-                                            <TextBlock Text="{Binding UsageText}"/>
-                                            <TextBlock Text="{Binding UsageDetailText}" FontSize="11" Margin="0,2,0,0"
-                                                       Foreground="{Binding UsageDetailBrush}" IsVisible="{Binding HasUsageDetail}"/>
+                                            <TextBlock Text="{Binding UsageText}" />
+                                            <TextBlock Text="{Binding UsageDetailText}" FontSize="11" Margin="0,2,0,0" Foreground="{Binding UsageDetailBrush}" Classes="Inline1" Classes.t0_0="{Binding !HasUsageDetail}">
+                                                
+                                            </TextBlock>
                                         </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -235,7 +288,7 @@
                             <DataGridTemplateColumn Header="响应" Width="80" SortMemberPath="LatencySort">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding LatencyText}" Foreground="{Binding LatencyBrush}" ToolTip.Tip="{Binding LatencyTip}"/>
+                                        <TextBlock Text="{Binding LatencyText}" Foreground="{Binding LatencyBrush}" ToolTip.Tip="{Binding LatencyTip}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -243,7 +296,7 @@
                             <DataGridTemplateColumn Header="上次测试" Width="74" SortMemberPath="LastTestSort">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding LastTestText}" Foreground="{StaticResource SecondaryTextBrush}"/>
+                                        <TextBlock Text="{Binding LastTestText}" Foreground="{StaticResource SecondaryTextBrush}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -252,14 +305,10 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal">
-                                            <Button Classes="IconButton" Content="&#xEC86;" Tag="{Binding}"
-                                                    ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Edit, Default=编辑}" Click="RowEdit_Click"/>
-                                            <Button Classes="IconButton" Content="&#xED3F;" Tag="{Binding}"
-                                                    ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Test, Default=测试}" Click="RowTest_Click"/>
-                                            <Button Classes="IconButton" Content="{Binding ToggleGlyph}" Tag="{Binding}"
-                                                    Foreground="{Binding ToggleBrush}" ToolTip.Tip="{Binding ToggleTip}" Click="RowToggle_Click"/>
-                                            <Button Classes="IconButton" Content="&#xEF77;" Tag="{Binding}"
-                                                    ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.More, Default=更多}" Click="RowMore_Click"/>
+                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Edit, Default=编辑}" Click="RowEdit_Click" Classes="IconButton" />
+                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Test, Default=测试}" Click="RowTest_Click" Classes="IconButton" />
+                                            <Button Content="{Binding ToggleGlyph}" Tag="{Binding}" Foreground="{Binding ToggleBrush}" ToolTip.Tip="{Binding ToggleTip}" Click="RowToggle_Click" Classes="IconButton" />
+                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.More, Default=更多}" Click="RowMore_Click" Classes="IconButton" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -269,37 +318,30 @@
 
                     <!-- 空状态 -->
                     <StackPanel x:Name="Panel_Empty" VerticalAlignment="Center" HorizontalAlignment="Center" IsVisible="False">
-                        <TextBlock Text="&#xEE4F;" FontFamily="{StaticResource IconFont}" FontSize="32" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource DisabledTextBrush}"/>
-                        <TextBlock x:Name="Text_Empty" Margin="0,10,0,0" HorizontalAlignment="Center"
-                                   Foreground="{StaticResource SecondaryTextBrush}"/>
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="32" HorizontalAlignment="Center" Foreground="{StaticResource DisabledTextBrush}" />
+                        <TextBlock x:Name="Text_Empty" Margin="0,10,0,0" HorizontalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}" />
                     </StackPanel>
                 </Grid>
             </Border>
 
-            <TextBlock Grid.Row="3" Margin="2,10,0,0" FontSize="12" TextWrapping="Wrap"
-                       Foreground="{StaticResource SecondaryTextBrush}"
-                       Text="{utils:Localize KeyPath=Channels.RoutingHint, Default=选路规则：只在启用的渠道中挑选；优先级数值越大越先用，同一优先级内按权重随机分配（权重都为 0 时平均分配）；用途不匹配的渠道不参与对应请求。双击一行可直接编辑。}"/>
+            <TextBlock Grid.Row="3" Margin="2,10,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" Text="{utils:Localize KeyPath=Channels.RoutingHint, Default=选路规则：只在启用的渠道中挑选；优先级数值越大越先用，同一优先级内按权重随机分配（权重都为 0 时平均分配）；用途不匹配的渠道不参与对应请求。双击一行可直接编辑。}" />
         </Grid>
 
         <!-- ═══════════════════════ 编辑页（二级页面） ═══════════════════════ -->
         <Grid x:Name="Page_Editor" IsVisible="False">
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- 面包屑 -->
             <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
-                <Button DockPanel.Dock="Left" Classes="IconButton" Width="32" Height="32" FontSize="14"
-                        Content="&#xEA64;" Click="Button_Back_Click"
-                        ToolTip.Tip="{utils:Localize KeyPath=Channels.Back, Default=返回渠道列表}"/>
+                <Button DockPanel.Dock="Left" Width="32" Height="32" FontSize="14" Content="" Click="Button_Back_Click" ToolTip.Tip="{utils:Localize KeyPath=Channels.Back, Default=返回渠道列表}" Classes="IconButton" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                    <TextBlock Cursor="Hand" FontSize="14" Foreground="{StaticResource AccentBrush}" Tapped="Breadcrumb_Click"
-                               Text="{utils:Localize KeyPath=Channels.Title, Default=渠道管理}"/>
-                    <TextBlock Text="  /  " FontSize="14" Foreground="{StaticResource DisabledTextBrush}"/>
-                    <TextBlock x:Name="Text_EditorTitle" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}"/>
+                    <TextBlock Cursor="Hand" FontSize="14" Foreground="{StaticResource AccentBrush}" Text="{utils:Localize KeyPath=Channels.Title, Default=渠道管理}" Tapped="Breadcrumb_Click" />
+                    <TextBlock Text="  /  " FontSize="14" Foreground="{StaticResource DisabledTextBrush}" />
+                    <TextBlock x:Name="Text_EditorTitle" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" />
                 </StackPanel>
             </DockPanel>
 
@@ -309,106 +351,89 @@
                     <!-- 基本信息 -->
                     <Border Classes="FormSection">
                         <StackPanel>
-                            <TextBlock Classes="FormSectionTitle" Text="{utils:Localize KeyPath=Channels.Section.Basic, Default=基本信息}"/>
+                            <TextBlock Text="{utils:Localize KeyPath=Channels.Section.Basic, Default=基本信息}" Classes="FormSectionTitle" />
 
                             <DockPanel Classes="FormRow">
-                                <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Type, Default=类型}"/>
-                                <ComboBox x:Name="Ed_Type" Classes="FormComboBox" SelectionChanged="Ed_Type_SelectionChanged"/>
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Type, Default=类型}" Classes="FormLabel" />
+                                <ComboBox x:Name="Ed_Type" SelectionChanged="Ed_Type_SelectionChanged" Classes="FormComboBox" />
                             </DockPanel>
-                            <TextBlock x:Name="Ed_TypeHint" Classes="FormHint" Margin="112,-8,0,12"/>
+                            <TextBlock x:Name="Ed_TypeHint" Margin="112,-8,0,12" Classes="FormHint" />
 
                             <DockPanel Classes="FormRow">
-                                <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Name, Default=名称}"/>
-                                <TextBox x:Name="Ed_Name" Classes="FormTextBox"/>
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Name, Default=名称}" Classes="FormLabel" />
+                                <TextBox x:Name="Ed_Name" Classes="FormTextBox" />
                             </DockPanel>
 
                             <StackPanel x:Name="Ed_UrlRow" Margin="0,0,0,12">
                                 <DockPanel LastChildFill="True">
-                                    <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Url, Default=API 地址}"/>
-                                    <ComboBox x:Name="Ed_UrlPreset" DockPanel.Dock="Right" Width="150" Margin="8,0,0,0"
-                                              Classes="FormComboBox" SelectionChanged="Ed_UrlPreset_SelectionChanged"
-                                              ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.PresetTip, Default=选择预设地址}"/>
-                                    <TextBox x:Name="Ed_Url" Classes="FormTextBox" TextChanged="Ed_Url_TextChanged"/>
+                                    <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Url, Default=API 地址}" Classes="FormLabel" />
+                                    <ComboBox x:Name="Ed_UrlPreset" DockPanel.Dock="Right" Width="150" Margin="8,0,0,0" SelectionChanged="Ed_UrlPreset_SelectionChanged" ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.PresetTip, Default=选择预设地址}" Classes="FormComboBox" />
+                                    <TextBox x:Name="Ed_Url" TextChanged="Ed_Url_TextChanged" Classes="FormTextBox" />
                                 </DockPanel>
-                                <TextBlock x:Name="Ed_UrlPreview" Classes="FormHint"/>
+                                <TextBlock x:Name="Ed_UrlPreview" Classes="FormHint" />
                             </StackPanel>
 
                             <StackPanel x:Name="Ed_KeyRow" Margin="0,0,0,12">
                                 <DockPanel LastChildFill="True">
-                                    <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.ApiKey, Default=API Key}" VerticalAlignment="Top" Margin="0,9,0,0"/>
-                                    <Button x:Name="Ed_KeyToggle" DockPanel.Dock="Right" Classes="SecondaryButton" Margin="8,0,0,0"
-                                            Padding="10,6" VerticalAlignment="Top" FontFamily="{StaticResource IconFont}" Content="&#xECB5;"
-                                            ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.ToggleApiKeyVisibility, Default=显示/隐藏}" Click="Ed_KeyToggle_Click"/>
+                                    <TextBlock Text="{utils:Localize KeyPath=Channels.Field.ApiKey, Default=API Key}" VerticalAlignment="Top" Margin="0,9,0,0" Classes="FormLabel" />
+                                    <Button x:Name="Ed_KeyToggle" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="10,6" VerticalAlignment="Top" FontFamily="{StaticResource IconFont}" Content="" ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.ToggleApiKeyVisibility, Default=显示/隐藏}" Click="Ed_KeyToggle_Click" Classes="SecondaryButton" />
                                     <Grid>
-                                        <TextBox x:Name="Ed_KeyPassword" Classes="KeyPasswordBox" PasswordChar="●"/>
-                                        <TextBox x:Name="Ed_KeyPlain" Classes="FormTextBox" IsVisible="False"
-                                                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="120"
-                                                 ScrollViewer.VerticalScrollBarVisibility="Auto" FontFamily="Consolas" VerticalContentAlignment="Top"/>
+                                        <TextBox x:Name="Ed_KeyPassword" PasswordChar="●" Classes="KeyPasswordBox" />
+                                        <TextBox x:Name="Ed_KeyPlain" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="120" FontFamily="Consolas" VerticalContentAlignment="Top" IsVisible="False" Classes="FormTextBox" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                                     </Grid>
                                 </DockPanel>
-                                <TextBlock Classes="FormHint"
-                                           Text="{utils:Localize KeyPath=Channels.Hint.ApiKey, Default=可填多个 Key（换行或逗号分隔），每次请求随机选用一个。}"/>
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Hint.ApiKey, Default=可填多个 Key（换行或逗号分隔），每次请求随机选用一个。}" Classes="FormHint" />
                             </StackPanel>
 
                             <StackPanel x:Name="Ed_ModelRow" Margin="0,0,0,12">
                                 <DockPanel LastChildFill="True">
-                                    <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Model, Default=模型}"/>
-                                    <Button x:Name="Ed_RefreshModels" DockPanel.Dock="Right" Classes="SecondaryButton" Margin="8,0,0,0"
-                                            Padding="12,6" Click="Ed_RefreshModels_Click">
+                                    <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Model, Default=模型}" Classes="FormLabel" />
+                                    <Button x:Name="Ed_RefreshModels" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="12,6" Click="Ed_RefreshModels_Click" Classes="SecondaryButton">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="&#xF064;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBlock Text="{utils:Localize KeyPath=Channels.FetchModels, Default=获取模型}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="{utils:Localize KeyPath=Channels.FetchModels, Default=获取模型}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
-                                    <ComboBox x:Name="Ed_Model" Classes="ModelComboBox" IsEditable="True"/>
+                                    <ComboBox x:Name="Ed_Model" IsEditable="True" Classes="ModelComboBox" />
                                 </DockPanel>
-                                <TextBlock x:Name="Ed_ModelStatus" Classes="FormHint" IsVisible="False"/>
-                                <Button x:Name="Ed_OllamaManager" Classes="SecondaryButton" Margin="112,8,0,0" Padding="12,6"
-                                        HorizontalAlignment="Left" IsVisible="False" Click="Ed_OllamaManager_Click"
-                                        Content="{utils:Localize KeyPath=Channels.OllamaManager, Default=一键化本地部署（安装、升级、下载模型）}"/>
+                                <TextBlock x:Name="Ed_ModelStatus" IsVisible="False" Classes="FormHint" />
+                                <Button x:Name="Ed_OllamaManager" Margin="112,8,0,0" Padding="12,6" HorizontalAlignment="Left" Content="{utils:Localize KeyPath=Channels.OllamaManager, Default=一键化本地部署（安装、升级、下载模型）}" IsVisible="False" Click="Ed_OllamaManager_Click" Classes="SecondaryButton" />
                             </StackPanel>
 
-                            <CheckBox x:Name="Ed_GeminiOpenAIAuth" Classes="ModernCheckBox" Margin="112,0,0,12" FontSize="13"
-                                      Content="{utils:Localize KeyPath=Channels.Field.GeminiOpenAIAuth, Default=使用 Bearer 鉴权（OpenAI 兼容网关）}"/>
+                            <CheckBox x:Name="Ed_GeminiOpenAIAuth" Margin="112,0,0,12" FontSize="13" Content="{utils:Localize KeyPath=Channels.Field.GeminiOpenAIAuth, Default=使用 Bearer 鉴权（OpenAI 兼容网关）}" Classes="ModernCheckBox" />
 
-                            <TextBlock x:Name="Ed_FreeInfo" Classes="FormHint" Margin="112,0,0,4"/>
+                            <TextBlock x:Name="Ed_FreeInfo" Margin="112,0,0,4" Classes="FormHint" />
                         </StackPanel>
                     </Border>
 
                     <!-- 路由 -->
                     <Border Classes="FormSection">
                         <StackPanel>
-                            <TextBlock Classes="FormSectionTitle" Text="{utils:Localize KeyPath=Channels.Section.Routing, Default=路由}"/>
+                            <TextBlock Text="{utils:Localize KeyPath=Channels.Section.Routing, Default=路由}" Classes="FormSectionTitle" />
 
-                            <CheckBox x:Name="Ed_Enabled" Classes="ModernCheckBox" Margin="112,0,0,12" FontSize="13"
-                                      Content="{utils:Localize KeyPath=Channels.Field.Enabled, Default=启用此渠道}"/>
+                            <CheckBox x:Name="Ed_Enabled" Margin="112,0,0,12" FontSize="13" Content="{utils:Localize KeyPath=Channels.Field.Enabled, Default=启用此渠道}" Classes="ModernCheckBox" />
 
-                            <DockPanel Classes="FormRow" LastChildFill="False">
-                                <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Priority, Default=优先级}"/>
-                                <TextBox x:Name="Ed_Priority" Classes="FormTextBox" Width="110"/>
-                                <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Weight, Default=权重}" Margin="28,0,12,0"/>
-                                <TextBox x:Name="Ed_Weight" Classes="FormTextBox" Width="110"/>
+                            <DockPanel LastChildFill="False" Classes="FormRow">
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Priority, Default=优先级}" Classes="FormLabel" />
+                                <TextBox x:Name="Ed_Priority" Width="110" Classes="FormTextBox" />
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Weight, Default=权重}" Width="NaN" Margin="28,0,12,0" Classes="FormLabel" />
+                                <TextBox x:Name="Ed_Weight" Width="110" Classes="FormTextBox" />
                             </DockPanel>
-                            <TextBlock Classes="FormHint" Margin="112,-8,0,12"
-                                       Text="{utils:Localize KeyPath=Channels.Hint.Priority, Default=优先级越大越先用，整层失败才轮到下一层；同一优先级内按权重随机分配，权重都为 0 时平均分配。}"/>
+                            <TextBlock Margin="112,-8,0,12" Text="{utils:Localize KeyPath=Channels.Hint.Priority, Default=优先级越大越先用，整层失败才轮到下一层；同一优先级内按权重随机分配，权重都为 0 时平均分配。}" Classes="FormHint" />
 
-                            <DockPanel Classes="FormRow" LastChildFill="True">
-                                <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Mode, Default=用途}"/>
+                            <DockPanel LastChildFill="True" Classes="FormRow">
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Mode, Default=用途}" Classes="FormLabel" />
                                 <StackPanel x:Name="Ed_PurposeArea" Margin="12,0,0,0">
-                                    <CheckBox x:Name="Ed_AllPurposes" Classes="ModernCheckBox" Margin="0,0,0,4" FontSize="13"
-                                              Content="{utils:Localize KeyPath=Channels.Purpose.All, Default=无限制（聊天、总结和所有插件用途都用）}"
-                                              Click="Ed_AllPurposes_Click"/>
-                                    <CheckBox x:Name="Ed_PurposeToggle" Classes="ModernCheckBox" Margin="0,0,0,4" FontSize="13"
-                                              Content="{utils:Localize KeyPath=Channels.Purpose.Select, Default=可选用途（勾选后限定此渠道只给选中的用途用）}"
-                                              Click="Ed_PurposeToggle_Click"/>
-                                    <StackPanel x:Name="Ed_PurposeList" Margin="24,0,0,0"/>
-                                    <TextBlock x:Name="Ed_PurposeHint" Classes="FormHint" Margin="0,2,0,0" IsVisible="False"/>
+                                    <CheckBox x:Name="Ed_AllPurposes" Margin="0,0,0,4" FontSize="13" Content="{utils:Localize KeyPath=Channels.Purpose.All, Default=无限制（聊天、总结和所有插件用途都用）}" Click="Ed_AllPurposes_Click" Classes="ModernCheckBox" />
+                                    <CheckBox x:Name="Ed_PurposeToggle" Margin="0,0,0,4" FontSize="13" Content="{utils:Localize KeyPath=Channels.Purpose.Select, Default=可选用途（勾选后限定此渠道只给选中的用途用）}" Click="Ed_PurposeToggle_Click" Classes="ModernCheckBox" />
+                                    <StackPanel x:Name="Ed_PurposeList" Margin="24,0,0,0" />
+                                    <TextBlock x:Name="Ed_PurposeHint" Margin="0,2,0,0" IsVisible="False" Classes="FormHint" />
                                 </StackPanel>
                             </DockPanel>
 
                             <DockPanel x:Name="Ed_ProxyRow" Classes="FormRow">
-                                <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Proxy, Default=代理}"/>
-                                <ComboBox x:Name="Ed_Proxy" Classes="FormComboBox"/>
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Proxy, Default=代理}" Classes="FormLabel" />
+                                <ComboBox x:Name="Ed_Proxy" Classes="FormComboBox" />
                             </DockPanel>
                         </StackPanel>
                     </Border>
@@ -416,19 +441,14 @@
                     <!-- 模型能力 -->
                     <Border Classes="FormSection">
                         <StackPanel>
-                            <TextBlock Classes="FormSectionTitle" Text="{utils:Localize KeyPath=Channels.Section.Capability, Default=模型能力}"/>
-                            <CheckBox x:Name="Ed_Streaming" Classes="ModernCheckBox" Margin="112,0,0,10" FontSize="13"
-                                      Content="{utils:Localize KeyPath=LLM_Settings.EnableStreaming, Default=流式输出}"/>
-                            <CheckBox x:Name="Ed_Vision" Classes="ModernCheckBox" Margin="112,0,0,10" FontSize="13"
-                                      Content="{utils:Localize KeyPath=LLM_Settings.EnableVision, Default=视觉（可接收图片）}"/>
-                            <CheckBox x:Name="Ed_ToolCall" Classes="ModernCheckBox" Margin="112,0,0,2" FontSize="13"
-                                      Content="{utils:Localize KeyPath=LLM_Settings.EnableToolCall, Default=启用原生工具调用 (function calling)}"/>
-                            <TextBlock x:Name="Ed_ToolCallTip" Classes="FormHint" Margin="136,0,0,12"
-                                       Text="{utils:Localize KeyPath=LLM_Settings.EnableToolCallTip, Default=以模型原生的 tools 参数暴露插件，替代文本标记。仅在该模型确实支持时开启；开启后本节点的回复不再流式输出。}"/>
-                            <DockPanel Classes="FormRow" Margin="0,4,0,0">
-                                <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=Channels.Field.Thinking, Default=思考强度}"/>
-                                <ComboBox x:Name="Ed_Thinking" Classes="FormComboBox"
-                                          ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.ThinkingEffortTip, Default=推理模型的思考强度。默认为不发送该参数，交由服务端决定；非推理模型请保持默认，否则部分接口会报错。}"/>
+                            <TextBlock Text="{utils:Localize KeyPath=Channels.Section.Capability, Default=模型能力}" Classes="FormSectionTitle" />
+                            <CheckBox x:Name="Ed_Streaming" Margin="112,0,0,10" FontSize="13" Content="{utils:Localize KeyPath=LLM_Settings.EnableStreaming, Default=流式输出}" Classes="ModernCheckBox" />
+                            <CheckBox x:Name="Ed_Vision" Margin="112,0,0,10" FontSize="13" Content="{utils:Localize KeyPath=LLM_Settings.EnableVision, Default=视觉（可接收图片）}" Classes="ModernCheckBox" />
+                            <CheckBox x:Name="Ed_ToolCall" Margin="112,0,0,2" FontSize="13" Content="{utils:Localize KeyPath=LLM_Settings.EnableToolCall, Default=启用原生工具调用 (function calling)}" Classes="ModernCheckBox" />
+                            <TextBlock x:Name="Ed_ToolCallTip" Margin="136,0,0,12" Text="{utils:Localize KeyPath=LLM_Settings.EnableToolCallTip, Default=以模型原生的 tools 参数暴露插件，替代文本标记。仅在该模型确实支持时开启；开启后本节点的回复不再流式输出。}" Classes="FormHint" />
+                            <DockPanel Margin="0,4,0,0" Classes="FormRow">
+                                <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Thinking, Default=思考强度}" Classes="FormLabel" />
+                                <ComboBox x:Name="Ed_Thinking" ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.ThinkingEffortTip, Default=推理模型的思考强度。默认为不发送该参数，交由服务端决定；非推理模型请保持默认，否则部分接口会报错。}" Classes="FormComboBox" />
                             </DockPanel>
                         </StackPanel>
                     </Border>
@@ -436,21 +456,17 @@
                     <!-- 生成参数 -->
                     <Border Classes="FormSection">
                         <StackPanel>
-                            <TextBlock Classes="FormSectionTitle" Text="{utils:Localize KeyPath=Channels.Section.Generation, Default=生成参数}"/>
-                            <CheckBox x:Name="Ed_Advanced" Classes="ModernCheckBox" Margin="112,0,0,12" FontSize="13"
-                                      Content="{utils:Localize KeyPath=Channels.Field.Advanced, Default=自定义温度和最大输出（不勾选则不发送这两个参数）}"
-                                      Click="Ed_Advanced_Click"/>
+                            <TextBlock Text="{utils:Localize KeyPath=Channels.Section.Generation, Default=生成参数}" Classes="FormSectionTitle" />
+                            <CheckBox x:Name="Ed_Advanced" Margin="112,0,0,12" FontSize="13" Content="{utils:Localize KeyPath=Channels.Field.Advanced, Default=自定义温度和最大输出（不勾选则不发送这两个参数）}" Click="Ed_Advanced_Click" Classes="ModernCheckBox" />
                             <StackPanel x:Name="Ed_AdvancedPanel">
-                                <DockPanel Classes="FormRow" LastChildFill="False">
-                                    <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=LLM_Settings.Temperature, Default=温度}"/>
-                                    <Slider x:Name="Ed_Temperature" Minimum="0" Maximum="2" Width="220" VerticalAlignment="Center"
-                                            TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="Ed_Temperature_ValueChanged"/>
-                                    <TextBlock x:Name="Ed_TemperatureValue" Margin="12,0,0,0" VerticalAlignment="Center" Width="40"
-                                               Foreground="{StaticResource SecondaryTextBrush}"/>
+                                <DockPanel LastChildFill="False" Classes="FormRow">
+                                    <TextBlock Text="{utils:Localize KeyPath=LLM_Settings.Temperature, Default=温度}" Classes="FormLabel" />
+                                    <Slider x:Name="Ed_Temperature" Minimum="0" Maximum="2" Width="220" VerticalAlignment="Center" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="Ed_Temperature_ValueChanged" />
+                                    <TextBlock x:Name="Ed_TemperatureValue" Margin="12,0,0,0" VerticalAlignment="Center" Width="40" Foreground="{StaticResource SecondaryTextBrush}" />
                                 </DockPanel>
-                                <DockPanel Classes="FormRow" LastChildFill="False">
-                                    <TextBlock Classes="FormLabel" Text="{utils:Localize KeyPath=LLM_Settings.MaxTokens, Default=最大输出}"/>
-                                    <TextBox x:Name="Ed_MaxTokens" Classes="FormTextBox" Width="120"/>
+                                <DockPanel LastChildFill="False" Classes="FormRow">
+                                    <TextBlock Text="{utils:Localize KeyPath=LLM_Settings.MaxTokens, Default=最大输出}" Classes="FormLabel" />
+                                    <TextBox x:Name="Ed_MaxTokens" Width="120" Classes="FormTextBox" />
                                 </DockPanel>
                             </StackPanel>
                         </StackPanel>
@@ -461,18 +477,15 @@
             <!-- 底栏 -->
             <Border Grid.Row="2" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
                 <DockPanel LastChildFill="True">
-                    <Button x:Name="Ed_Save" DockPanel.Dock="Right" Classes="PrimaryButton" Padding="22,7" Margin="8,0,0,0"
-                            Content="{utils:Localize KeyPath=Channels.Save, Default=保存}" Click="Ed_Save_Click"/>
-                    <Button DockPanel.Dock="Right" Classes="SecondaryButton" Padding="18,7"
-                            Content="{utils:Localize KeyPath=Channels.Cancel, Default=取消}" Click="Button_Back_Click"/>
-                    <Button x:Name="Ed_Test" DockPanel.Dock="Left" Classes="SecondaryButton" Padding="14,7" Click="Ed_Test_Click">
+                    <Button x:Name="Ed_Save" DockPanel.Dock="Right" Padding="22,7" Margin="8,0,0,0" Content="{utils:Localize KeyPath=Channels.Save, Default=保存}" Click="Ed_Save_Click" Classes="PrimaryButton" />
+                    <Button DockPanel.Dock="Right" Padding="18,7" Content="{utils:Localize KeyPath=Channels.Cancel, Default=取消}" Click="Button_Back_Click" Classes="SecondaryButton" />
+                    <Button x:Name="Ed_Test" DockPanel.Dock="Left" Padding="14,7" Click="Ed_Test_Click" Classes="SecondaryButton">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xED3F;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock Text="{utils:Localize KeyPath=Channels.TestThis, Default=测试连接}" VerticalAlignment="Center"/>
+                            <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBlock Text="{utils:Localize KeyPath=Channels.TestThis, Default=测试连接}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <TextBlock x:Name="Ed_TestResult" Margin="12,0,12,0" VerticalAlignment="Center" FontSize="12"
-                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="Ed_TestResult" Margin="12,0,12,0" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
             </Border>
         </Grid>

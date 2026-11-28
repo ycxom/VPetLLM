@@ -1,0 +1,95 @@
+<Window x:Class="VPetLLMPlugin.UI.Windows.winFloatingSidebar" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="d" Title="VPetLLM Floating Sidebar" Height="NaN" Width="60" WindowStartupLocation="Manual" Background="Transparent" SizeToContent="Height" x:CompileBindings="False" PointerPressed="Window_PointerPressed">
+    <Window.Styles>
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/ColorsStyles.axaml" />
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/CommonSettingsStyles.axaml" />
+        <Style Selector="Button.SidebarButtonStyle">
+            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Width" Value="44" />
+            <Setter Property="Height" Value="44" />
+            <Setter Property="Margin" Value="0,2" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                            <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                            </Border>
+                            
+                        </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.SidebarButtonStyle:pointerover /template/ Border#ButtonBorder">
+            <Setter Property="Background" Value="{StaticResource HoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HoverBorderBrush}" />
+        </Style>
+        <Style Selector="Button.SidebarButtonStyle:pressed /template/ Border#ButtonBorder">
+            <Setter Property="Background" Value="{StaticResource PressedBrush}" />
+        </Style>
+        <Style Selector="Button.SidebarButtonStyle:disabled /template/ Border#ButtonBorder">
+            <Setter Property="Background" Value="{StaticResource DisabledBrush}" />
+        </Style>
+        <Style Selector="Button.SidebarButtonStyle:disabled">
+            <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+        </Style>
+        <Style Selector="Button.CloseButtonStyle">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                            <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" CornerRadius="10">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                            </Border>
+                            
+                        </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.CloseButtonStyle:pointerover /template/ Border#ButtonBorder">
+            <Setter Property="Background" Value="{StaticResource ErrorBrush}" />
+        </Style>
+        <Style Selector="Button.CloseButtonStyle:pointerover">
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+    </Window.Styles>
+    
+    
+
+    <Grid>
+        <!-- Main Sidebar Container -->
+        <Border x:Name="SidebarContainer" Background="{StaticResource SecondaryBackgroundBrush}" CornerRadius="12" Padding="8" Margin="4" Opacity="0.9">
+            
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header with Close Button -->
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Button x:Name="CloseButton" HorizontalAlignment="Right" Click="CloseButton_Click" ToolTip.Tip="关闭侧边栏" Classes="CloseButtonStyle">
+                        <TextBlock Text="×" FontSize="12" FontWeight="Bold" />
+                    </Button>
+                </Grid>
+
+                <!-- Button Container -->
+                <StackPanel x:Name="ButtonContainer" Grid.Row="1" Orientation="Vertical" HorizontalAlignment="Center">
+                    <!-- Buttons will be added dynamically -->
+                </StackPanel>
+
+                <!-- Footer (reserved for future use) -->
+                <Grid Grid.Row="2" Height="0">
+                    <!-- Reserved for future features -->
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

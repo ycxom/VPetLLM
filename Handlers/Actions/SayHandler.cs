@@ -264,9 +264,6 @@ namespace VPetLLM.Handlers.Actions
 
                         Logger.Log($"SayHandler: 说话动画 '{animName}'，当前心情 {currentMode}，目标心情 {targetMode} -> {plan.Kind}({plan.Mode})");
 
-                        // 添加UI操作延迟，减少瞬时性能压力
-                        Utils.UI.BubbleDelayController.ApplyUIDelay();
-
                         switch (plan.Kind)
                         {
                             case SayPlanKind.HostSay:
@@ -331,9 +328,6 @@ namespace VPetLLM.Handlers.Actions
                     {
                         Logger.Log($"SayHandler: 显示气泡（仅气泡模式）- 文本: \"{text.Substring(0, Math.Min(30, text.Length))}...\"");
 
-                        // 添加UI操作延迟，减少瞬时性能压力
-                        Utils.UI.BubbleDelayController.ApplyUIDelay();
-                        
                         // 直接使用VPet原生API
                         mainWindow.Main.SayGuarded(text, null, false);
 

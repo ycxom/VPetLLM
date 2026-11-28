@@ -109,6 +109,7 @@ namespace VPetLLM.Utils.UI
 
         /// <summary>Harmony 实例。非 null 即表示补丁在位。</summary>
         private static Harmony? _harmony;
+        private static bool _installFailed;
 
         private const string HarmonyId = "com.vpetllm.bubbleguard";
 
@@ -133,11 +134,12 @@ namespace VPetLLM.Utils.UI
         {
             lock (_lock)
             {
-                if (_harmony is not null) return;
+                if (_harmony is not null || _installFailed) return;
 
+                Harmony? harmony = null;
                 try
                 {
-                    var harmony = new Harmony(HarmonyId);
+                    harmony = new Harmony(HarmonyId);
 
 #if VPET_AVALONIA
                     Patch(harmony, nameof(MessageBar.Show), nameof(ShowTextPrefix),
@@ -155,9 +157,17 @@ namespace VPetLLM.Utils.UI
                 }
                 catch (Exception ex)
                 {
-                    // 补丁挂不上就是这个功能不可用，不该连累插件加载
-                    Logger.Log($"BubbleGuard: 安装失败，气泡独占不可用: {ex.Message}");
-                    _harmony = null;
+                    _installFailed = true;
+                    Logger.Log($"BubbleGuard: 安装失败，本进程停止重试气泡独占。0Harmony {typeof(Harmony).Assembly.GetName().Version}: {ex.Message}");
+                    try
+                    {
+                        harmony?.UnpatchAll(HarmonyId);
+                    }
+                    catch (Exception cleanupError)
+                    {
+                        _harmony = harmony;
+                        Logger.Log($"BubbleGuard: 回滚部分补丁失败: {cleanupError.Message}");
+                    }
                 }
             }
         }
@@ -387,7 +397,7 @@ namespace VPetLLM.Utils.UI
         /// <summary>调用方需持有 <see cref="_lock"/>。</summary>
         private static bool IsHoldingLocked()
         {
-            if (_replyDepth <= 0) return false;
+            if (_installFailed || _replyDepth <= 0) return false;
 
             if (DateTime.Now - _replyStartedAt > MaxReplyHold)
             {

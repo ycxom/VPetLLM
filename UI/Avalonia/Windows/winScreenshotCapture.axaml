@@ -1,164 +1,108 @@
-<Window x:Class="VPetLLM.UI.Windows.winScreenshotCapture"
-        xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Screenshot Capture"
-        WindowDecorations="None"
-        CanResize="False"
-        Background="Black"
-        Topmost="True"
-        ShowInTaskbar="False"
-        WindowStartupLocation="Manual"
-        UseLayoutRounding="True"
-        Cursor="Cross" RequestedThemeVariant="Dark">
+<Window x:Class="VPetLLM.UI.Windows.winScreenshotCapture" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Screenshot Capture" Background="Black" WindowStartupLocation="Manual" Cursor="Cross" x:CompileBindings="False">
     <Window.Styles>
-        <Style Selector="Button.captureTool">
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="CornerRadius" Value="3"/>
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="Margin" Value="1,0"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Cursor" Value="Arrow"/>
-            <Setter Property="Focusable" Value="False"/>
+        <Style Selector="Button.ToolButton">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Arrow" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        </Border>
+                        
+                    </ControlTemplate>
+            </Setter>
         </Style>
-        <Style Selector="Button.captureTool:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="#33FFFFFF"/>
+        <Style Selector="Button.ToolButton:pointerover /template/ Border#Bd">
+            <Setter Property="Background" Value="#33FFFFFF" />
         </Style>
-        <Style Selector="Button.captureTool:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#55FFFFFF"/>
+        <Style Selector="Button.ToolButton:pressed /template/ Border#Bd">
+            <Setter Property="Background" Value="#55FFFFFF" />
         </Style>
-        <Style Selector="Button.accent">
-            <Setter Property="Background" Value="#FF0A84C8"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+        <Style Selector="Button.AccentToolButton">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#FF0A84C8" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Arrow" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        </Border>
+                        
+                    </ControlTemplate>
+            </Setter>
         </Style>
     </Window.Styles>
+    
 
-    <Canvas x:Name="OverlayCanvas" ClipToBounds="True" Background="Transparent">
+    <Canvas x:Name="OverlayCanvas" ClipToBounds="True">
         <!-- 冻结的桌面底图：选区期间画面不再变化，放大镜也从这里采样 -->
-        <Image x:Name="FrozenScreen"
-               Canvas.Left="0" Canvas.Top="0"
-               Stretch="Fill"
-               RenderOptions.BitmapInterpolationMode="None"/>
+        <Image x:Name="FrozenScreen" Canvas.Left="0" Canvas.Top="0" Stretch="Fill" />
 
         <!-- 变暗遮罩：整屏减去选区的组合几何，选区内保持原始亮度 -->
-        <Path x:Name="DimMask" Fill="#78000000" IsHitTestVisible="False"/>
+        <Path x:Name="DimMask" Fill="#78000000" IsHitTestVisible="False" />
 
         <!-- 自动识别窗口时的高亮框。与选区完全分离：它只是"预览"，
              不写入选区状态，必须由用户单击才会转成真正的选区 -->
-        <Rectangle x:Name="WindowHighlight"
-                   Stroke="#FF00BFFF"
-                   StrokeThickness="2"
-                   StrokeDashArray="4,3"
-                   IsHitTestVisible="False"
-                   IsVisible="False"/>
+        <Rectangle x:Name="WindowHighlight" Stroke="#FF00BFFF" StrokeThickness="2" StrokeDashArray="4,3" IsHitTestVisible="False" IsVisible="False" />
 
         <!-- 选区边框 -->
-        <Rectangle x:Name="SelectionRect"
-                   Stroke="#FF00BFFF"
-                   StrokeThickness="1"
-                   IsHitTestVisible="False"
-                   IsVisible="False"/>
+        <Rectangle x:Name="SelectionRect" Stroke="#FF00BFFF" StrokeThickness="1" IsHitTestVisible="False" IsVisible="False" />
 
         <!-- 标注（马赛克/画框）拖动时的预览框，配色跟随当前工具 -->
-        <Rectangle x:Name="ShapePreview"
-                   Stroke="#FFFFC400"
-                   StrokeThickness="1"
-                   StrokeDashArray="3,2"
-                   Fill="#30FFC400"
-                   IsHitTestVisible="False"
-                   IsVisible="False"/>
+        <Rectangle x:Name="ShapePreview" Stroke="#FFFFC400" StrokeThickness="1" StrokeDashArray="3,2" Fill="#30FFC400" IsHitTestVisible="False" IsVisible="False" />
 
         <!-- 顶部提示条 -->
-        <Border x:Name="HintPanel"
-                Background="#B4000000"
-                BorderBrush="#40FFFFFF"
-                BorderThickness="1"
-                CornerRadius="4"
-                Padding="18,10"
-                IsHitTestVisible="False">
+        <Border x:Name="HintPanel" Background="#B4000000" BorderBrush="#40FFFFFF" BorderThickness="1" CornerRadius="4" Padding="18,10" IsHitTestVisible="False">
             <StackPanel>
-                <TextBlock x:Name="ReasonText"
-                           Foreground="#FF7FD8FF"
-                           FontSize="15"
-                           FontWeight="SemiBold"
-                           TextAlignment="Center"
-                           Margin="0,0,0,4"
-                           IsVisible="False"/>
-                <TextBlock x:Name="HintText"
-                           Foreground="White"
-                           FontSize="14"
-                           TextAlignment="Center"
-                           Text="移动鼠标自动识别窗口，单击即可捕获；拖动可自由框选（Shift 正方形 / Ctrl+A 全屏 / 方向键微调）"/>
+                <TextBlock x:Name="ReasonText" Foreground="#FF7FD8FF" FontSize="15" FontWeight="SemiBold" TextAlignment="Center" Margin="0,0,0,4" IsVisible="False" />
+                <TextBlock x:Name="HintText" Foreground="White" FontSize="14" TextAlignment="Center" Text="移动鼠标自动识别窗口，单击即可捕获；拖动可自由框选（Shift 正方形 / Ctrl+A 全屏 / 方向键微调）" />
             </StackPanel>
         </Border>
 
         <!-- 框选完成后出现的功能栏（类似 QQ 截图），贴在选区右下角 -->
-        <Border x:Name="Toolbar"
-                Background="#E6202020"
-                BorderBrush="#40FFFFFF"
-                BorderThickness="1"
-                CornerRadius="4"
-                Padding="4"
-                IsVisible="False">
+        <Border x:Name="Toolbar" Background="#E6202020" BorderBrush="#40FFFFFF" BorderThickness="1" CornerRadius="4" Padding="4" IsVisible="False">
             <StackPanel Orientation="Horizontal">
-                <TextBlock x:Name="ToolbarSizeText"
-                           Foreground="#FF9AA0A6"
-                           FontFamily="Consolas" FontSize="12"
-                           VerticalAlignment="Center"
-                           Margin="6,0,8,0"/>
-                <Border Width="1" Background="#33FFFFFF" Margin="0,4"/>
-                <Button x:Name="BtnMosaic"  Classes="captureTool"       Content="马赛克" ToolTip.Tip="涂抹遮盖敏感内容：开启后在选区内拖动"/>
-                <Button x:Name="BtnRect"    Classes="captureTool"       Content="画框"   ToolTip.Tip="画矩形标记框：开启后在选区内拖动"/>
-                <Button x:Name="BtnUndo"    Classes="captureTool"       Content="撤销"   ToolTip.Tip="撤销上一次涂抹 (Ctrl+Z)"/>
-                <Border Width="1" Background="#33FFFFFF" Margin="0,4"/>
-                <Button x:Name="BtnRedo"    Classes="captureTool"       Content="重选"   ToolTip.Tip="重新框选区域"/>
-                <Button x:Name="BtnCopy"    Classes="captureTool"       Content="复制"   ToolTip.Tip="复制到剪贴板 (Ctrl+C)"/>
-                <Button x:Name="BtnSave"    Classes="captureTool"       Content="保存"   ToolTip.Tip="另存为 PNG (Ctrl+S)"/>
-                <Border Width="1" Background="#33FFFFFF" Margin="0,4"/>
-                <Button x:Name="BtnCancel"  Classes="captureTool"       Content="取消"   ToolTip.Tip="放弃本次截图 (Esc)"/>
-                <Button x:Name="BtnConfirm" Classes="captureTool accent" Content="✓ 确认" ToolTip.Tip="确认并使用这张截图 (Enter)"/>
+                <TextBlock x:Name="ToolbarSizeText" Foreground="#FF9AA0A6" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center" Margin="6,0,8,0" />
+                <Border Width="1" Background="#33FFFFFF" Margin="0,4" />
+                <Button x:Name="BtnMosaic" Content="马赛克" ToolTip.Tip="涂抹遮盖敏感内容：开启后在选区内拖动" Classes="ToolButton" />
+                <Button x:Name="BtnRect" Content="画框" ToolTip.Tip="画矩形标记框：开启后在选区内拖动" Classes="ToolButton" />
+                <Button x:Name="BtnUndo" Content="撤销" ToolTip.Tip="撤销上一次涂抹 (Ctrl+Z)" Classes="ToolButton" />
+                <Border Width="1" Background="#33FFFFFF" Margin="0,4" />
+                <Button x:Name="BtnRedo" Content="重选" ToolTip.Tip="重新框选区域" Classes="ToolButton" />
+                <Button x:Name="BtnCopy" Content="复制" ToolTip.Tip="复制到剪贴板 (Ctrl+C)" Classes="ToolButton" />
+                <Button x:Name="BtnSave" Content="保存" ToolTip.Tip="另存为 PNG (Ctrl+S)" Classes="ToolButton" />
+                <Border Width="1" Background="#33FFFFFF" Margin="0,4" />
+                <Button x:Name="BtnCancel" Content="取消" ToolTip.Tip="放弃本次截图 (Esc)" Classes="ToolButton" />
+                <Button x:Name="BtnConfirm" Content="✓ 确认" ToolTip.Tip="确认并使用这张截图 (Enter)" Classes="AccentToolButton" />
             </StackPanel>
         </Border>
 
         <!-- ShareX 风格像素放大镜：跟随光标，最近邻放大，中心十字定位当前像素 -->
-        <Border x:Name="Magnifier"
-                Background="#DC000000"
-                BorderBrush="#8CFFFFFF"
-                BorderThickness="1"
-                CornerRadius="3"
-                Padding="4"
-                IsHitTestVisible="False"
-                IsVisible="False">
+        <Border x:Name="Magnifier" Background="#DC000000" BorderBrush="#8CFFFFFF" BorderThickness="1" CornerRadius="3" Padding="4" IsHitTestVisible="False" IsVisible="False">
             <StackPanel>
                 <Border BorderBrush="#8CFFFFFF" BorderThickness="1">
                     <Grid Width="140" Height="140">
-                        <Image x:Name="MagnifierImage"
-                               Stretch="Fill"
-                               RenderOptions.BitmapInterpolationMode="None"/>
+                        <Image x:Name="MagnifierImage" Stretch="Fill" />
                         <!-- 中心像素十字准星 -->
-                        <Rectangle x:Name="CrosshairV"
-                                   Width="2" Fill="#FF00BFFF"
-                                   HorizontalAlignment="Left" VerticalAlignment="Stretch"/>
-                        <Rectangle x:Name="CrosshairH"
-                                   Height="2" Fill="#FF00BFFF"
-                                   VerticalAlignment="Top" HorizontalAlignment="Stretch"/>
+                        <Rectangle x:Name="CrosshairV" Width="2" Fill="#FF00BFFF" HorizontalAlignment="Left" VerticalAlignment="Stretch" />
+                        <Rectangle x:Name="CrosshairH" Height="2" Fill="#FF00BFFF" VerticalAlignment="Top" HorizontalAlignment="Stretch" />
                     </Grid>
                 </Border>
-                <TextBlock x:Name="MagPosText"
-                           Foreground="White" FontFamily="Consolas" FontSize="12"
-                           Margin="2,4,2,0"/>
-                <TextBlock x:Name="MagSizeText"
-                           Foreground="#FF7FD8FF" FontFamily="Consolas" FontSize="12"
-                           Margin="2,1,2,0"/>
+                <TextBlock x:Name="MagPosText" Foreground="White" FontFamily="Consolas" FontSize="12" Margin="2,4,2,0" />
+                <TextBlock x:Name="MagSizeText" Foreground="#FF7FD8FF" FontFamily="Consolas" FontSize="12" Margin="2,1,2,0" />
                 <StackPanel Orientation="Horizontal" Margin="2,3,2,1">
-                    <Border x:Name="ColorSwatch"
-                            Width="12" Height="12"
-                            BorderBrush="#8CFFFFFF" BorderThickness="1"
-                            VerticalAlignment="Center"/>
-                    <TextBlock x:Name="MagColorText"
-                               Foreground="White" FontFamily="Consolas" FontSize="12"
-                               Margin="5,0,0,0" VerticalAlignment="Center"/>
+                    <Border x:Name="ColorSwatch" Width="12" Height="12" BorderBrush="#8CFFFFFF" BorderThickness="1" VerticalAlignment="Center" />
+                    <TextBlock x:Name="MagColorText" Foreground="White" FontFamily="Consolas" FontSize="12" Margin="5,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
             </StackPanel>
         </Border>

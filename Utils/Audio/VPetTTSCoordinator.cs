@@ -189,15 +189,7 @@ public class VPetTTSCoordinator : IDisposable
 
         try
         {
-            // 预加载
-            var preloadTask = VPetTTSPluginAdapter.Preload(_ttsCoordinator, text, _currentSessionId);
-            if (preloadTask != null)
-            {
-                await preloadTask;
-                Logger.Log("VPetTTSCoordinator: 预加载成功");
-            }
-
-            // 提交请求
+            // 提交后由 VPetTTS 负责合成和播放，调用方按起播信号对齐气泡。
             var submitTask = VPetTTSPluginAdapter.SubmitTTS(_ttsCoordinator, text, _currentSessionId);
             if (submitTask == null)
             {

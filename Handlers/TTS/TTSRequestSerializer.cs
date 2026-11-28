@@ -28,6 +28,7 @@ namespace VPetLLM.Handlers.TTS
             public string Text { get; set; }
             public string ActionContent { get; set; }
             public DateTime RequestTime { get; set; } = DateTime.Now;
+            internal CancellationToken CancellationToken { get; init; }
             public TaskCompletionSource<bool> CompletionSource { get; set; } = new TaskCompletionSource<bool>();
         }
 
@@ -37,9 +38,17 @@ namespace VPetLLM.Handlers.TTS
         /// <param name="text">TTS文本内容</param>
         /// <param name="actionContent">动作内容</param>
         /// <returns>处理是否成功</returns>
-        public async Task<bool> ProcessTTSRequestAsync(string text, string actionContent)
+        public Task<bool> ProcessTTSRequestAsync(string text, string actionContent) =>
+            ProcessTTSRequestAsync(text, actionContent, InterruptManager.Token);
+
+        internal async Task<bool> ProcessTTSRequestAsync(string text, string actionContent, CancellationToken cancellationToken)
         {
-            var request = new TTSRequest { Text = text, ActionContent = actionContent };
+            var request = new TTSRequest
+            {
+                Text = text,
+                ActionContent = actionContent,
+                CancellationToken = cancellationToken
+            };
 
             // 入队和"由我来排空"必须在同一把锁里定下。
             // 分开做的话有一个窗口：排空循环刚看到队列空、还没把 _isProcessing 置回 false 时，
@@ -161,7 +170,6 @@ namespace VPetLLM.Handlers.TTS
             // 开始跟踪操作
             _operationTracker.StartOperation(request.Id, request.Text);
 
-            var plugin = VPetLLM.Instance;
             var vpetTTSIntegration = _smartMessageProcessor?.GetVPetTTSIntegration();
             var useExclusiveSession = vpetTTSIntegration?.IsInExclusiveSession() ?? false;
 
@@ -169,13 +177,12 @@ namespace VPetLLM.Handlers.TTS
 
             try
             {
+                request.CancellationToken.ThrowIfCancellationRequested();
                 // 如果在独占会话中，提交TTS请求并获取请求ID
                 if (useExclusiveSession && vpetTTSIntegration != null)
                 {
                     Logger.Log($"TTSRequestSerializer: 在独占会话中提交TTS请求");
 
-                    // 提交本身会先走一遍预加载（命中批量预加载的缓存则立即返回），
-                    // 所以这里不再单独预加载
                     ttsRequestId = await vpetTTSIntegration.SubmitTTSRequestAsync(request.Text);
                     Logger.Log($"TTSRequestSerializer: TTS请求已提交，请求ID: {ttsRequestId}");
                 }
@@ -183,34 +190,38 @@ namespace VPetLLM.Handlers.TTS
                 // 等语音真正出声，再放气泡 —— 这是气泡/语音同步的关键一步。
                 // 提交只是把请求排进 VPetTTS 的队列，音频可能还在合成、或在等前一句播完；
                 // 在这里显示气泡，字就会比声音早几百毫秒到几秒。
-                var playbackStarted = await WaitForPlaybackStartAsync(vpetTTSIntegration, ttsRequestId);
+                await WaitForPlaybackStartAsync(vpetTTSIntegration, ttsRequestId, request.CancellationToken);
+                request.CancellationToken.ThrowIfCancellationRequested();
 
-                // 标记播放开始
                 _operationTracker.MarkPlaybackStart(request.Id);
-
-                // 执行动作指令（显示气泡等）
-                // 气泡自身的打字速度和停留时长一律沿用宿主默认（按字数计时），不做干预。
-                // 起播已经等到了的话，这段路上的"错峰"延迟要全部让开：那些延迟本来是为了
-                // 摊平低配机器上的瞬时压力，但放在这里就是纯粹让字晚于声音。
-                if (playbackStarted)
-                {
-                    using (BubbleDelayController.BeginAudioAlignedScope())
-                    {
-                        await ExecuteActionAsync(request.ActionContent);
-                    }
-                }
-                else
-                {
-                    await ExecuteActionAsync(request.ActionContent);
-                }
+                await ExecuteActionAsync(request.ActionContent);
 
                 // 等待TTS完成
                 if (useExclusiveSession && !string.IsNullOrEmpty(ttsRequestId) && vpetTTSIntegration != null)
                 {
                     // 在独占会话中，等待请求完成
                     Logger.Log($"TTSRequestSerializer: 等待TTS请求完成，请求ID: {ttsRequestId}");
-                    var timeout = Configuration.TTSCoordinationSettings.Instance.RequestCompleteTimeoutMs / 1000; // 转换为秒
-                    var completed = await vpetTTSIntegration.WaitForRequestCompleteAsync(ttsRequestId, timeout);
+                    var timeoutMs = Math.Max(0, TTSCoordinationSettings.Instance.RequestCompleteTimeoutMs);
+                    var completed = false;
+                    try
+                    {
+                        if (timeoutMs > 0)
+                        {
+                            var timeoutSeconds = (int)Math.Ceiling(timeoutMs / 1000d);
+                            completed = await vpetTTSIntegration.WaitForRequestCompleteAsync(ttsRequestId, timeoutSeconds)
+                                .WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), request.CancellationToken);
+                        }
+                    }
+                    catch (TimeoutException)
+                    {
+                        // 对方可能卡在状态查询；仍按本地超时推进队列。
+                    }
+                    catch (Exception ex) when (!request.CancellationToken.IsCancellationRequested)
+                    {
+                        // 气泡已显示，查询失败不能让调用方再执行一次同一条命令。
+                        Logger.Log($"TTSRequestSerializer: 查询TTS请求完成状态失败: {ex.Message}");
+                    }
+                    request.CancellationToken.ThrowIfCancellationRequested();
 
                     if (completed)
                     {
@@ -244,39 +255,42 @@ namespace VPetLLM.Handlers.TTS
 
         /// <summary>
         /// 等语音真正出声，之后调用方才把气泡放出来。
-        /// 返回是否确实等到了起播信号。
         ///
-        /// 等不到不算异常，一律照常显示气泡：不在独占会话、对方是旧版插件、
-        /// 合成失败、被中断、或等超时了 —— 没出声也得出字，否则用户面对的是
-        /// 一只既不说话也不显示的桌宠。等到与否只影响起点是否对齐，
-        /// 气泡自身的节奏始终沿用宿主默认。
+        /// 旧版插件、合成失败或起播超时仍照常显示气泡。用户中断则取消显示。
         /// </summary>
-        private async Task<bool> WaitForPlaybackStartAsync(
-            VPetTTSIntegrationManager vpetTTSIntegration, string ttsRequestId)
+        private async Task WaitForPlaybackStartAsync(
+            VPetTTSIntegrationManager vpetTTSIntegration, string ttsRequestId, CancellationToken cancellationToken)
         {
             if (vpetTTSIntegration is null || string.IsNullOrEmpty(ttsRequestId))
             {
-                return false;
+                return;
             }
 
-            if (!TTSCoordinationSettings.Instance.EnablePlaybackStartSync)
+            var settings = TTSCoordinationSettings.Instance;
+            if (!settings.EnablePlaybackStartSync || settings.PlaybackStartTimeoutMs <= 0)
             {
-                Logger.Log("TTSRequestSerializer: 起播同步已关闭，沿用旧时序（气泡可能早于语音）");
-                return false;
+                return;
             }
 
-            var timeoutMs = TTSCoordinationSettings.Instance.PlaybackStartTimeoutMs;
-            var waitStart = DateTime.Now;
-
-            var durationMs = await vpetTTSIntegration.WaitForPlaybackStartAsync(ttsRequestId, timeoutMs);
-            var waited = (int)(DateTime.Now - waitStart).TotalMilliseconds;
+            var timeoutMs = settings.PlaybackStartTimeoutMs;
+            var waitStart = global::System.Diagnostics.Stopwatch.StartNew();
+            var durationMs = -1L;
+            try
+            {
+                durationMs = await vpetTTSIntegration.WaitForPlaybackStartAsync(ttsRequestId, timeoutMs)
+                    .WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), cancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                // 旧版或未响应的外部协调器可能没有实现自己的超时。
+            }
+            var waited = waitStart.ElapsedMilliseconds;
 
             // durationMs 只用于记日志：它能直接告诉你旧时序下气泡早出来了多久
             Logger.Log(durationMs >= 0
                 ? $"TTSRequestSerializer: 语音已起播（等待 {waited}ms，音频时长 {durationMs}ms），现在显示气泡"
                 : $"TTSRequestSerializer: 等待 {waited}ms 未检测到起播，直接显示气泡");
 
-            return durationMs >= 0;
         }
 
         /// <summary>

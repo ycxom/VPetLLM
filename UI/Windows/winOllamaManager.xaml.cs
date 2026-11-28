@@ -317,9 +317,7 @@ namespace VPetLLM.UI.Windows
             // 不传就只改内存里的设置：测试不能碰真实的 settings.db
             _saveSettings = saveSettings;
             LoadContext();
-#if VPET_AVALONIA
             Tabs.SelectionChanged += Tabs_SelectionChanged;
-#endif
             Loaded += Window_Loaded;
         }
 

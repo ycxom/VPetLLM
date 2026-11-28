@@ -1,113 +1,120 @@
-<Window x:Class="VPetLLM.UI.Windows.winRecordEditor"
-        xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:CompileBindings="False" RequestedThemeVariant="Light"
-        Title="记忆管理" Height="680" Width="1080"
-        MinHeight="480" MinWidth="820"
-        WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource PrimaryBackgroundBrush}"
-        UseLayoutRounding="True">
-
-    <Window.Resources>
-        <SolidColorBrush x:Key="BackgroundBrush" Color="#F5F5F5"/>
-        <SolidColorBrush x:Key="PrimaryBackgroundBrush" Color="#F5F5F5"/>
-        <SolidColorBrush x:Key="SecondaryBackgroundBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="PrimaryTextBrush" Color="#323130"/>
-        <SolidColorBrush x:Key="SecondaryTextBrush" Color="#605E5C"/>
-        <SolidColorBrush x:Key="BorderBrush" Color="#E1DFDD"/>
-        <SolidColorBrush x:Key="AccentBrush" Color="#0078D4"/>
-        <ControlTheme x:Key="RecordNumberCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
-            <Setter Property="Classes.recordnumber" Value="True"/>
-        </ControlTheme>
-        <ControlTheme x:Key="RecordContentCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
-            <Setter Property="Classes.recordcontent" Value="True"/>
-        </ControlTheme>
-    </Window.Resources>
+<Window x:Class="VPetLLM.UI.Windows.winRecordEditor" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:local="clr-namespace:VPetLLM" mc:Ignorable="d" Title="记忆管理" Height="680" Width="1080" MinHeight="480" MinWidth="820" WindowStartupLocation="CenterScreen" Background="{DynamicResource PrimaryBackgroundBrush}" x:CompileBindings="False">
     <Window.Styles>
-        <Style Selector="Button.secondarybutton, Button.primarybutton, Button.pagerbutton">
-            <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="CornerRadius" Value="5"/>
-            <Setter Property="Cursor" Value="Hand"/>
+        <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Simple.xaml" />
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/CommonSettingsStyles.axaml" />
+        <Style Selector="DataGrid.ModernDataGrid">
+            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="GridLinesVisibility" Value="Horizontal" />
+            <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="RowBackground" Value="Transparent" />
+            <Setter Property="HeadersVisibility" Value="Column" />
+            <Setter Property="SelectionMode" Value="Single" />
+            <Setter Property="RowHeaderWidth" Value="0" />
         </Style>
-        <Style Selector="Button.primarybutton">
-            <Setter Property="Background" Value="{StaticResource AccentBrush}"/>
-            <Setter Property="Foreground" Value="White"/>
+        <Style Selector="DataGridColumnHeader">
+            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
         </Style>
-        <Style Selector="Button.pagerbutton">
-            <Setter Property="Padding" Value="8,4"/>
-            <Setter Property="MinWidth" Value="34"/>
-            <Setter Property="FontSize" Value="14"/>
+        <Style Selector="DataGridRow">
+            <Setter Property="Background" Value="Transparent" />
         </Style>
-        <Style Selector="TextBlock.pagerlabel, TextBlock.panehint">
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}"/>
-            <Setter Property="FontSize" Value="12.5"/>
+        <Style Selector="DataGridRow:pointerover">
+            <Setter Property="Background" Value="{StaticResource HoverBrush}" />
         </Style>
-        <Style Selector="TextBlock.panehint">
-            <Setter Property="TextWrapping" Value="Wrap"/>
+        <Style Selector="DataGridRow:selected">
+            <Setter Property="Background" Value="#E5F1FB" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
         </Style>
-        <Style Selector="TextBlock.tabheadertext">
-            <Setter Property="FontSize" Value="14"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Margin" Value="4,2"/>
+        <Style Selector="TextBlock.Cell">
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
         </Style>
-        <Style Selector="Border.gridframe, Border.pagerbar">
-            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+        <Style Selector="TextBlock.CellWrap">
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="MaxHeight" Value="76" />
+            <Setter Property="ToolTip.Tip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
         </Style>
-        <Style Selector="Border.gridframe">
-            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
+        <Style Selector="TextBlock.CellMuted">
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
         </Style>
-        <Style Selector="Border.pagerbar">
-            <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-            <Setter Property="BorderThickness" Value="0,1,0,0"/>
-            <Setter Property="Padding" Value="12,8"/>
-            <Setter Property="CornerRadius" Value="0,0,5,5"/>
+        <Style Selector="TextBlock.CellNumber">
+            <Setter Property="Padding" Value="8,10,16,10" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+            <Setter Property="TextAlignment" Value="Right" />
         </Style>
-        <Style Selector="DataGrid.recordgrid">
-            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
-            <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource BorderBrush}"/>
-            <Setter Property="HeadersVisibility" Value="Column"/>
-            <Setter Property="SelectionMode" Value="Single"/>
+        <Style Selector="TextBox.CellEditor">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="AcceptsReturn" Value="True" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="MaxHeight" Value="160" />
         </Style>
-        <Style Selector="DataGrid.recordgrid DataGridRow">
-            <Setter Property="MinHeight" Value="40"/>
+        <Style Selector="Border.GridFrame">
+            <Setter Property="Background" Value="{StaticResource SecondaryBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
         </Style>
-        <Style Selector="DataGrid.recordgrid DataGridColumnHeader">
-            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="Padding" Value="12,10"/>
+        <Style Selector="Border.PagerBar">
+            <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="CornerRadius" Value="0,0,5,5" />
         </Style>
-        <Style Selector="DataGrid.recordgrid DataGridCell TextBlock">
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="VerticalAlignment" Value="Top"/>
+        <Style Selector="Button.PagerButton">
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinWidth" Value="34" />
+            <Setter Property="FontSize" Value="14" />
         </Style>
-        <Style Selector="DataGridCell.recordnumber TextBlock">
-            <Setter Property="TextAlignment" Value="Right"/>
+        <Style Selector="TextBlock.PagerLabel">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
         </Style>
-        <Style Selector="DataGridCell.recordcontent TextBlock">
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="MaxHeight" Value="76"/>
-            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-            <Setter Property="ToolTip.Tip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-            <Setter Property="ToolTip.ShowDelay" Value="400"/>
+        <Style Selector="TextBlock.PaneHint">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
         </Style>
-        <Style Selector="DataGridCell.recordcontent TextBox">
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="AcceptsReturn" Value="True"/>
-            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
-            <Setter Property="MaxHeight" Value="160"/>
+        <Style Selector="TextBlock.TabHeaderText">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="4,2" />
         </Style>
     </Window.Styles>
 
+    <!--
+        版面规矩（上一版乱就乱在没守住这几条）：
+        · 操作按钮只出现在它作用的那一层——只影响某个表的放在该表工具栏，
+          影响整窗的（保存/取消）才放窗口底栏。上一版两处各有一个"删除选中"。
+        · 单元格外观集中成几个具名样式，不再每列内联一份。
+        · 强调手段只用一种：横向分隔线。斑马纹、竖网格线、卡片阴影全部去掉。
+    -->
+    
+
     <Grid Margin="20,16,20,16">
         <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <TabControl Grid.Row="0" x:Name="TabControl_Main" Background="Transparent" BorderThickness="0">
@@ -115,77 +122,52 @@
             <!-- ══ 重要记忆 ══════════════════════════════════════════ -->
             <TabItem x:Name="TabItem_Records">
                 <TabItem.Header>
-                    <TextBlock x:Name="Text_Tab_Records" Text="重要记忆"
-                               Classes="tabheadertext"/>
+                    <TextBlock x:Name="Text_Tab_Records" Text="重要记忆" Classes="TabHeaderText" />
                 </TabItem.Header>
 
                 <Grid Margin="0,14,0,0">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
                     <!-- 工具栏：左边说明这张表是什么，右边放只影响这张表的操作 -->
                     <Grid Grid.Row="0" Margin="0,0,0,10">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock Grid.Column="0" x:Name="Text_Records_Hint"
-                                   Classes="panehint" Margin="2,0,16,0"
-                                   Text="桌宠长期记住的事实，每轮对话都会随提示词一起带上。权重越高越优先保留。"/>
+                        <TextBlock Grid.Column="0" x:Name="Text_Records_Hint" Margin="2,0,16,0" Text="桌宠长期记住的事实，每轮对话都会随提示词一起带上。权重越高越优先保留。" Classes="PaneHint" />
 
-                        <Button Grid.Column="1" x:Name="Button_Delete" Content="删除选中"
-                                Click="Button_Delete_Click"
-                                Classes="secondarybutton"/>
+                        <Button Grid.Column="1" x:Name="Button_Delete" Content="删除选中" Click="Button_Delete_Click" Classes="SecondaryButton" />
                     </Grid>
 
-                    <Border Grid.Row="1" Classes="gridframe">
+                    <Border Grid.Row="1" Classes="GridFrame">
                         <Grid>
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="*"/>
-                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <DataGrid Grid.Row="0" x:Name="DataGrid_Records"
-                                      AutoGenerateColumns="False"
-                                      ItemsSource="{Binding DisplayRecords}"
-                                      Classes="recordgrid"
-                                      HorizontalScrollBarVisibility="Disabled"
-                                      VerticalScrollBarVisibility="Auto">
+                            <DataGrid Grid.Row="0" x:Name="DataGrid_Records" AutoGenerateColumns="False" ItemsSource="{Binding DisplayRecords}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" Classes="ModernDataGrid">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="ID"
-                                                        Binding="{Binding Id}" Width="64" IsReadOnly="True" CellTheme="{StaticResource RecordNumberCell}"/>
-                                    <DataGridTextColumn Header="内容" Width="*" Binding="{Binding Content}" CellTheme="{StaticResource RecordContentCell}"/>
-                                    <DataGridTextColumn Header="权重"
-                                                        Binding="{Binding Weight}" Width="76" CellTheme="{StaticResource RecordNumberCell}"/>
-                                    <DataGridTextColumn Header="创建时间"
-                                                        Binding="{Binding CreatedAt, StringFormat='yyyy-MM-dd HH:mm'}"
-                                                        Width="140" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="64" IsReadOnly="True" />
+                                    <DataGridTextColumn Header="内容" Binding="{Binding Content}" Width="*" />
+                                    <DataGridTextColumn Header="权重" Binding="{Binding Weight}" Width="76" />
+                                    <DataGridTextColumn Header="创建时间" Binding="{Binding CreatedAt, StringFormat='yyyy-MM-dd HH:mm'}" Width="140" IsReadOnly="True" />
                                 </DataGrid.Columns>
                             </DataGrid>
 
-                            <Border Grid.Row="1" Classes="pagerbar">
+                            <Border Grid.Row="1" Classes="PagerBar">
                                 <Grid>
-                                    <TextBlock x:Name="Text_Records_Count" HorizontalAlignment="Left"
-                                               Classes="pagerlabel"/>
+                                    <TextBlock x:Name="Text_Records_Count" HorizontalAlignment="Left" Classes="PagerLabel" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                        <Button x:Name="Button_Records_First" Content="«"
-                                                Classes="pagerbutton"
-                                                Click="RecordsFirstPage_Click"/>
-                                        <Button x:Name="Button_Records_Prev" Content="‹" Margin="6,0,0,0"
-                                                Classes="pagerbutton"
-                                                Click="RecordsPrevPage_Click"/>
-                                        <TextBlock x:Name="Text_Records_Page" Margin="14,0" MinWidth="92"
-                                                   TextAlignment="Center"
-                                                   Classes="pagerlabel"/>
-                                        <Button x:Name="Button_Records_Next" Content="›" Margin="0,0,6,0"
-                                                Classes="pagerbutton"
-                                                Click="RecordsNextPage_Click"/>
-                                        <Button x:Name="Button_Records_Last" Content="»"
-                                                Classes="pagerbutton"
-                                                Click="RecordsLastPage_Click"/>
+                                        <Button x:Name="Button_Records_First" Content="«" Click="RecordsFirstPage_Click" Classes="PagerButton" />
+                                        <Button x:Name="Button_Records_Prev" Content="‹" Margin="6,0,0,0" Click="RecordsPrevPage_Click" Classes="PagerButton" />
+                                        <TextBlock x:Name="Text_Records_Page" Margin="14,0" MinWidth="92" TextAlignment="Center" Classes="PagerLabel" />
+                                        <Button x:Name="Button_Records_Next" Content="›" Margin="0,0,6,0" Click="RecordsNextPage_Click" Classes="PagerButton" />
+                                        <Button x:Name="Button_Records_Last" Content="»" Click="RecordsLastPage_Click" Classes="PagerButton" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -197,90 +179,59 @@
             <!-- ══ 溢出总结 ══════════════════════════════════════════ -->
             <TabItem x:Name="TabItem_Overflow">
                 <TabItem.Header>
-                    <TextBlock x:Name="Text_Tab_Overflow" Text="溢出总结"
-                               Classes="tabheadertext"/>
+                    <TextBlock x:Name="Text_Tab_Overflow" Text="溢出总结" Classes="TabHeaderText" />
                 </TabItem.Header>
 
                 <Grid Margin="0,14,0,0">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0" Margin="0,0,0,10">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock Grid.Column="0" x:Name="Text_Overflow_Hint"
-                                   Classes="panehint" Margin="2,0,16,0"
-                                   Text="上下文超出长度上限时，被压缩归档的旧对话。删除会连带回滚对应的检查点。"/>
+                        <TextBlock Grid.Column="0" x:Name="Text_Overflow_Hint" Margin="2,0,16,0" Text="上下文超出长度上限时，被压缩归档的旧对话。删除会连带回滚对应的检查点。" Classes="PaneHint" />
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal">
                             <!-- 已合并的旧分段、什么都没总结出来的空片默认不列：它们不进提示词，
                                  混在一起会让人以为那些内容还在生效 -->
-                            <CheckBox x:Name="CheckBox_Overflow_ShowInactive" Content="显示已合并/空片"
-                                      VerticalAlignment="Center" Margin="0,0,14,0"
-
-                                      Click="CheckBox_Overflow_ShowInactive_Click"/>
-                            <Button x:Name="Button_Overflow_Delete" Content="删除选中"
-                                    Click="Button_OverflowDelete_Click" Margin="0,0,8,0"
-                                    Classes="secondarybutton"/>
-                            <Button x:Name="Button_Overflow_ClearAll" Content="全部清空"
-                                    Click="Button_OverflowClearAll_Click"
-                                    Classes="secondarybutton"/>
+                            <CheckBox x:Name="CheckBox_Overflow_ShowInactive" Content="显示已合并/空片" VerticalAlignment="Center" Margin="0,0,14,0" Click="CheckBox_Overflow_ShowInactive_Click" Classes="ModernCheckBox" />
+                            <Button x:Name="Button_Overflow_Delete" Content="删除选中" Margin="0,0,8,0" Click="Button_OverflowDelete_Click" Classes="SecondaryButton" />
+                            <Button x:Name="Button_Overflow_ClearAll" Content="全部清空" Click="Button_OverflowClearAll_Click" Classes="SecondaryButton" />
                         </StackPanel>
                     </Grid>
 
-                    <Border Grid.Row="1" Classes="gridframe">
+                    <Border Grid.Row="1" Classes="GridFrame">
                         <Grid>
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="*"/>
-                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <DataGrid Grid.Row="0" x:Name="DataGrid_Overflow"
-                                      AutoGenerateColumns="False"
-                                      Classes="recordgrid"
-                                      HorizontalScrollBarVisibility="Disabled"
-                                      VerticalScrollBarVisibility="Auto">
+                            <DataGrid Grid.Row="0" x:Name="DataGrid_Overflow" AutoGenerateColumns="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" Classes="ModernDataGrid">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="ID"
-                                                        Binding="{Binding Id}" Width="64" IsReadOnly="True" CellTheme="{StaticResource RecordNumberCell}"/>
-                                    <DataGridTextColumn Header="总结内容" Width="*" Binding="{Binding SummaryText}" CellTheme="{StaticResource RecordContentCell}"/>
-                                    <DataGridTextColumn Header="状态"
-                                                        Binding="{Binding KindDisplay}" Width="84" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="消息范围"
-                                                        Binding="{Binding RangeDisplay}" Width="110" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="Token"
-                                                        Binding="{Binding TokenCount}" Width="80" IsReadOnly="True" CellTheme="{StaticResource RecordNumberCell}"/>
-                                    <DataGridTextColumn Header="创建时间"
-                                                        Binding="{Binding CreatedAt, StringFormat='yyyy-MM-dd HH:mm'}"
-                                                        Width="140" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="64" IsReadOnly="True" />
+                                    <DataGridTextColumn Header="总结内容" Binding="{Binding SummaryText}" Width="*" />
+                                    <DataGridTextColumn Header="状态" Binding="{Binding KindDisplay}" Width="84" IsReadOnly="True" />
+                                    <DataGridTextColumn Header="消息范围" Binding="{Binding RangeDisplay}" Width="110" IsReadOnly="True" />
+                                    <DataGridTextColumn Header="Token" Binding="{Binding TokenCount}" Width="80" IsReadOnly="True" />
+                                    <DataGridTextColumn Header="创建时间" Binding="{Binding CreatedAt, StringFormat='yyyy-MM-dd HH:mm'}" Width="140" IsReadOnly="True" />
                                 </DataGrid.Columns>
                             </DataGrid>
 
-                            <Border Grid.Row="1" Classes="pagerbar">
+                            <Border Grid.Row="1" Classes="PagerBar">
                                 <Grid>
-                                    <TextBlock x:Name="Text_Overflow_Count" HorizontalAlignment="Left"
-                                               Classes="pagerlabel"/>
+                                    <TextBlock x:Name="Text_Overflow_Count" HorizontalAlignment="Left" Classes="PagerLabel" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                        <Button x:Name="Button_Overflow_First" Content="«"
-                                                Classes="pagerbutton"
-                                                Click="OverflowFirstPage_Click"/>
-                                        <Button x:Name="Button_Overflow_Prev" Content="‹" Margin="6,0,0,0"
-                                                Classes="pagerbutton"
-                                                Click="OverflowPrevPage_Click"/>
-                                        <TextBlock x:Name="Text_Overflow_Page" Margin="14,0" MinWidth="92"
-                                                   TextAlignment="Center"
-                                                   Classes="pagerlabel"/>
-                                        <Button x:Name="Button_Overflow_Next" Content="›" Margin="0,0,6,0"
-                                                Classes="pagerbutton"
-                                                Click="OverflowNextPage_Click"/>
-                                        <Button x:Name="Button_Overflow_Last" Content="»"
-                                                Classes="pagerbutton"
-                                                Click="OverflowLastPage_Click"/>
+                                        <Button x:Name="Button_Overflow_First" Content="«" Click="OverflowFirstPage_Click" Classes="PagerButton" />
+                                        <Button x:Name="Button_Overflow_Prev" Content="‹" Margin="6,0,0,0" Click="OverflowPrevPage_Click" Classes="PagerButton" />
+                                        <TextBlock x:Name="Text_Overflow_Page" Margin="14,0" MinWidth="92" TextAlignment="Center" Classes="PagerLabel" />
+                                        <Button x:Name="Button_Overflow_Next" Content="›" Margin="0,0,6,0" Click="OverflowNextPage_Click" Classes="PagerButton" />
+                                        <Button x:Name="Button_Overflow_Last" Content="»" Click="OverflowLastPage_Click" Classes="PagerButton" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -292,86 +243,65 @@
             <!-- ══ 关系星云 ══════════════════════════════════════════ -->
             <TabItem x:Name="TabItem_Nebula">
                 <TabItem.Header>
-                    <TextBlock x:Name="Text_Tab_Nebula" Text="关系星云"
-                               Classes="tabheadertext"/>
+                    <TextBlock x:Name="Text_Tab_Nebula" Text="关系星云" Classes="TabHeaderText" />
                 </TabItem.Header>
 
                 <Grid Margin="0,14,0,0">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0" Margin="0,0,0,10">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock Grid.Column="0" x:Name="Text_Nebula_Hint"
-                                   Classes="panehint" Margin="2,0,16,0"
-                                   Text="从溢出总结和重要记忆里拆出的人物、话题与事实。同色是一个社区；拖动平移、滚轮缩放、双击复位。"/>
+                        <TextBlock Grid.Column="0" x:Name="Text_Nebula_Hint" Margin="2,0,16,0" Text="从溢出总结和重要记忆里拆出的人物、话题与事实。同色是一个社区；拖动平移、滚轮缩放、双击复位。" Classes="PaneHint" />
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal">
-                            <CheckBox x:Name="CheckBox_Nebula_ShowFacts" Content="显示事实"
-                                      IsChecked="True" VerticalAlignment="Center" Margin="0,0,14,0"
-
-                                      Click="CheckBox_Nebula_ShowFacts_Click"/>
-                            <Button x:Name="Button_Nebula_Relayout" Content="重新布局"
-                                    Click="Button_Nebula_Relayout_Click"
-                                    Classes="secondarybutton"/>
+                            <CheckBox x:Name="CheckBox_Nebula_ShowFacts" Content="显示事实" IsChecked="True" VerticalAlignment="Center" Margin="0,0,14,0" Click="CheckBox_Nebula_ShowFacts_Click" Classes="ModernCheckBox" />
+                            <Button x:Name="Button_Nebula_Relayout" Content="重新布局" Click="Button_Nebula_Relayout_Click" Classes="SecondaryButton" />
                         </StackPanel>
                     </Grid>
 
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="280"/>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="280" />
                         </Grid.ColumnDefinitions>
 
                         <!-- 星云控件在代码里建好塞进来：自定义控件在 XAML 里起名会被 VPetLLM.VPetLLM 截胡 -->
                         <Grid Grid.Column="0">
-                            <Border x:Name="Border_NebulaHost" Background="#06080F"
-                                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"/>
+                            <Border x:Name="Border_NebulaHost" Background="#06080F" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" />
 
-                            <TextBlock x:Name="Text_Nebula_Status" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420"
-                                       FontSize="13.5" Foreground="#B8C2E0" IsHitTestVisible="False"/>
+                            <TextBlock x:Name="Text_Nebula_Status" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" FontSize="13.5" Foreground="#B8C2E0" IsHitTestVisible="False" />
 
-                            <TextBlock x:Name="Text_Nebula_Stats" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                                       Margin="12,0,0,10" FontSize="12" Foreground="#8E9AC0" IsHitTestVisible="False"/>
+                            <TextBlock x:Name="Text_Nebula_Stats" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,0,0,10" FontSize="12" Foreground="#8E9AC0" IsHitTestVisible="False" />
                         </Grid>
 
-                        <Border Grid.Column="1" Margin="12,0,0,0" Padding="14,12"
-                                Classes="gridframe">
+                        <Border Grid.Column="1" Margin="12,0,0,0" Padding="14,12" Classes="GridFrame">
                             <Grid>
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
 
-                                <TextBlock Grid.Row="0" x:Name="Text_Nebula_Title" FontSize="15" FontWeight="SemiBold"
-                                           TextWrapping="Wrap" Foreground="{StaticResource PrimaryTextBrush}"/>
-                                <TextBlock Grid.Row="1" x:Name="Text_Nebula_Meta" Margin="0,4,0,0"
-                                           Classes="panehint"/>
-                                <TextBlock Grid.Row="2" x:Name="Text_Nebula_ListHeader" Margin="0,14,0,6"
-                                           FontSize="12.5" FontWeight="SemiBold"
-                                           Foreground="{StaticResource SecondaryTextBrush}"/>
+                                <TextBlock Grid.Row="0" x:Name="Text_Nebula_Title" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource PrimaryTextBrush}" />
+                                <TextBlock Grid.Row="1" x:Name="Text_Nebula_Meta" Margin="0,4,0,0" Classes="PaneHint" />
+                                <TextBlock Grid.Row="2" x:Name="Text_Nebula_ListHeader" Margin="0,14,0,6" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource SecondaryTextBrush}" />
 
-                                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled">
+                                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <ItemsControl x:Name="List_Nebula_Items">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1"
-                                                        Padding="0,7">
+                                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,7">
                                                     <StackPanel>
-                                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13"
-                                                                   Foreground="{StaticResource PrimaryTextBrush}"/>
-                                                        <TextBlock Text="{Binding Meta}" Margin="0,2,0,0" FontSize="11.5"
-                                                                   Foreground="{StaticResource SecondaryTextBrush}"/>
+                                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource PrimaryTextBrush}" />
+                                                        <TextBlock Text="{Binding Meta}" Margin="0,2,0,0" FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" />
                                                     </StackPanel>
                                                 </Border>
                                             </DataTemplate>
@@ -387,16 +317,11 @@
 
         <!-- 底栏只放影响整个窗口的两个动作 -->
         <Grid Grid.Row="1" Margin="0,16,0,0">
-            <TextBlock x:Name="Text_DirtyHint" HorizontalAlignment="Left" VerticalAlignment="Center"
-                       Classes="pagerlabel"/>
+            <TextBlock x:Name="Text_DirtyHint" HorizontalAlignment="Left" VerticalAlignment="Center" Classes="PagerLabel" />
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="Button_Cancel" Content="取消"
-                        Click="Button_Cancel_Click" Margin="0,0,8,0"
-                        Classes="secondarybutton"/>
-                <Button x:Name="Button_Save" Content="保存"
-                        Click="Button_Save_Click"
-                        Classes="primarybutton"/>
+                <Button x:Name="Button_Cancel" Content="取消" Margin="0,0,8,0" Click="Button_Cancel_Click" Classes="SecondaryButton" />
+                <Button x:Name="Button_Save" Content="保存" Click="Button_Save_Click" Classes="PrimaryButton" />
             </StackPanel>
         </Grid>
     </Grid>

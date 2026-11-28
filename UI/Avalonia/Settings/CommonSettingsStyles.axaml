@@ -1,143 +1,294 @@
-<Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<Styles xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns="https://github.com/avaloniaui">
+    <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/ColorsStyles.axaml" />
     <Styles.Resources>
-        <SolidColorBrush x:Key="BackgroundBrush" Color="#F5F5F5"/>
-        <SolidColorBrush x:Key="PrimaryBackgroundBrush" Color="#F5F5F5"/>
-        <SolidColorBrush x:Key="SecondaryBackgroundBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="AccentBrush" Color="#0078D4"/>
-        <SolidColorBrush x:Key="AccentHoverBrush" Color="#106EBE"/>
-        <SolidColorBrush x:Key="AccentPressedBrush" Color="#005A9E"/>
-        <SolidColorBrush x:Key="PrimaryBrush" Color="#0078D4"/>
-        <SolidColorBrush x:Key="SecondaryBrush" Color="#F3F2F1"/>
-        <SolidColorBrush x:Key="HoverBrush" Color="#F3F2F1"/>
-        <SolidColorBrush x:Key="PressedBrush" Color="#EDEBE9"/>
-        <SolidColorBrush x:Key="DisabledBrush" Color="#F3F2F1"/>
-        <SolidColorBrush x:Key="PrimaryTextBrush" Color="#323130"/>
-        <SolidColorBrush x:Key="SecondaryTextBrush" Color="#605E5C"/>
-        <SolidColorBrush x:Key="DisabledTextBrush" Color="#A19F9D"/>
-        <SolidColorBrush x:Key="WhiteTextBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="BorderBrush" Color="#E1DFDD"/>
-        <SolidColorBrush x:Key="FocusBorderBrush" Color="#0078D4"/>
-        <SolidColorBrush x:Key="HoverBorderBrush" Color="#C7C7C7"/>
-        <SolidColorBrush x:Key="SuccessBrush" Color="#107C10"/>
-        <SolidColorBrush x:Key="WarningBrush" Color="#FF8C00"/>
-        <SolidColorBrush x:Key="ErrorBrush" Color="#D13438"/>
-        <SolidColorBrush x:Key="ControlBackgroundBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="ControlHoverBrush" Color="#F3F2F1"/>
-        <SolidColorBrush x:Key="ControlPressedBrush" Color="#EDEBE9"/>
-        <SolidColorBrush x:Key="ControlDisabledBrush" Color="#F3F2F1"/>
-        <SolidColorBrush x:Key="QuickSelectedBackgroundBrush" Color="#EFF6FC"/>
-        <SolidColorBrush x:Key="QuickNoticeBackgroundBrush" Color="#FFF4E5"/>
+        <ControlTheme x:Key="LanguageComboBoxItem" TargetType="ComboBoxItem">
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="ContentTemplate">
+                        <Setter.Value>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal"><StackPanel.Styles><Style Selector="TextBlock#LanguageIconText"><Setter Property="Text" Value="🌐" /></Style><Style Selector="Border#LanguageIcon"><Setter Property="Background" Value="{StaticResource AccentBrush}" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=简体中文]"><Setter Property="Text" Value="🇨🇳" /></Style><Style Selector="Border#LanguageIcon[Tag=简体中文]"><Setter Property="Background" Value="#DE2910" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=繁體中文]"><Setter Property="Text" Value="🇹🇼" /></Style><Style Selector="Border#LanguageIcon[Tag=繁體中文]"><Setter Property="Background" Value="#FE0000" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=English]"><Setter Property="Text" Value="🇺🇸" /></Style><Style Selector="Border#LanguageIcon[Tag=English]"><Setter Property="Background" Value="#B22234" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=日本語]"><Setter Property="Text" Value="🇯🇵" /></Style><Style Selector="Border#LanguageIcon[Tag=日本語]"><Setter Property="Background" Value="#BC002D" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=한국어]"><Setter Property="Text" Value="🇰🇷" /></Style><Style Selector="Border#LanguageIcon[Tag=한국어]"><Setter Property="Background" Value="#CD2E3A" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=Français]"><Setter Property="Text" Value="🇫🇷" /></Style><Style Selector="Border#LanguageIcon[Tag=Français]"><Setter Property="Background" Value="#0055A4" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=Deutsch]"><Setter Property="Text" Value="🇩🇪" /></Style><Style Selector="Border#LanguageIcon[Tag=Deutsch]"><Setter Property="Background" Value="#000000" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=Español]"><Setter Property="Text" Value="🇪🇸" /></Style><Style Selector="Border#LanguageIcon[Tag=Español]"><Setter Property="Background" Value="#AA151B" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=Русский]"><Setter Property="Text" Value="🇷🇺" /></Style><Style Selector="Border#LanguageIcon[Tag=Русский]"><Setter Property="Background" Value="#0039A6" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=Português]"><Setter Property="Text" Value="🇵🇹" /></Style><Style Selector="Border#LanguageIcon[Tag=Português]"><Setter Property="Background" Value="#046A38" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=Italiano]"><Setter Property="Text" Value="🇮🇹" /></Style><Style Selector="Border#LanguageIcon[Tag=Italiano]"><Setter Property="Background" Value="#009246" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=中文]"><Setter Property="Text" Value="中" /></Style><Style Selector="Border#LanguageIcon[Tag=中文]"><Setter Property="Background" Value="#DE2910" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=英文]"><Setter Property="Text" Value="EN" /></Style><Style Selector="Border#LanguageIcon[Tag=英文]"><Setter Property="Background" Value="#B22234" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=日文]"><Setter Property="Text" Value="日" /></Style><Style Selector="Border#LanguageIcon[Tag=日文]"><Setter Property="Background" Value="#BC002D" /></Style><Style Selector="TextBlock#LanguageIconText[Tag=韩文]"><Setter Property="Text" Value="한" /></Style><Style Selector="Border#LanguageIcon[Tag=韩文]"><Setter Property="Background" Value="#CD2E3A" /></Style></StackPanel.Styles>
+                                    <!-- 语言图标/国旗 -->
+                                    <Border x:Name="LanguageIcon" CornerRadius="3" Width="20" Height="20" Margin="0,0,8,0" Tag="{Binding}">
+                                        <TextBlock x:Name="LanguageIconText" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" Tag="{Binding}" />
+                                    </Border>
+                                    
+                                    <!-- 语言名称 -->
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                
+                            </DataTemplate>
+                        </Setter.Value>
+                    </Setter>
+        </ControlTheme>
+        <ControlTheme x:Key="ModelComboBoxItem" TargetType="ComboBoxItem">
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="ContentTemplate">
+                        <Setter.Value>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal"><StackPanel.Styles><Style Selector="TextBlock#ModelIconText"><Setter Property="Text" Value="🤖" /></Style><Style Selector="Border#ModelIcon"><Setter Property="Background" Value="{StaticResource AccentBrush}" /></Style><Style Selector="TextBlock#ModelIconText[Tag=gpt-4]"><Setter Property="Text" Value="4" /></Style><Style Selector="Border#ModelIcon[Tag=gpt-4]"><Setter Property="Background" Value="#10A37F" /></Style><Style Selector="TextBlock#ModelIconText[Tag=gpt-4-turbo]"><Setter Property="Text" Value="4T" /></Style><Style Selector="Border#ModelIcon[Tag=gpt-4-turbo]"><Setter Property="Background" Value="#10A37F" /></Style><Style Selector="TextBlock#ModelIconText[Tag=gpt-4o]"><Setter Property="Text" Value="4o" /></Style><Style Selector="Border#ModelIcon[Tag=gpt-4o]"><Setter Property="Background" Value="#10A37F" /></Style><Style Selector="TextBlock#ModelIconText[Tag=gpt-3.5-turbo]"><Setter Property="Text" Value="3.5" /></Style><Style Selector="Border#ModelIcon[Tag=gpt-3.5-turbo]"><Setter Property="Background" Value="#10A37F" /></Style><Style Selector="TextBlock#ModelIconText[Tag=gemini-pro]"><Setter Property="Text" Value="💎" /></Style><Style Selector="Border#ModelIcon[Tag=gemini-pro]"><Setter Property="Background" Value="#4285F4" /></Style><Style Selector="TextBlock#ModelIconText[Tag=gemini-1.5-pro]"><Setter Property="Text" Value="💎" /></Style><Style Selector="Border#ModelIcon[Tag=gemini-1.5-pro]"><Setter Property="Background" Value="#4285F4" /></Style><Style Selector="TextBlock#ModelIconText[Tag=llama2]"><Setter Property="Text" Value="🦙" /></Style><Style Selector="Border#ModelIcon[Tag=llama2]"><Setter Property="Background" Value="#FF6B35" /></Style><Style Selector="TextBlock#ModelIconText[Tag=llama3]"><Setter Property="Text" Value="🦙" /></Style><Style Selector="Border#ModelIcon[Tag=llama3]"><Setter Property="Background" Value="#FF6B35" /></Style><Style Selector="TextBlock#ModelIconText[Tag=llama3.1]"><Setter Property="Text" Value="🦙" /></Style><Style Selector="Border#ModelIcon[Tag=llama3.1]"><Setter Property="Background" Value="#FF6B35" /></Style><Style Selector="TextBlock#ModelIconText[Tag=codellama]"><Setter Property="Text" Value="💻" /></Style><Style Selector="Border#ModelIcon[Tag=codellama]"><Setter Property="Background" Value="#059669" /></Style><Style Selector="TextBlock#ModelIconText[Tag=mistral]"><Setter Property="Text" Value="🌪️" /></Style><Style Selector="Border#ModelIcon[Tag=mistral]"><Setter Property="Background" Value="#7C3AED" /></Style><Style Selector="TextBlock#ModelIconText[Tag=phi3]"><Setter Property="Text" Value="Φ" /></Style><Style Selector="Border#ModelIcon[Tag=phi3]"><Setter Property="Background" Value="#0078D4" /></Style><Style Selector="TextBlock#ModelIconText[Tag=qwen]"><Setter Property="Text" Value="通" /></Style><Style Selector="Border#ModelIcon[Tag=qwen]"><Setter Property="Background" Value="#FF6600" /></Style><Style Selector="TextBlock#ModelIconText[Tag=qwen2]"><Setter Property="Text" Value="通" /></Style><Style Selector="Border#ModelIcon[Tag=qwen2]"><Setter Property="Background" Value="#FF6600" /></Style></StackPanel.Styles>
+                                    <!-- 模型图标 -->
+                                    <Border x:Name="ModelIcon" CornerRadius="3" Width="20" Height="20" Margin="0,0,8,0" Tag="{Binding}">
+                                        <TextBlock x:Name="ModelIconText" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" Tag="{Binding}" />
+                                    </Border>
+                                    
+                                    <!-- 模型名称 -->
+                                    <TextBlock Text="{Binding}" VerticalAlignment="Center" FontFamily="Consolas, 'Courier New', monospace" />
+                                </StackPanel>
+                                
+                            </DataTemplate>
+                        </Setter.Value>
+                    </Setter>
+        </ControlTheme>
     </Styles.Resources>
-
     <Style Selector="Button.ModernButton">
-        <Setter Property="Background" Value="{StaticResource SecondaryBrush}"/>
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="16,8"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="FontWeight" Value="Normal"/>
-        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Background" Value="{StaticResource SecondaryBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="16,8" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </Border>
+                    
+                </ControlTemplate>
+        </Setter>
     </Style>
-
+    <Style Selector="Button.ModernButton:pointerover">
+        <Setter Property="Background" Value="{StaticResource HoverBrush}" />
+    </Style>
+    <Style Selector="Button.ModernButton:pressed">
+        <Setter Property="Background" Value="{StaticResource PressedBrush}" />
+    </Style>
+    <Style Selector="Button.ModernButton:disabled">
+        <Setter Property="Background" Value="{StaticResource DisabledBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+    </Style>
     <Style Selector="Button.PrimaryButton">
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="16,8"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="FontWeight" Value="Normal"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Background" Value="{StaticResource PrimaryBrush}"/>
-        <Setter Property="Foreground" Value="White"/>
-        <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}"/>
+        <Setter Property="Background" Value="{StaticResource PrimaryBrush}" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="16,8" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </Border>
+                    
+                </ControlTemplate>
+        </Setter>
     </Style>
-
+    <Style Selector="Button.PrimaryButton:pointerover /template/ Border#Bd">
+        <Setter Property="Background" Value="{StaticResource AccentHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
+    </Style>
+    <Style Selector="Button.PrimaryButton:pressed /template/ Border#Bd">
+        <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
+    </Style>
+    <Style Selector="Button.PrimaryButton:disabled">
+        <Setter Property="Opacity" Value="0.5" />
+    </Style>
     <Style Selector="Button.SecondaryButton">
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="16,8"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="FontWeight" Value="Normal"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="16,8" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </Border>
+                    
+                </ControlTemplate>
+        </Setter>
     </Style>
-
     <Style Selector="TextBox.ModernTextBox">
-        <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="12,8"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="MinHeight" Value="36"/>
+        <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="MinHeight" Value="36" />
     </Style>
-
-    <Style Selector="ComboBox.ModernComboBox, ComboBox.ModelComboBox, ComboBox.LanguageComboBox">
-        <Setter Property="Background" Value="{StaticResource ControlBackgroundBrush}"/>
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="MinHeight" Value="36"/>
-        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Style Selector="TextBox.ModernTextBox:not(:focus)">
+        <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
     </Style>
-
-    <Style Selector="ComboBox.LanguageComboBox">
-        <Setter Property="Padding" Value="12,8"/>
+    <Style Selector="TextBox.ModernTextBox:pointerover">
+        <Setter Property="BorderBrush" Value="{StaticResource HoverBorderBrush}" />
     </Style>
-
+    <Style Selector="TextBox.ModernTextBox:disabled">
+        <Setter Property="Background" Value="{StaticResource DisabledBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+    </Style>
     <Style Selector="CheckBox.ModernCheckBox">
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                    <StackPanel Orientation="Horizontal">
+                        <Border x:Name="CheckBoxBorder" Width="18" Height="18" Background="{StaticResource BackgroundBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="3" Margin="0,0,8,0">
+                            <Path x:Name="CheckMark" Data="M 2 6 L 6 10 L 14 2" Stroke="{StaticResource PrimaryBrush}" StrokeThickness="2" IsVisible="False" />
+                        </Border>
+                        <ContentPresenter VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </StackPanel>
+                    
+                </ControlTemplate>
+        </Setter>
     </Style>
-
+    <Style Selector="CheckBox.ModernCheckBox:checked /template/ Path#CheckMark">
+        <Setter Property="IsVisible" Value="True" />
+        <Setter Property="Stroke" Value="White" />
+    </Style>
+    <Style Selector="CheckBox.ModernCheckBox:checked /template/ Border#CheckBoxBorder">
+        <Setter Property="Background" Value="{StaticResource PrimaryBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
+    </Style>
+    <Style Selector="CheckBox.ModernCheckBox:pointerover /template/ Border#CheckBoxBorder">
+        <Setter Property="BorderBrush" Value="{StaticResource HoverBorderBrush}" />
+    </Style>
+    <Style Selector="CheckBox.ModernCheckBox:disabled /template/ Border#CheckBoxBorder">
+        <Setter Property="Background" Value="{StaticResource DisabledBrush}" />
+    </Style>
+    <Style Selector="CheckBox.ModernCheckBox:disabled">
+        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+    </Style>
     <Style Selector="RadioButton.ModernRadioButton">
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                    <StackPanel Orientation="Horizontal">
+                        <Border x:Name="RadioBorder" Width="18" Height="18" Background="{StaticResource BackgroundBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Margin="0,0,8,0">
+                            <Ellipse x:Name="RadioDot" Width="8" Height="8" Fill="{StaticResource PrimaryBrush}" IsVisible="False" />
+                        </Border>
+                        <ContentPresenter VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </StackPanel>
+                    
+                </ControlTemplate>
+        </Setter>
     </Style>
-
+    <Style Selector="RadioButton.ModernRadioButton:checked /template/ Ellipse#RadioDot">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="RadioButton.ModernRadioButton:checked /template/ Border#RadioBorder">
+        <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
+    </Style>
+    <Style Selector="RadioButton.ModernRadioButton:pointerover /template/ Border#RadioBorder">
+        <Setter Property="BorderBrush" Value="{StaticResource HoverBorderBrush}" />
+    </Style>
+    <Style Selector="RadioButton.ModernRadioButton:disabled /template/ Border#RadioBorder">
+        <Setter Property="Background" Value="{StaticResource DisabledBrush}" />
+    </Style>
+    <Style Selector="RadioButton.ModernRadioButton:disabled">
+        <Setter Property="Foreground" Value="{StaticResource DisabledTextBrush}" />
+    </Style>
     <Style Selector="DataGrid.ModernDataGrid">
-        <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="GridLinesVisibility" Value="Horizontal"/>
-        <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource BorderBrush}"/>
-        <Setter Property="HeadersVisibility" Value="Column"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="RowHeight" Value="40"/>
+        <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="GridLinesVisibility" Value="Horizontal" />
+        <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="RowBackground" Value="Transparent" />
+        <Setter Property="HeadersVisibility" Value="Column" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="RowHeight" Value="40" />
     </Style>
-
     <Style Selector="Border.CardContainer">
-        <Setter Property="Background" Value="{StaticResource BackgroundBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="8"/>
-        <Setter Property="Padding" Value="20"/>
-        <Setter Property="Margin" Value="0,0,0,16"/>
+        <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="20" />
+        <Setter Property="Margin" Value="0,0,0,16" />
+        <Setter Property="BoxShadow" Value="0 2 8 0 #1A000000" />
     </Style>
-
     <Style Selector="TabControl.ModernTabControl">
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderThickness" Value="0"/>
-        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
     </Style>
-
     <Style Selector="TabItem.ModernTabItem">
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="FontWeight" Value="Normal"/>
-        <Setter Property="Padding" Value="16,12"/>
-        <Setter Property="Margin" Value="0,0,2,0"/>
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource SecondaryTextBrush}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="Padding" Value="16,12" />
+        <Setter Property="Margin" Value="0,0,2,0" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" BorderThickness="0,0,0,2" BorderBrush="Transparent" CornerRadius="4,4,0,0">
+                        <ContentPresenter x:Name="ContentSite" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="{TemplateBinding Padding}" Content="{TemplateBinding Header}" />
+                    </Border>
+                    
+                </ControlTemplate>
+        </Setter>
     </Style>
-
+    <Style Selector="TabItem.ModernTabItem:selected">
+        <Setter Property="Background" Value="#FFFFFF" />
+        <Setter Property="Foreground" Value="#0078D4" />
+    </Style>
+    <Style Selector="TabItem.ModernTabItem:selected /template/ ContentPresenter#ContentSite">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TabItem.ModernTabItem:pointerover">
+        <Setter Property="Background" Value="#F3F2F1" />
+    </Style>
     <Style Selector="Label.SettingLabel">
-        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}"/>
-        <Setter Property="FontSize" Value="14"/>
-        <Setter Property="FontWeight" Value="Medium"/>
-        <Setter Property="Margin" Value="0,0,0,8"/>
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <Style Selector="ComboBox.ModernComboBox">
+        <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="MinHeight" Value="36" />
+    </Style>
+    <Style Selector="ComboBox.ModernComboBox:pointerover">
+        <Setter Property="BorderBrush" Value="{StaticResource HoverBorderBrush}" />
+    </Style>
+    <Style Selector="ComboBox.ModernComboBox:not(:focus)">
+        <Setter Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
+    </Style>
+    <Style Selector="ComboBox.LanguageComboBox">
+        <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="MinHeight" Value="36" />
+    </Style>
+    <Style Selector="ComboBox.ModelComboBox">
+        <Setter Property="Background" Value="{StaticResource BackgroundBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource PrimaryTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="MinHeight" Value="36" />
     </Style>
 </Styles>

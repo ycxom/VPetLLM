@@ -1,25 +1,33 @@
-<Window xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="VPetLLM.UI.Windows.winImagePreview"
-        Title="图像预览"
-        Height="600" Width="800"
-        MinHeight="300" MinWidth="400"
-        WindowStartupLocation="CenterOwner"
-        Background="#1E1E1E">
+<Window x:Class="VPetLLM.UI.Windows.winImagePreview" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="图像预览" Height="600" Width="800" MinHeight="300" MinWidth="400" WindowStartupLocation="CenterOwner" Background="#1E1E1E">
     <Window.Styles>
-        <Style Selector="Button.close:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="#E81123"/>
+        <Style Selector="Button.CloseButton">
+            <Setter Property="Background" Value="#3D3D3D" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                        <Border Background="{TemplateBinding Background}" CornerRadius="16">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        </Border>
+                        
+                    </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.CloseButton:pointerover">
+            <Setter Property="Background" Value="#E81123" />
         </Style>
     </Window.Styles>
+    
+    
     <Grid>
         <Border Background="#2D2D2D" Margin="16">
-            <Image x:Name="ImagePreview" Stretch="Uniform" Margin="8"/>
+            <Image x:Name="ImagePreview" Stretch="Uniform" Margin="8" />
         </Border>
-        <Button Classes="close" Content="✕"
-                Width="32" Height="32" Padding="0" CornerRadius="16"
-                Background="#3D3D3D" Foreground="White" FontSize="16" BorderThickness="0"
-                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
-                Cursor="Hand" ToolTip.Tip="关闭 (Esc)" Click="CloseButton_Click"/>
+        
+        <Button Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" ToolTip.Tip="关闭 (Esc)" Click="CloseButton_Click" Classes="CloseButton" />
     </Grid>
 </Window>

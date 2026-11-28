@@ -532,9 +532,17 @@ namespace VPetLLM.Utils.Common
 
             var assemblyDirectory = Path.GetDirectoryName(assembly.Location)
                 ?? throw new DllNotFoundException("Plugin assembly location is unavailable.");
-            var runtime = Environment.Is64BitProcess ? "win-x64" : "win-x86";
-            var candidate = Path.Combine(
-                assemblyDirectory, "runtimes", runtime, "native", NativeLibraryName + ".dll");
+            var architecture = RuntimeInformation.ProcessArchitecture;
+            var (runtime, fileName) = architecture switch
+            {
+                Architecture.X64 when OperatingSystem.IsWindows() => ("win-x64", NativeLibraryName + ".dll"),
+                Architecture.X86 when OperatingSystem.IsWindows() => ("win-x86", NativeLibraryName + ".dll"),
+                Architecture.X64 when OperatingSystem.IsLinux() => ("linux-x64", "lib" + NativeLibraryName + ".so"),
+                Architecture.Arm64 when OperatingSystem.IsMacOS() => ("osx-arm64", "lib" + NativeLibraryName + ".dylib"),
+                _ => throw new DllNotFoundException(
+                    $"Secure communication is unavailable for {RuntimeInformation.RuntimeIdentifier} ({architecture}).")
+            };
+            var candidate = Path.Combine(assemblyDirectory, "runtimes", runtime, "native", fileName);
             if (!File.Exists(candidate))
                 throw new DllNotFoundException($"Secure communication payload is missing for {runtime}.");
             return NativeLibrary.Load(candidate);

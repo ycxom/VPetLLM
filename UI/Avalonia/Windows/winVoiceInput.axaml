@@ -1,87 +1,71 @@
-<Window x:Class="VPetLLM.UI.Windows.winVoiceInput"
-        xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:utils="clr-namespace:VPetLLM.Utils.Localization"
-        mc:Ignorable="d"
-        Title="{utils:Localize KeyPath=VoiceInput.Title, Default=语音输入}"
-        Width="420"
-        WindowStartupLocation="Manual"
-        CanResize="False"
-        Topmost="True"
-        Background="Transparent"
-        WindowDecorations="None"
-        TransparencyLevelHint="Transparent" RequestedThemeVariant="Light"
-        SizeToContent="Height"
-        ShowInTaskbar="False">
-    
+<Window x:Class="VPetLLM.UI.Windows.winVoiceInput" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:utils="clr-namespace:VPetLLM.Utils.Localization" mc:Ignorable="d" Title="{utils:Localize KeyPath=VoiceInput.Title, Default=语音输入}" Height="NaN" Width="420" WindowStartupLocation="CenterScreen" Background="Transparent" SizeToContent="Height">
     <Window.Styles>
-        <Style Selector="Button.voice">
-            <Setter Property="Background" Value="#0078D4"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="CornerRadius" Value="4"/>
-            <Setter Property="Padding" Value="20,10"/>
-            <Setter Property="HorizontalContentAlignment" Value="Center"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="14"/>
-            <Setter Property="FontFamily" Value="Segoe UI"/>
-            <Setter Property="Cursor" Value="Hand"/>
+        <Style Selector="Button.Win11Button">
+            <Setter Property="Background" Value="#0078D4" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="20,10" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                        <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        </Border>
+                        
+                    </ControlTemplate>
+            </Setter>
         </Style>
-        <Style Selector="Button.voice:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="#005A9E"/>
+        <Style Selector="Button.Win11Button:pointerover /template/ Border#border">
+            <Setter Property="Background" Value="#005A9E" />
         </Style>
-        <Style Selector="Button.voice:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#004275"/>
+        <Style Selector="Button.Win11Button:pressed /template/ Border#border">
+            <Setter Property="Background" Value="#004275" />
         </Style>
-        <Style Selector="Button.secondary">
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="Foreground" Value="#1F1F1F"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#D1D1D1"/>
+        <Style Selector="Button.Win11Button:disabled /template/ Border#border">
+            <Setter Property="Background" Value="#CCCCCC" />
         </Style>
-        <Style Selector="Button.secondary:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="#F3F3F3"/>
+        <Style Selector="Button.Win11Button:disabled">
+            <Setter Property="Foreground" Value="#666666" />
         </Style>
-        <Style Selector="Button.secondary:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="#E5E5E5"/>
+        <Style Selector="Button.Win11SecondaryButton">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="Foreground" Value="#1F1F1F" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="20,10" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderBrush" Value="#D1D1D1" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                        <Border x:Name="border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                        </Border>
+                        
+                    </ControlTemplate>
+            </Setter>
         </Style>
-        <Style Selector="Ellipse.recording">
-            <Style.Animations>
-                <Animation Duration="0:0:0.8" IterationCount="Infinite" PlaybackDirection="Alternate">
-                    <KeyFrame Cue="0%">
-                        <Setter Property="ScaleTransform.ScaleX" Value="1"/>
-                        <Setter Property="ScaleTransform.ScaleY" Value="1"/>
-                        <Setter Property="Opacity" Value="1"/>
-                    </KeyFrame>
-                    <KeyFrame Cue="100%">
-                        <Setter Property="ScaleTransform.ScaleX" Value="1.3"/>
-                        <Setter Property="ScaleTransform.ScaleY" Value="1.3"/>
-                        <Setter Property="Opacity" Value="0.3"/>
-                    </KeyFrame>
-                </Animation>
-            </Style.Animations>
+        <Style Selector="Button.Win11SecondaryButton:pointerover /template/ Border#border">
+            <Setter Property="Background" Value="#F3F3F3" />
+        </Style>
+        <Style Selector="Button.Win11SecondaryButton:pressed /template/ Border#border">
+            <Setter Property="Background" Value="#E5E5E5" />
         </Style>
     </Window.Styles>
+    
+    
 
     <Grid>
         <!-- Windows 11 风格气泡框 -->
-        <Border x:Name="BubbleContainer"
-                Background="White"
-                CornerRadius="12"
-                Padding="0"
-                Margin="12"
-                PointerPressed="BubbleContainer_MouseLeftButtonDown"
-                Cursor="SizeAll">
-            <Border.Effect>
-                <DropShadowEffect Color="Black" OffsetY="2" BlurRadius="20" Opacity="0.15"/>
-            </Border.Effect>
+        <Border x:Name="BubbleContainer" Background="White" CornerRadius="12" Padding="0" Margin="12" Cursor="SizeAll" PointerPressed="BubbleContainer_MouseLeftButtonDown">
+            
 
             <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
                 <!-- 录音状态面板 -->
@@ -89,55 +73,24 @@
                     <StackPanel Margin="24,24,24,24">
                         <!-- 麦克风图标和动画 -->
                         <Grid Height="80" Margin="0,0,0,16">
-                            <Ellipse x:Name="RecordingPulse" 
-                                     Width="64" 
-                                     Height="64" 
-                                     Fill="#0078D4"
-                                     Opacity="0.2"
-                                     HorizontalAlignment="Center"
-                                     IsVisible="False"/>
-                            <Ellipse Width="64" 
-                                     Height="64" 
-                                     Fill="#F3F3F3"
-                                     HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="MicIcon" 
-                                       Text="🎤" 
-                                       FontSize="32" 
-                                       HorizontalAlignment="Center" 
-                                       VerticalAlignment="Center"/>
+                            <Ellipse x:Name="RecordingPulse" Width="64" Height="64" Fill="#0078D4" Opacity="0.2" HorizontalAlignment="Center" IsVisible="False">
+                                <Ellipse.RenderTransform>
+                                    <ScaleTransform ScaleX="1" ScaleY="1" />
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse Width="64" Height="64" Fill="#F3F3F3" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="MicIcon" Text="🎤" FontSize="32" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
 
                         <!-- 状态文本 -->
-                        <TextBlock x:Name="StatusText" 
-                                   Text="{utils:Localize KeyPath=VoiceInput.Ready, Default=准备就绪}"
-                                   FontSize="15" 
-                                   FontFamily="Segoe UI"
-                                   TextAlignment="Center" 
-                                   Foreground="#1F1F1F"
-                                   FontWeight="SemiBold"
-                                   Margin="0,0,0,8"/>
+                        <TextBlock x:Name="StatusText" Text="{utils:Localize KeyPath=VoiceInput.Ready, Default=准备就绪}" FontSize="15" FontFamily="Segoe UI" TextAlignment="Center" Foreground="#1F1F1F" FontWeight="SemiBold" Margin="0,0,0,8" />
 
-                        <TextBlock x:Name="StatusHint" 
-                                   Text="{utils:Localize KeyPath=VoiceInput.Hint, Default=点击麦克风开始说话}"
-                                   FontSize="13" 
-                                   FontFamily="Segoe UI"
-                                   TextAlignment="Center" 
-                                   Foreground="#707070"
-                                   Margin="0,0,0,20"/>
+                        <TextBlock x:Name="StatusHint" Text="{utils:Localize KeyPath=VoiceInput.Hint, Default=点击麦克风开始说话}" FontSize="13" FontFamily="Segoe UI" TextAlignment="Center" Foreground="#707070" Margin="0,0,0,20" />
 
                         <!-- 按钮区 -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Button x:Name="RecordButton" 
-                                    Content="{utils:Localize KeyPath=VoiceInput.StartRecording, Default=开始录音}"
-                                    Classes="voice"
-                                    Click="RecordButton_Click"
-                                    MinWidth="100"
-                                    Margin="0,0,8,0"/>
-                            <Button x:Name="CancelButton" 
-                                    Content="{utils:Localize KeyPath=VoiceInput.Cancel, Default=取消}"
-                                    Classes="voice secondary"
-                                    Click="CancelButton_Click"
-                                    MinWidth="100"/>
+                            <Button x:Name="RecordButton" Content="{utils:Localize KeyPath=VoiceInput.StartRecording, Default=开始录音}" MinWidth="100" Margin="0,0,8,0" Click="RecordButton_Click" Classes="Win11Button" />
+                            <Button x:Name="CancelButton" Content="{utils:Localize KeyPath=VoiceInput.Cancel, Default=取消}" MinWidth="100" Click="CancelButton_Click" Classes="Win11SecondaryButton" />
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -146,35 +99,15 @@
                 <Grid x:Name="TranscriptionPanel" Grid.Row="0" IsVisible="False">
                     <StackPanel Margin="24,24,24,24">
                         <!-- 标题 -->
-                        <TextBlock Text="{utils:Localize KeyPath=VoiceInput.Recognized, Default=识别结果}"
-                                   FontSize="15" 
-                                   FontFamily="Segoe UI"
-                                   FontWeight="SemiBold"
-                                   Foreground="#1F1F1F"
-                                   Margin="0,0,0,12"/>
+                        <TextBlock Text="{utils:Localize KeyPath=VoiceInput.Recognized, Default=识别结果}" FontSize="15" FontFamily="Segoe UI" FontWeight="SemiBold" Foreground="#1F1F1F" Margin="0,0,0,12" />
 
                         <!-- 可编辑文本框 -->
-                        <TextBox x:Name="TranscriptionTextBox" 
-                                 TextWrapping="Wrap" 
-                                 AcceptsReturn="True"
-                                 MinHeight="80"
-                                 MaxHeight="200"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 Margin="0,0,0,16"/>
+                        <TextBox x:Name="TranscriptionTextBox" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="80" MaxHeight="200" Margin="0,0,0,16" ScrollViewer.VerticalScrollBarVisibility="Auto" />
 
                         <!-- 按钮区 -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button x:Name="ConfirmButton" 
-                                    Content="{utils:Localize KeyPath=VoiceInput.Confirm, Default=确定}"
-                                    Classes="voice"
-                                    Click="ConfirmButton_Click"
-                                    MinWidth="100"
-                                    Margin="0,0,8,0"/>
-                            <Button x:Name="CancelEditButton" 
-                                    Content="{utils:Localize KeyPath=VoiceInput.Cancel, Default=取消}"
-                                    Classes="voice secondary"
-                                    Click="CancelButton_Click"
-                                    MinWidth="100"/>
+                            <Button x:Name="ConfirmButton" Content="{utils:Localize KeyPath=VoiceInput.Confirm, Default=确定}" MinWidth="100" Margin="0,0,8,0" Click="ConfirmButton_Click" Classes="Win11Button" />
+                            <Button x:Name="CancelEditButton" Content="{utils:Localize KeyPath=VoiceInput.Cancel, Default=取消}" MinWidth="100" Click="CancelButton_Click" Classes="Win11SecondaryButton" />
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -182,12 +115,7 @@
                 <!-- 快速显示面板（立即返回模式） -->
                 <Grid x:Name="QuickDisplayPanel" Grid.Row="0" IsVisible="False">
                     <StackPanel Margin="24,20,24,20">
-                        <TextBlock x:Name="QuickDisplayText" 
-                                   TextWrapping="Wrap" 
-                                   FontSize="14"
-                                   FontFamily="Segoe UI"
-                                   Foreground="#1F1F1F"
-                                   LineHeight="22"/>
+                        <TextBlock x:Name="QuickDisplayText" TextWrapping="Wrap" FontSize="14" FontFamily="Segoe UI" Foreground="#1F1F1F" LineHeight="22" />
                     </StackPanel>
                 </Grid>
             </Grid>

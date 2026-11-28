@@ -122,12 +122,6 @@ namespace VPetLLM.Utils.UI
 
             try
             {
-                // 添加UI操作延迟，减少瞬时性能压力
-                if (_delayControlEnabled)
-                {
-                    BubbleDelayController.ApplyUIDelay();
-                }
-                
                 // 直接调用VPet原生API
                 if (!string.IsNullOrEmpty(animation))
                 {

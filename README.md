@@ -68,7 +68,9 @@ dotnet build HostLauncher/VPetLLM.HostLauncher.csproj -c Release
     -AvaloniaBuild bin/Avalonia/Release/net10.0 -Destination $destination
 ```
 
-候选目录沿用现有 `info.lps` 中的工坊条目。Windows WPF 宿主须支持扫描 Avalonia 12 资源，才能加载包含两个后端的目录。Linux 和 macOS 的 Free 渠道等待独立设计。
+候选目录沿用现有 `info.lps` 中的工坊条目。Windows WPF 宿主须支持扫描 Avalonia 12 资源，才能加载包含两个后端的目录。
+
+打包前，把 Free 原生库的 `libVPetLLM.SecureCommunication.so` 放入 `Native/linux-x64/`，把 `libVPetLLM.SecureCommunication.dylib` 放入 `Native/osx-arm64/`。两者由 `VPetLLM-Services-Authentication` 的原生通信项目构建。Avalonia 构建将两份文件连同 OpenSSL 许可说明复制到运行时目录，工坊打包会检查这些文件。Linux x64 原生库要求 glibc 2.34 或更新版本，macOS 原生库面向 macOS 13 或更新版本的 Apple Silicon。Free 需要通过 Steam 启动 VPet 并登录。
 
 - Linux 和 macOS 的语音输入依赖可从 `PATH` 找到的 FFmpeg。macOS 还需要系统麦克风权限。
 - Linux X11 截图使用 `xrandr` 和支持 `x11grab` 的 FFmpeg。Wayland 截图和全局快捷键分别依赖当前桌面的 Screenshot 和 GlobalShortcuts 门户。macOS 截图需要系统屏幕录制权限。

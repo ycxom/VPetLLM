@@ -1,83 +1,62 @@
-<Window x:Class="VPetLLM.UI.Windows.winScreenshotEditor"
-        xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:utils="clr-namespace:VPetLLM.Utils.Localization"
-        Title="{utils:Localize KeyPath=Screenshot.Editor.Title, Default=Screenshot Editor}"
-        Height="500" Width="600"
-        MinHeight="400" MinWidth="500"
-        WindowStartupLocation="CenterScreen"
-        Background="#1E1E1E"
-        CanResize="True" RequestedThemeVariant="Dark">
+<Window x:Class="VPetLLM.UI.Windows.winScreenshotEditor" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:utils="clr-namespace:VPetLLM.Utils.Localization" Title="{utils:Localize KeyPath=Screenshot.Editor.Title, Default=Screenshot Editor}" Height="500" Width="600" MinHeight="400" MinWidth="500" WindowStartupLocation="CenterScreen" Background="#1E1E1E">
     <Window.Styles>
-        <Style Selector="TextBox.modern">
-            <Setter Property="Background" Value="#2D2D2D"/>
-            <Setter Property="Foreground" Value="#E0E0E0"/>
-            <Setter Property="BorderBrush" Value="#3D3D3D"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="8,6"/>
-            <Setter Property="FontSize" Value="14"/>
+        <Style Selector="TextBox.ModernTextBox">
+            <Setter Property="Background" Value="#2D2D2D" />
+            <Setter Property="Foreground" Value="#E0E0E0" />
+            <Setter Property="BorderBrush" Value="#3D3D3D" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="FontSize" Value="14" />
         </Style>
-        <Style Selector="Button.modern">
-            <Setter Property="Background" Value="#0078D4"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="16,8"/>
-            <Setter Property="FontSize" Value="14"/>
-            <Setter Property="Cursor" Value="Hand"/>
+        <Style Selector="Button.ModernButton">
+            <Setter Property="Background" Value="#0078D4" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Cursor" Value="Hand" />
         </Style>
-        <Style Selector="Button.secondary">
-            <Setter Property="Background" Value="#6C757D"/>
+        <Style Selector="Button.SecondaryButton">
+            <Setter Property="Background" Value="#6C757D" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Cursor" Value="Hand" />
         </Style>
     </Window.Styles>
+    
 
     <Grid Margin="16">
         <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- 图片预览区域 -->
-        <Border Grid.Row="0" 
-                Background="#2D2D2D" 
-                BorderBrush="#3D3D3D" 
-                BorderThickness="1" 
-                CornerRadius="4"
-                Margin="0,0,0,16">
+        <Border Grid.Row="0" Background="#2D2D2D" BorderBrush="#3D3D3D" BorderThickness="1" CornerRadius="4" Margin="0,0,0,16">
             <Grid>
-                <Image x:Name="ImagePreview" 
-                       Stretch="Uniform"
-                       Margin="8"/>
-                <Button x:Name="ButtonRemoveImage"
-                        Content="×"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Top"
-                        Margin="8"
-                        Width="28" Height="28"
-                        FontSize="14"
-                        Background="#E81123"
-                        Foreground="White"
-                        BorderThickness="0"
-                        Cursor="Hand"
-                        ToolTip.Tip="{utils:Localize KeyPath=Screenshot.Editor.RemoveImage, Default=Remove Image}"
-                        Click="ButtonRemoveImage_Click" CornerRadius="14" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                <Image x:Name="ImagePreview" Stretch="Uniform" Margin="8" />
+                <Button x:Name="ButtonRemoveImage" Content="×" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Width="28" Height="28" FontSize="14" Background="#E81123" Foreground="White" BorderThickness="0" Cursor="Hand" ToolTip.Tip="{utils:Localize KeyPath=Screenshot.Editor.RemoveImage, Default=Remove Image}" Click="ButtonRemoveImage_Click">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="{TemplateBinding Background}" CornerRadius="14">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
             </Grid>
         </Border>
 
         <!-- 多图缩略图条：两张及以上时才出现，点缩略图切换主预览 -->
-        <Border x:Name="ThumbnailBar"
-                Grid.Row="0"
-                VerticalAlignment="Bottom"
-                Background="#CC1E1E1E"
-                CornerRadius="0,0,4,4"
-                Padding="6"
-                Margin="1,0,1,17"
-                IsVisible="False">
+        <Border x:Name="ThumbnailBar" Grid.Row="0" VerticalAlignment="Bottom" Background="#CC1E1E1E" CornerRadius="0,0,4,4" Padding="6" Margin="1,0,1,17" IsVisible="False">
             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                 <ItemsControl x:Name="ThumbnailList">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal"/>
+                            <StackPanel Orientation="Horizontal" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
@@ -86,45 +65,16 @@
 
         <!-- 提示词输入区域 -->
         <Grid Grid.Row="1" Margin="0,0,0,16">
-            <TextBox x:Name="TextBoxPrompt"
-                     Classes="modern"
-                     TextWrapping="Wrap"
-                     AcceptsReturn="True"
-                     Height="80"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto"
-                     Text="{utils:Localize KeyPath=Screenshot.Editor.DefaultPrompt, Default=Please describe what you see in this image.}"/>
-            <TextBlock x:Name="PlaceholderText"
-                       Text="{utils:Localize KeyPath=Screenshot.Editor.PromptPlaceholder, Default=Enter your question about the image...}"
-                       Foreground="#808080"
-                       FontSize="14"
-                       Margin="12,10,12,0"
-                       VerticalAlignment="Top"
-                       IsHitTestVisible="False"/>
+            <TextBox x:Name="TextBoxPrompt" TextWrapping="Wrap" AcceptsReturn="True" Height="80" Text="{utils:Localize KeyPath=Screenshot.Editor.DefaultPrompt, Default=Please describe what you see in this image.}" Classes="ModernTextBox" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            <TextBlock x:Name="PlaceholderText" Text="{utils:Localize KeyPath=Screenshot.Editor.PromptPlaceholder, Default=Enter your question about the image...}" Foreground="#808080" FontSize="14" Margin="12,10,12,0" VerticalAlignment="Top" IsHitTestVisible="False" />
         </Grid>
 
         <!-- 按钮区域 -->
-        <StackPanel Grid.Row="2" 
-                    Orientation="Horizontal" 
-                    HorizontalAlignment="Right">
-            <TextBlock x:Name="TextImageCount"
-                       Foreground="#9AA0A6"
-                       VerticalAlignment="Center"
-                       Margin="0,0,12,0"/>
-            <Button x:Name="ButtonAddShot"
-                    Content="＋ 继续截图"
-                    Classes="modern secondary"
-                    Margin="0,0,8,0"
-                    ToolTip.Tip="再截一张，与当前图片一并发送"
-                    Click="ButtonAddShot_Click"/>
-            <Button x:Name="ButtonCancel"
-                    Content="{utils:Localize KeyPath=Screenshot.Editor.Cancel, Default=Cancel}"
-                    Classes="modern secondary"
-                    Margin="0,0,8,0"
-                    Click="ButtonCancel_Click"/>
-            <Button x:Name="ButtonSend"
-                    Content="{utils:Localize KeyPath=Screenshot.Editor.Send, Default=Send}"
-                    Classes="modern"
-                    Click="ButtonSend_Click"/>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+            <TextBlock x:Name="TextImageCount" Foreground="#9AA0A6" VerticalAlignment="Center" Margin="0,0,12,0" />
+            <Button x:Name="ButtonAddShot" Content="＋ 继续截图" Margin="0,0,8,0" ToolTip.Tip="再截一张，与当前图片一并发送" Click="ButtonAddShot_Click" Classes="SecondaryButton" />
+            <Button x:Name="ButtonCancel" Content="{utils:Localize KeyPath=Screenshot.Editor.Cancel, Default=Cancel}" Margin="0,0,8,0" Click="ButtonCancel_Click" Classes="SecondaryButton" />
+            <Button x:Name="ButtonSend" Content="{utils:Localize KeyPath=Screenshot.Editor.Send, Default=Send}" Click="ButtonSend_Click" Classes="ModernButton" />
         </StackPanel>
     </Grid>
 </Window>

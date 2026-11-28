@@ -200,7 +200,7 @@
                     Content="{utils:Localize KeyPath=QuickSetup.SimpleMode, Default=简易界面}"/>
         </StackPanel>
 
-        <TabControl Grid.Row="1" Style="{StaticResource ModernTabControl}">
+        <TabControl x:Name="Tabs_Settings" Grid.Row="1" Style="{StaticResource ModernTabControl}">
             <TabItem Header="{utils:Localize KeyPath=LLM_Settings.Tab}"
                     x:Name="Tab_LLM"
                     Style="{StaticResource ModernTabItem}">

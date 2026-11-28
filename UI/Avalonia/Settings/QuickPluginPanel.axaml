@@ -1,20 +1,17 @@
-<UserControl x:CompileBindings="False" x:Class="VPetLLM.UI.Controls.QuickPluginPanel"
-             xmlns="https://github.com/avaloniaui"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:utils="clr-namespace:VPetLLM.Utils.Localization">
+<UserControl x:Class="VPetLLM.UI.Controls.QuickPluginPanel" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:utils="clr-namespace:VPetLLM.Utils.Localization" x:CompileBindings="False">
     <UserControl.Styles>
-        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/QuickSetupStyles.axaml"/>
+        <StyleInclude Source="avares://VPetLLM/UI/Avalonia/Settings/QuickSetupStyles.axaml" />
     </UserControl.Styles>
+    
 
     <StackPanel>
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock x:Name="Tb_State" Classes="QuickHint" VerticalAlignment="Center" Margin="0,0,12,0"/>
-            <Button x:Name="Btn_Refresh" Grid.Column="1" Classes="SecondaryButton" Click="Refresh_Click"
-                    Content="{utils:Localize KeyPath=QuickSetup.PluginRefresh, Default=刷新}"/>
+            <TextBlock x:Name="Tb_State" VerticalAlignment="Center" Margin="0,0,12,0" Classes="QuickHint" />
+            <Button x:Name="Btn_Refresh" Grid.Column="1" Content="{utils:Localize KeyPath=QuickSetup.PluginRefresh, Default=刷新}" Click="Refresh_Click" Classes="SecondaryButton" />
         </Grid>
 
         <ItemsControl x:Name="List_Plugins" Margin="0,8,0,0">
@@ -23,24 +20,18 @@
                     <Border Padding="0,10" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
                         <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,12,0">
-                                <TextBlock Classes="QuickFieldLabel" Margin="0" Text="{Binding Name}"/>
-                                <TextBlock Classes="QuickHint" Text="{Binding DisplayStatus}"/>
-                                <TextBlock Classes="QuickHint" Text="{Binding OriginalDescription}"/>
+                                <TextBlock Margin="0" Text="{Binding Name}" Classes="QuickFieldLabel" />
+                                <TextBlock Text="{Binding DisplayStatus}" Classes="QuickHint" />
+                                <TextBlock Text="{Binding OriginalDescription}" Classes="QuickHint" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Classes="PrimaryButton" Click="InstallOrUpdate_Click"
-                                        Content="{Binding ActionText}"
-                                        IsVisible="{Binding CanInstallOrUpdate}"/>
-                                <Button Classes="SecondaryButton" Margin="8,0,0,0" Click="Settings_Click"
-                                        Content="{Binding SettingActionText}"
-                                        IsVisible="{Binding CanOpenSettings}"/>
-                                <Button Classes="SecondaryButton" Margin="8,0,0,0" Click="Uninstall_Click"
-                                        Content="{Binding UninstallActionText}"
-                                        IsVisible="{Binding CanUninstall}"/>
+                                <Button Content="{Binding ActionText}" Click="InstallOrUpdate_Click" IsVisible="{Binding CanInstallOrUpdate}" Classes="PrimaryButton" />
+                                <Button Margin="8,0,0,0" Content="{Binding SettingActionText}" Click="Settings_Click" IsVisible="{Binding CanOpenSettings}" Classes="SecondaryButton" />
+                                <Button Margin="8,0,0,0" Content="{Binding UninstallActionText}" Click="Uninstall_Click" IsVisible="{Binding CanUninstall}" Classes="SecondaryButton" />
                             </StackPanel>
                         </Grid>
                     </Border>
