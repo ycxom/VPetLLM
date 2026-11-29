@@ -55,7 +55,7 @@ dotnet build VPetLLM.csproj -p:SkipPluginCopy=true
 
 ### 跨平台候选目录
 
-跨平台入口使用 Unified 1.0.0，根据实际 VPet 宿主选择原 WPF 后端或 Avalonia 兼容后端。两个后端由同一项目构建，沿用原聊天调度、设置和历史存储。Windows 上使用 Avalonia 宿主时也会选择 Avalonia 后端。
+跨平台入口和 Unified WPF 后端使用 `VPet-Simulator.Unified` 1.0.1 编译，运行时由 VPet 宿主提供 Unified 程序集。入口根据实际宿主选择原 WPF 后端或 Avalonia 兼容后端。两个后端由同一项目构建，沿用原聊天调度、设置和历史存储。Windows 上使用 Avalonia 宿主时也会选择 Avalonia 后端。
 
 从本项目目录运行以下命令。将 `$avaloniaHostOutput` 设为 VPet Avalonia 宿主 `97ef3447` 的构建输出，将 `$modRoot` 设为包含现有 `info.lps` 的工坊模组目录。`$destination` 应为尚不存在的候选目录。
 

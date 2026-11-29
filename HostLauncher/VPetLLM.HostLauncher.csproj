@@ -5,6 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="VPet-Simulator.Unified" Version="[1.0.0]" ExcludeAssets="runtime" />
+    <PackageReference Include="VPet-Simulator.Unified" Version="[1.0.1]" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>

@@ -784,10 +784,6 @@ namespace VPetLLM
                     RegisterTakeItemHandleEvent();
                     Logger.Log("Purchase event listener registered.");
 
-                    // 注册物品使用监听 - 通过 Hook Item.UseAction 静态字典
-                    RegisterItemUseHook();
-                    Logger.Log("Item use hook registered.");
-
                     // 初始化语音输入快捷键
                     InitializeVoiceInputHotkey();
 
@@ -1118,26 +1114,6 @@ namespace VPetLLM
         }
 
         /// <summary>
-        /// 注册物品使用 Hook
-        /// </summary>
-        private void RegisterItemUseHook()
-        {
-            // TODO: 等待 VPet 更新 NuGet 包后启用此功能
-            // Item.UseAction 在 NuGet 包 1.1.0.58 中不存在
-            Logger.Log("Item use hook is disabled: Item.UseAction not available in NuGet package 1.1.0.58");
-            Logger.Log("To enable this feature, wait for VPet to release a new NuGet package with UseAction support");
-        }
-
-        /// <summary>
-        /// 注销物品使用 Hook
-        /// </summary>
-        private void UnregisterItemUseHook()
-        {
-            // 功能已禁用，无需注销
-            Logger.Log("Item use hook unregistration skipped (feature disabled)");
-        }
-
-        /// <summary>
         /// 初始化语音输入快捷键
         /// </summary>
         private void InitializeVoiceInputHotkey()
@@ -1408,7 +1384,6 @@ namespace VPetLLM
             if (MW is not null)
             {
                 Run(UnregisterTakeItemHandleEvent, "退订 TakeItem 事件");
-                Run(UnregisterItemUseHook, "退订物品使用钩子");
 
                 // 摘掉气泡守卫的 Harmony 补丁。不摘的话宿主之后每次说话都会
                 // 调进一个已经没人维护（甚至已卸载）的程序集

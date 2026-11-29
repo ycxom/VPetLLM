@@ -38,7 +38,7 @@
 		<DefineConstants>$(DefineConstants);VPET_UNIFIED_WPF</DefineConstants>
 	</PropertyGroup>
 	<ItemGroup Condition="'$(UseUnifiedWpfHost)' == 'true' and '$(UseAvaloniaHost)' != 'true'">
-		<PackageReference Include="VPet-Simulator.Unified" Version="[1.0.0]" ExcludeAssets="runtime" />
+		<PackageReference Include="VPet-Simulator.Unified" Version="[1.0.1]" ExcludeAssets="runtime" />
 	</ItemGroup>
 
 	<ItemGroup>

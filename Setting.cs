@@ -567,7 +567,7 @@ namespace VPetLLM
                     Logger.Log("No tools found in plugin_data table, attempting recovery...");
                     
                     // Try to recover from JSON backup file
-                    var jsonBackupPath = Path.Combine(_path, "..", "VPetLLM.json.backup");
+                    var jsonBackupPath = _path + ".backup";
                     if (File.Exists(jsonBackupPath))
                     {
                         Logger.Log($"Found JSON backup at {jsonBackupPath}, attempting to recover Tools data...");

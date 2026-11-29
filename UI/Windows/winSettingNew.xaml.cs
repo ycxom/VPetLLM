@@ -2153,7 +2153,7 @@ namespace VPetLLM.UI.Windows
                     }
                     catch (Exception ex)
                     {
-                        Logger.Log($"PopulatePluginPanels: 插件 {p.Name} 面板创建失败: {ex.Message}");
+                        Logger.Log($"PopulatePluginPanels: 插件 {p.Name} 面板创建失败: {ex}");
                         item = new TabItem
                         {
                             Header = p.TabTitle,
