@@ -254,10 +254,11 @@ namespace VPetLLM.Core.Providers.Chat
                         }
 
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
                         {
                             Logger.Log($"Gemini流式: 检测到完整命令: {cmd}");
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         });
 
                         using (var stream = await response.Content.ReadAsStreamAsync())
@@ -436,10 +437,11 @@ namespace VPetLLM.Core.Providers.Chat
                         }
 
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
                         {
                             Logger.Log($"Gemini流式: 检测到完整命令: {cmd}");
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         });
 
                         using (var stream = await response.Content.ReadAsStreamAsync())
@@ -655,9 +657,10 @@ namespace VPetLLM.Core.Providers.Chat
                         }
 
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         }, VPetLLM.Instance);
 
                         bool useBatch = Settings?.EnableStreamingBatch ?? true;
@@ -697,7 +700,6 @@ namespace VPetLLM.Core.Providers.Chat
                             }
                         }
                         message = fullMessage.ToString();
-                        streamProcessor.FlushBatch();
                     }
                     else
                     {
@@ -831,10 +833,11 @@ namespace VPetLLM.Core.Providers.Chat
                         }
 
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
                         {
                             Logger.Log($"Gemini流式: 检测到完整命令: {cmd}");
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         });
 
                         using (var stream = await response.Content.ReadAsStreamAsync())

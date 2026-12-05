@@ -271,6 +271,9 @@ public class VPetTTSIntegrationManager
         return await coordinator.WaitForRequestCompleteAsync(requestId, timeoutSeconds);
     }
 
+    internal Task<bool> WaitForRequestCompleteAsync(string requestId, TimeSpan timeout, CancellationToken token) =>
+        GetCoordinator()?.WaitForRequestCompleteAsync(requestId, timeout, token) ?? Task.FromResult(false);
+
     /// <summary>
     /// 等待播放完成（使用状态监控器）
     /// </summary>
@@ -338,7 +341,7 @@ public class VPetTTSIntegrationManager
     /// </summary>
     internal VPetTTSStateMonitor? GetStateMonitor()
     {
-        return _stateMonitor;
+        return EnsureStateMonitor();
     }
 
     /// <summary>

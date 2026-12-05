@@ -476,9 +476,10 @@ namespace VPetLLM.Core.Providers.Chat
                         }
 
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         }, VPetLLM.Instance);
 
                         using (var stream = await response.Content.ReadAsStreamAsync())
@@ -522,7 +523,6 @@ namespace VPetLLM.Core.Providers.Chat
                             }
                         }
                         message = fullMessage.ToString();
-                        streamProcessor.FlushBatch();
                     }
                     else
                     {
@@ -773,10 +773,11 @@ namespace VPetLLM.Core.Providers.Chat
                         }
 
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             // 当检测到完整命令时，立即处理（流式模式下逐个命令处理）
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         }, VPetLLM.Instance);
 
                         // 配置批处理设置
@@ -838,8 +839,6 @@ namespace VPetLLM.Core.Providers.Chat
                         }
                         message = fullMessage.ToString();
 
-                        // 刷新批处理器，确保所有待处理命令都被处理
-                        streamProcessor.FlushBatch();
 
                         // Responses 的流以 200 开头，出错是通过事件告知的；一个字都没收到时按失败处理，
                         // 否则会被当成"模型回了空话"，路由也就不会去试下一个渠道

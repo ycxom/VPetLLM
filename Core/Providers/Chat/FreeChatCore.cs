@@ -364,10 +364,11 @@ namespace VPetLLM.Core.Providers.Chat
                     if (response.IsSuccessStatusCode)
                     {
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             Logger.Log($"Free流式: 检测到完整命令: {cmd}");
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         });
 
                         using (var stream = await response.Content.ReadAsStreamAsync())
@@ -594,11 +595,12 @@ namespace VPetLLM.Core.Providers.Chat
                     if (response.IsSuccessStatusCode)
                     {
                         var fullMessage = new StringBuilder();
-                        var streamProcessor = new StreamingCommandProcessor((cmd) =>
+                        await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             // 当检测到完整命令时，立即处理（流式模式下逐个命令处理）
                             Logger.Log($"Free流式: 检测到完整命令: {cmd}");
                             ResponseHandler?.Invoke(cmd);
+                            return Task.CompletedTask;
                         });
 
                         using (var stream = await response.Content.ReadAsStreamAsync())

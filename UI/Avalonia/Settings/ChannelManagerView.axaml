@@ -1,6 +1,6 @@
 <UserControl x:Class="VPetLLM.UI.Controls.ChannelManagerView" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:utils="clr-namespace:VPetLLM.Utils.Localization" x:CompileBindings="False">
     <UserControl.Resources>
-        <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+        <FontFamily x:Key="IconFont">avares://VPetLLM/UI/Avalonia/Fonts#remixicon</FontFamily>
     </UserControl.Resources>
     <UserControl.Styles>
         <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Simple.xaml" />
@@ -175,14 +175,14 @@
             <DockPanel Grid.Row="1" Margin="0,0,0,10" LastChildFill="False">
                 <Button x:Name="Button_Add" DockPanel.Dock="Left" Padding="14,6" Click="Button_Add_Click" Classes="PrimaryButton">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
                         <TextBlock Text="{utils:Localize KeyPath=Channels.Add, Default=添加渠道}" VerticalAlignment="Center" />
-                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" Margin="8,1,0,0" />
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="9" VerticalAlignment="Center" Margin="8,1,0,0" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="Button_TestAll" DockPanel.Dock="Left" Padding="12,6" Margin="8,0,0,0" Click="Button_TestAll_Click" Classes="SecondaryButton">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
                         <TextBlock Text="{utils:Localize KeyPath=Channels.TestAll, Default=测试全部启用渠道}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
@@ -191,7 +191,7 @@
                 <ComboBox x:Name="ComboBox_TypeFilter" DockPanel.Dock="Right" Width="130" Margin="8,0,0,0" FontSize="13" MinHeight="32" Padding="10,5" SelectionChanged="Filter_Changed" Classes="ModernComboBox" />
                 <Grid DockPanel.Dock="Right" Width="200">
                     <TextBox x:Name="TextBox_Search" FontSize="13" MinHeight="32" Padding="28,5,8,5" TextChanged="Filter_Changed" Classes="ModernTextBox" />
-                    <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" IsHitTestVisible="False" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                    <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" IsHitTestVisible="False" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
                     <TextBlock x:Name="Text_SearchPlaceholder" IsHitTestVisible="False" FontSize="13" Margin="29,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource DisabledTextBrush}" Text="{utils:Localize KeyPath=Channels.Search, Default=搜索名称 / 模型 / 地址}" />
                 </Grid>
             </DockPanel>
@@ -305,10 +305,10 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal">
-                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Edit, Default=编辑}" Click="RowEdit_Click" Classes="IconButton" />
-                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Test, Default=测试}" Click="RowTest_Click" Classes="IconButton" />
+                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Edit, Default=编辑}" Click="RowEdit_Click" Classes="IconButton" />
+                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Test, Default=测试}" Click="RowTest_Click" Classes="IconButton" />
                                             <Button Content="{Binding ToggleGlyph}" Tag="{Binding}" Foreground="{Binding ToggleBrush}" ToolTip.Tip="{Binding ToggleTip}" Click="RowToggle_Click" Classes="IconButton" />
-                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.More, Default=更多}" Click="RowMore_Click" Classes="IconButton" />
+                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.More, Default=更多}" Click="RowMore_Click" Classes="IconButton" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -318,7 +318,7 @@
 
                     <!-- 空状态 -->
                     <StackPanel x:Name="Panel_Empty" VerticalAlignment="Center" HorizontalAlignment="Center" IsVisible="False">
-                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="32" HorizontalAlignment="Center" Foreground="{StaticResource DisabledTextBrush}" />
+                        <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="32" HorizontalAlignment="Center" Foreground="{StaticResource DisabledTextBrush}" />
                         <TextBlock x:Name="Text_Empty" Margin="0,10,0,0" HorizontalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}" />
                     </StackPanel>
                 </Grid>
@@ -337,7 +337,7 @@
 
             <!-- 面包屑 -->
             <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
-                <Button DockPanel.Dock="Left" Width="32" Height="32" FontSize="14" Content="" Click="Button_Back_Click" ToolTip.Tip="{utils:Localize KeyPath=Channels.Back, Default=返回渠道列表}" Classes="IconButton" />
+                <Button DockPanel.Dock="Left" Width="32" Height="32" FontSize="14" Content="" Click="Button_Back_Click" ToolTip.Tip="{utils:Localize KeyPath=Channels.Back, Default=返回渠道列表}" Classes="IconButton" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                     <TextBlock Cursor="Hand" FontSize="14" Foreground="{StaticResource AccentBrush}" Text="{utils:Localize KeyPath=Channels.Title, Default=渠道管理}" Tapped="Breadcrumb_Click" />
                     <TextBlock Text="  /  " FontSize="14" Foreground="{StaticResource DisabledTextBrush}" />
@@ -376,7 +376,7 @@
                             <StackPanel x:Name="Ed_KeyRow" Margin="0,0,0,12">
                                 <DockPanel LastChildFill="True">
                                     <TextBlock Text="{utils:Localize KeyPath=Channels.Field.ApiKey, Default=API Key}" VerticalAlignment="Top" Margin="0,9,0,0" Classes="FormLabel" />
-                                    <Button x:Name="Ed_KeyToggle" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="10,6" VerticalAlignment="Top" FontFamily="{StaticResource IconFont}" Content="" ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.ToggleApiKeyVisibility, Default=显示/隐藏}" Click="Ed_KeyToggle_Click" Classes="SecondaryButton" />
+                                    <Button x:Name="Ed_KeyToggle" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="10,6" VerticalAlignment="Top" FontFamily="{StaticResource IconFont}" Content="" ToolTip.Tip="{utils:Localize KeyPath=LLM_Settings.ToggleApiKeyVisibility, Default=显示/隐藏}" Click="Ed_KeyToggle_Click" Classes="SecondaryButton" />
                                     <Grid>
                                         <TextBox x:Name="Ed_KeyPassword" PasswordChar="●" Classes="KeyPasswordBox" />
                                         <TextBox x:Name="Ed_KeyPlain" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="120" FontFamily="Consolas" VerticalContentAlignment="Top" IsVisible="False" Classes="FormTextBox" ScrollViewer.VerticalScrollBarVisibility="Auto" />
@@ -390,7 +390,7 @@
                                     <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Model, Default=模型}" Classes="FormLabel" />
                                     <Button x:Name="Ed_RefreshModels" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="12,6" Click="Ed_RefreshModels_Click" Classes="SecondaryButton">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
                                             <TextBlock Text="{utils:Localize KeyPath=Channels.FetchModels, Default=获取模型}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -481,7 +481,7 @@
                     <Button DockPanel.Dock="Right" Padding="18,7" Content="{utils:Localize KeyPath=Channels.Cancel, Default=取消}" Click="Button_Back_Click" Classes="SecondaryButton" />
                     <Button x:Name="Ed_Test" DockPanel.Dock="Left" Padding="14,7" Click="Ed_Test_Click" Classes="SecondaryButton">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
                             <TextBlock Text="{utils:Localize KeyPath=Channels.TestThis, Default=测试连接}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -179,8 +179,8 @@ static class Program
 
         Check("★ Install 一进门就查开关（以前只有吞气泡的判断查，宿主照样被动）",
             install.Contains("if (!IsEnabled) return;"));
-        Check("补丁失败不连累插件加载（catch 住并置空）",
-            install.Contains("_harmony = null;"));
+        Check("补丁安装失败后停止重试并撤销已安装的部分",
+            install.Contains("_installFailed = true;") && install.Contains("harmony?.UnpatchAll(HarmonyId);"));
         Check("卸载时把补丁摘干净（补丁指向本程序集，不摘就是悬空调用）",
             Src.Contains("_harmony.UnpatchAll(HarmonyId);"));
 
@@ -215,6 +215,52 @@ static class Program
             return;
         }
         Check("能造出宿主气泡（测试前提）", true);
+
+        var attachTimers = Asm.GetType("VPetLLM.Utils.UI.BubbleTimerDispatcher", true)!
+            .GetMethod("Attach", BindingFlags.Static | BindingFlags.NonPublic)!;
+        attachTimers.Invoke(null, new object?[] { bar });
+        try
+        {
+            var dispatcher = bar.CloseTimer.SynchronizingObject!;
+            bar.CloseTimer.Interval = 60_000;
+            bar.CloseTimer.Start();
+            int ticks = 0;
+            Action<object> fade = _ => { bar.Dispatcher.VerifyAccess(); ticks++; };
+            IAsyncResult QueueTick() => Task.Run(() => dispatcher.BeginInvoke(fade, [bar.CloseTimer])).Result;
+            var pending = QueueTick();
+            bar.CloseTimer.Stop(); // 新消息 Show 在已入队的淡出 tick 之前执行。
+            bar.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            dispatcher.EndInvoke(pending);
+            Check("旧气泡已排队的淡出不能隐藏新消息", ticks == 0);
+
+            bar.CloseTimer.Start();
+            pending = QueueTick();
+            bar.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            dispatcher.EndInvoke(pending);
+            Check("当前气泡仍在 UI 线程上正常淡出", ticks == 1);
+
+            // 排一个旧打字 tick，再像 Show 那样换入新正文。旧 tick 直到换句完毕才可访问输出缓冲区。
+            bar.ShowTimer.Interval = 60_000;
+            bar.ShowTimer.Start();
+            var showTick = typeof(MessageBar).GetMethod("ShowTimer_Elapsed", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .CreateDelegate<System.Timers.ElapsedEventHandler>(bar);
+            var showDispatcher = bar.ShowTimer.SynchronizingObject!;
+            pending = Task.Run(() => showDispatcher.BeginInvoke(showTick, [bar.ShowTimer, null])).Result;
+            typeof(MessageBar).GetField("outputtext", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(bar, "新句".ToList());
+            bar.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            showDispatcher.EndInvoke(pending);
+            Check("换句后宿主打字回调显示完整新正文，打字计时器仍在运行",
+                bar.TText.Text == "新句" && bar.ShowTimer.Enabled && !bar.EndTimer.Enabled);
+        }
+        finally
+        {
+            bar.CloseTimer.Stop();
+            bar.ShowTimer.Stop();
+            attachTimers.Invoke(null, new object?[] { null });
+        }
+        Check("卸载后恢复宿主计时器", new[] { bar.ShowTimer, bar.EndTimer, bar.CloseTimer }
+            .All(timer => timer.SynchronizingObject is null));
 
         static bool ReachedHost(Action call)
         {

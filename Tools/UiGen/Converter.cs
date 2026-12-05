@@ -46,6 +46,7 @@ internal sealed partial class Converter
     {
         var root = _doc.Root!;
         NormalizeNamespaces(root);
+        ReplaceWindowsIcons(root);
         NormalizeAll(root);
         CollectStyles(root);
         CollectInlineStyles(root);
@@ -61,6 +62,47 @@ internal sealed partial class Converter
         RemoveEmptyPropertyElements(result);
         foreach (var w in _warnings) Console.WriteLine($"     warn {w}");
         return new XDocument(result);
+    }
+
+    private const string WindowsIconFont = "Segoe Fluent Icons, Segoe MDL2 Assets";
+    private const string AvaloniaIconFont = "avares://VPetLLM/UI/Avalonia/Fonts#remixicon";
+
+    private static readonly Dictionary<string, string> IconGlyphs = new(StringComparer.Ordinal)
+    {
+        ["\uE710"] = "\uEA13", // Add
+        ["\uE70D"] = "\uEA4E", // Expand
+        ["\uEC4A"] = "\uED3F", // Test
+        ["\uE721"] = "\uF0D1", // Search
+        ["\uE70F"] = "\uEC86", // Edit
+        ["\uE712"] = "\uEF79", // More
+        ["\uE968"] = "\uEE4F", // Empty list
+        ["\uE72B"] = "\uEA60", // Back
+        ["\uE7B3"] = "\uECB5", // View key
+        ["\uE72C"] = "\uF064", // Refresh
+        ["\uE76C"] = "\uEA6E", // Open profile
+    };
+
+    private static void ReplaceWindowsIcons(XElement root)
+    {
+        foreach (var element in root.DescendantsAndSelf())
+        {
+            if (element.Name.LocalName == "FontFamily" && element.Value == WindowsIconFont)
+                element.Value = AvaloniaIconFont;
+
+            var font = element.Attribute("FontFamily");
+            if (font?.Value == WindowsIconFont)
+                font.Value = AvaloniaIconFont;
+            else if (font?.Value != "{StaticResource IconFont}" &&
+                     element.Attribute("Style")?.Value != "{StaticResource IconButton}")
+                continue;
+
+            var glyph = element.Attribute("Text") ?? element.Attribute("Content");
+            if (glyph is null || glyph.Value.StartsWith("{Binding", StringComparison.Ordinal))
+                continue;
+            if (!IconGlyphs.TryGetValue(glyph.Value, out var portableGlyph))
+                throw new InvalidOperationException($"Missing portable icon for '{glyph.Value}'.");
+            glyph.Value = portableGlyph;
+        }
     }
 
     // ---------------------------------------------------------------- namespaces

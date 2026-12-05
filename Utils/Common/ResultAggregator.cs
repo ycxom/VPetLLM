@@ -10,6 +10,7 @@ namespace VPetLLM.Utils.Common
     {
         private static readonly object _lock = new();
         private static readonly Dictionary<string, List<string>> _buffers = new();
+        private static readonly Dictionary<string, CancellationToken> _sessionTokens = new();
         private static readonly Dictionary<string, SystemTimers.Timer> _timers = new();
         private static readonly Dictionary<string, DateTime> _lastTouchUtc = new();
 
@@ -22,8 +23,7 @@ namespace VPetLLM.Utils.Common
         /// 随本次回灌一并送出的图像。
         ///
         /// 存在的理由：原生多模态要求主模型看到真实像素，而不是先让它描述一遍再读自己的描述。
-        /// 回灌时机由本类掌握（必须等本回合结束），但图像真正的发送仍然复用手动截图那条路
-        /// —— TalkBox.SendChatWithImages —— 不另起炉灶。
+        /// 回灌时机由本类掌握。手动截图与回执都经 ChatDispatcher 的多模态入口派发。
         /// </summary>
         private static readonly Dictionary<string, List<byte[]>> _imageBuffers = new();
 
@@ -94,7 +94,7 @@ namespace VPetLLM.Utils.Common
         /// <summary>
         /// 入队一条回执，并可附带图像。
         ///
-        /// 带图时回灌会走 TalkBox.SendChatWithImages（与手动截图完全同一条路），
+        /// 带图时回灌会走多模态入口（与手动截图完全同一条路），
         /// 主模型看到的是真实图片；不带图则维持原来的 ChatCore.Chat 文本回灌。
         /// </summary>
         public static void Enqueue(string payload, IReadOnlyList<byte[]>? images)
@@ -119,6 +119,7 @@ namespace VPetLLM.Utils.Common
                     {
                         list = new List<string>();
                         _buffers[key] = list;
+                        if (IsSessionKey(key)) _sessionTokens[key] = InterruptManager.Token;
                     }
                     list.Add(payload);
                     _lastTouchUtc[key] = DateTime.UtcNow;
@@ -187,6 +188,7 @@ namespace VPetLLM.Utils.Common
         {
             string aggregated = null;
             List<byte[]>? images = null;
+            CancellationToken originToken;
             try
             {
                 lock (_lock)
@@ -209,6 +211,7 @@ namespace VPetLLM.Utils.Common
                         images = new List<byte[]>(imageList);
                     }
 
+                    _sessionTokens.TryGetValue(key, out originToken);
                     Discard(key);
 
                     if (!hasContent)
@@ -216,7 +219,7 @@ namespace VPetLLM.Utils.Common
                 }
 
                 // 用户中断本轮后不再回灌：回灌会触发新一次 LLM 请求，等于中断没生效
-                if (InterruptManager.IsInterrupted)
+                if (originToken.IsCancellationRequested || InterruptManager.IsInterrupted)
                 {
                     VPetLLMUtils.Logger.Log("ResultAggregator: 本轮已被中断，放弃回灌");
                     return;
@@ -232,20 +235,7 @@ namespace VPetLLM.Utils.Common
 
                     try
                     {
-                        if (images is not null && images.Count > 0 && VPetLLM.Instance.TalkBox is not null)
-                        {
-                            // 原生多模态：走手动截图那条既有链路，图片真实进入主模型请求体。
-                            // 这里不新起一套发送逻辑，只是把回灌时机接到已有入口上。
-                            VPetLLMUtils.Logger.Log($"ResultAggregator: 携带 {images.Count} 张图片回灌（原生多模态）");
-                            await VPetLLM.Instance.TalkBox.SendChatWithImages(aggregated, images, newRound: false);
-                        }
-                        else
-                        {
-                            // 过调度器：本轮的回执可能与用户新说的话、别的插件回执撞在一起，
-                            // 交给它并成一次请求，而不是各自唤起一次 LLM
-                            await ChatDispatcher.SubmitAsync(
-                                aggregated, ChatPriority.Plugin, source: "ResultAggregator", isRetry: true);
-                        }
+                        await ChatDispatcher.SubmitFeedbackAsync(aggregated, images, originToken);
                     }
                     finally
                     {
@@ -344,6 +334,7 @@ namespace VPetLLM.Utils.Common
         private static void Discard(string key)
         {
             _buffers.Remove(key);
+            _sessionTokens.Remove(key);
             // 图像缓冲同样要清，否则一张整屏截图会一直占着内存
             _imageBuffers.Remove(key);
             _lastTouchUtc.Remove(key);

@@ -182,9 +182,7 @@ namespace VPetLLM.Utils.Audio
                     FileName = _mpvExePath,
                     Arguments = args,
                     UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
+                    CreateNoWindow = true
                 };
 
                 _process = new Process { StartInfo = startInfo };

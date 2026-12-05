@@ -149,7 +149,7 @@ namespace VPetLLM
 
         /// <summary>
         /// 是否合并短时间内的多路灌入（触摸、插件回执、用户输入、语音…）为一次 LLM 请求。
-        /// 关掉即回到各入口各自直接调用 ChatCore 的旧行为（会并发），仅用于排障。
+        /// 关闭后每条灌入单独派发，前一条输出结束后才开始下一条。
         /// 见 <see cref="Utils.Common.ChatDispatcher"/>。
         /// </summary>
         public bool EnableChatCoalescing { get; set; } = true;

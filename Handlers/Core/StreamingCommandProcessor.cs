@@ -7,15 +7,22 @@ namespace VPetLLM.Handlers.Core
     /// 流式命令处理器 - 在流式传输过程中实时检测和处理完整的命令
     /// 优化：支持命令批处理，减少UI更新频率
     /// </summary>
-    public class StreamingCommandProcessor
+    public class StreamingCommandProcessor : IAsyncDisposable
     {
         private readonly StringBuilder _buffer = new StringBuilder();
-        private readonly Action<string> _onCompleteCommand;
+        private readonly Action<string>? _onCompleteCommand;
+        private readonly Func<string, Task>? _onCompleteCommandAsync;
         private int _lastProcessedIndex = 0;
         private readonly Queue<string> _commandQueue = new Queue<string>();
         private readonly Queue<string> _incomingChunks = new Queue<string>();
         private bool _isProcessing = false;
         private bool _pumpRunning;
+        private TaskCompletionSource? _pumpDrained;
+        private Task _dispatchTask = Task.CompletedTask;
+        private Task? _completion;
+        private readonly List<Task> _liveCallbacks = new();
+        private bool _inputClosed;
+        private bool _aborted;
         private readonly object _lock = new object();
         private readonly VPetLLM _plugin;
         private readonly PluginTakeoverManager _takeoverManager = new PluginTakeoverManager();
@@ -46,8 +53,19 @@ namespace VPetLLM.Handlers.Core
         private static readonly object _liveLock = new object();
 
         public StreamingCommandProcessor(Action<string> onCompleteCommand, VPetLLM plugin = null)
+            : this(plugin)
         {
             _onCompleteCommand = onCompleteCommand;
+        }
+
+        public StreamingCommandProcessor(Func<string, Task> onCompleteCommand, VPetLLM plugin = null)
+            : this(plugin)
+        {
+            _onCompleteCommandAsync = onCompleteCommand;
+        }
+
+        private StreamingCommandProcessor(VPetLLM plugin)
+        {
             _plugin = plugin;
 
             lock (_liveLock)
@@ -77,7 +95,7 @@ namespace VPetLLM.Handlers.Core
                 _liveProcessors.RemoveAll(w => !w.TryGetTarget(out _));
             }
 
-            foreach (var processor in targets)
+            await Task.WhenAll(targets.Select(async processor =>
             {
                 try
                 {
@@ -87,7 +105,7 @@ namespace VPetLLM.Handlers.Core
                 {
                     Logger.Log($"StreamingCommandProcessor: 中断处理器失败: {ex.Message}");
                 }
-            }
+            })).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -118,14 +136,17 @@ namespace VPetLLM.Handlers.Core
             // 将命令添加到队列
             lock (_lock)
             {
+                if (_aborted) return;
                 foreach (var command in commands)
                 {
                     _commandQueue.Enqueue(command);
                 }
+                if (!_isProcessing)
+                {
+                    _isProcessing = true;
+                    _dispatchTask = Task.Run(ProcessQueueAsync);
+                }
             }
-
-            // 启动队列处理
-            _ = ProcessQueueAsync();
         }
 
         /// <summary>
@@ -149,6 +170,7 @@ namespace VPetLLM.Handlers.Core
 
             lock (_lock)
             {
+                if (_inputClosed) return;
                 _incomingChunks.Enqueue(chunk);
                 if (_pumpRunning)
                     return;
@@ -158,48 +180,29 @@ namespace VPetLLM.Handlers.Core
             _ = PumpChunksAsync();
         }
 
-        /// <summary>
-        /// 确保队列里剩下的片段有人消费：泵没在跑就重新拉起来，
-        /// 在跑（多半是挂在接管插件的 await 上）就交给它按序处理。
-        /// </summary>
-        private void DrainPendingChunks()
-        {
-            lock (_lock)
-            {
-                if (_incomingChunks.Count == 0 || _pumpRunning)
-                    return;
-                _pumpRunning = true;
-            }
-
-            _ = PumpChunksAsync();
-        }
-
         private async Task PumpChunksAsync()
         {
-            try
+            while (true)
             {
-                while (true)
-                {
-                    string chunk;
-                    lock (_lock)
-                    {
-                        if (_incomingChunks.Count == 0)
-                        {
-                            _pumpRunning = false;
-                            return;
-                        }
-                        chunk = _incomingChunks.Dequeue();
-                    }
-
-                    await ProcessIncomingChunkAsync(chunk).ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"StreamingCommandProcessor: AddChunk error: {ex.Message}");
+                string chunk;
                 lock (_lock)
                 {
-                    _pumpRunning = false;
+                    if (_incomingChunks.Count == 0)
+                    {
+                        _pumpRunning = false;
+                        _pumpDrained?.TrySetResult();
+                        _pumpDrained = null;
+                        return;
+                    }
+                    chunk = _incomingChunks.Dequeue();
+                }
+                try
+                {
+                    await ProcessIncomingChunkAsync(chunk).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log($"StreamingCommandProcessor: AddChunk error: {ex.Message}");
                 }
             }
         }
@@ -218,6 +221,7 @@ namespace VPetLLM.Handlers.Core
             bool maybeCommand;
             lock (_lock)
             {
+                if (_aborted) return;
                 _buffer.Append(chunk);
                 // 命令跨 chunk 到达：'<' 在前面的 chunk 里，收尾的 "|>" 在后面的 chunk 里。
                 // 所以判据是"缓冲区里还有没扫完的 '<'"，只看本次 chunk 会把刚补全的命令漏到
@@ -292,10 +296,11 @@ namespace VPetLLM.Handlers.Core
 
             lock (_lock)
             {
+                if (_aborted) return true;
                 var kept = currentBuffer.Substring(0, pluginStartIndex);
                 _buffer.Clear();
                 _buffer.Append(kept);
-                _lastProcessedIndex = 0;
+                _lastProcessedIndex = Math.Min(_lastProcessedIndex, kept.Length);
                 _pluginScanFrom = _buffer.Length;
                 _pluginScanFloor = 0;
                 _hasPendingOpen = HasPendingCommandStart(kept, 0);
@@ -377,17 +382,7 @@ namespace VPetLLM.Handlers.Core
                 return;
             }
 
-            // 整批一次性入队：Complete() 与泵可能并发跑到这里，逐条入队会让两批命令交错，
-            // 顺序就乱了。ProcessQueueAsync 自己会把队列抽干，踢一次就够。
-            lock (_lock)
-            {
-                foreach (var (fullCommand, _) in found)
-                {
-                    _commandQueue.Enqueue(fullCommand);
-                }
-            }
-
-            _ = ProcessQueueAsync();
+            OnBatchReady(found.Select(command => command.FullCommand).ToList());
         }
 
         /// <summary>
@@ -449,13 +444,6 @@ namespace VPetLLM.Handlers.Core
         /// </summary>
         private async Task ProcessQueueAsync()
         {
-            lock (_lock)
-            {
-                if (_isProcessing)
-                    return;
-                _isProcessing = true;
-            }
-
             try
             {
                 var pluginInstance = _plugin ?? VPetLLM.Instance;
@@ -565,22 +553,29 @@ namespace VPetLLM.Handlers.Core
                         command = _commandQueue.Dequeue();
                     }
 
-                    // 执行命令
-                    Logger.LogVerbose($"StreamingCommandProcessor: 开始处理命令: {command}");
-                    _onCompleteCommand?.Invoke(command);
-
-                    // 检查是否启用实况模式
                     bool isLiveMode = pluginInstance?.Settings?.EnableLiveMode ?? false;
-
-                    if (isLiveMode)
+                    try
                     {
-                        Logger.LogVerbose($"StreamingCommandProcessor: 实况模式 - 命令已发送，不等待完成: {command}");
+                        if (_onCompleteCommandAsync is not null)
+                        {
+                            var callback = _onCompleteCommandAsync(command);
+                            if (isLiveMode)
+                            {
+                                lock (_lock) _liveCallbacks.Add(callback);
+                            }
+                            else
+                                await callback.ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            _onCompleteCommand?.Invoke(command);
+                            if (!isLiveMode)
+                                await WaitForCommandCompleteAsync(command).ConfigureAwait(false);
+                        }
                     }
-                    else
+                    catch (Exception ex)
                     {
-                        Logger.LogVerbose($"StreamingCommandProcessor: 队列模式 - 开始等待命令完成: {command}");
-                        await WaitForCommandCompleteAsync(command).ConfigureAwait(false);
-                        Logger.LogVerbose($"StreamingCommandProcessor: 队列模式 - 命令处理完成: {command}");
+                        Logger.Log($"StreamingCommandProcessor: 命令处理失败: {ex.Message}");
                     }
                 }
             }
@@ -713,6 +708,7 @@ namespace VPetLLM.Handlers.Core
         public async Task AbortAsync()
         {
             int dropped;
+            Task pump;
             lock (_lock)
             {
                 dropped = _commandQueue.Count;
@@ -723,11 +719,13 @@ namespace VPetLLM.Handlers.Core
                 _hasPendingOpen = false;
                 _incomingChunks.Clear();
                 _commandQueue.Clear();
-                _isProcessing = false;
-                _pumpRunning = false;
+                _aborted = true;
+                _inputClosed = true;
+                pump = PumpDrainedLocked();
             }
 
             _commandBatcher?.Clear();
+            await pump.ConfigureAwait(false);
 
             if (_takeoverManager.IsTakingOver)
             {
@@ -761,8 +759,9 @@ namespace VPetLLM.Handlers.Core
                 _hasPendingOpen = false;
                 _incomingChunks.Clear();
                 _commandQueue.Clear();
-                _isProcessing = false;
-                _pumpRunning = false;
+                _aborted = false;
+                _inputClosed = false;
+                _completion = null;
             }
             _takeoverManager.Reset();
             _commandBatcher?.Clear();
@@ -822,23 +821,42 @@ namespace VPetLLM.Handlers.Core
         /// <summary>
         /// 完成文本输入（用于统一流式处理）
         /// </summary>
-        public void Complete()
+        public void Complete() => _ = CompleteAsync();
+
+        public Task CompleteAsync()
         {
-            Logger.LogVerbose("StreamingCommandProcessor: Complete() 调用 - 统一流式处理完成");
-
-            // 泵可能还挂在接管插件的 await 上。积压的片段必须走原路径由泵消费：
-            // 接管期间这些内容属于插件，直接 Append 进 _buffer 会被当成普通文本吞掉。
-            DrainPendingChunks();
-
-            if (_useBatching && _commandBatcher is not null)
+            lock (_lock)
             {
-                _commandBatcher.Flush();
-                Logger.LogVerbose("StreamingCommandProcessor: 批处理器已刷新");
+                _inputClosed = true;
+                return _completion ??= Task.Run(DrainAsync);
             }
-
-            ProcessCompleteCommands();
-
-            Logger.LogVerbose("StreamingCommandProcessor: 统一流式处理完成");
         }
+
+        private Task PumpDrainedLocked() => _pumpRunning
+            ? (_pumpDrained ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task
+            : Task.CompletedTask;
+
+        private async Task DrainAsync()
+        {
+            Task pump;
+            lock (_lock) pump = PumpDrainedLocked();
+            await pump.ConfigureAwait(false);
+            ProcessCompleteCommands();
+            _commandBatcher?.Flush();
+
+            Task dispatch;
+            lock (_lock) dispatch = _dispatchTask;
+            await dispatch.ConfigureAwait(false);
+
+            Task[] liveCallbacks;
+            lock (_lock)
+            {
+                liveCallbacks = _liveCallbacks.ToArray();
+                _liveCallbacks.Clear();
+            }
+            await Task.WhenAll(liveCallbacks).ConfigureAwait(false);
+        }
+
+        public ValueTask DisposeAsync() => new(CompleteAsync());
     }
 }

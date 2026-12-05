@@ -253,6 +253,11 @@ public class VPetTTSCoordinator : IDisposable
     /// </summary>
     public async Task<bool> WaitForRequestCompleteAsync(string requestId, int timeoutSeconds = 60)
     {
+        return await WaitForRequestCompleteAsync(requestId, TimeSpan.FromSeconds(timeoutSeconds), InterruptManager.Token);
+    }
+
+    internal async Task<bool> WaitForRequestCompleteAsync(string requestId, TimeSpan timeout, CancellationToken token)
+    {
         if (!_isInitialized || _ttsCoordinator == null)
         {
             throw new InvalidOperationException("VPetTTS 协调器未初始化");
@@ -260,12 +265,12 @@ public class VPetTTSCoordinator : IDisposable
 
         try
         {
-            var startTime = DateTime.Now;
-            while ((DateTime.Now - startTime).TotalSeconds < timeoutSeconds)
+            var elapsed = global::System.Diagnostics.Stopwatch.StartNew();
+            while (elapsed.Elapsed < timeout)
             {
                 // 中断时新版 VPetTTS 会把在途请求全部标记完成，这里自然退出；
                 // 旧版没有中断接口，靠这一条别把等待拖满整个超时
-                if (InterruptManager.IsInterrupted)
+                if (token.IsCancellationRequested || InterruptManager.IsInterrupted)
                 {
                     Logger.Log($"VPetTTSCoordinator: 等待请求 {requestId} 时被中断");
                     return false;
@@ -277,17 +282,21 @@ public class VPetTTSCoordinator : IDisposable
                     throw new InvalidOperationException("VPetTTS 协调器不支持 IsRequestCompleteAsync");
                 }
 
-                if (await task)
+                var remaining = timeout - elapsed.Elapsed;
+                if (remaining <= TimeSpan.Zero) break;
+                if (await task.WaitAsync(remaining, token))
                 {
                     return true;
                 }
 
-                await Task.Delay(100);
+                await Task.Delay(100, token);
             }
 
             Logger.Log($"VPetTTSCoordinator: 等待请求 {requestId} 完成超时");
             return false;
         }
+        catch (TimeoutException) { return false; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
         catch (Exception ex)
         {
             Logger.Log($"VPetTTSCoordinator: 等待请求完成失败: {ex.Message}");

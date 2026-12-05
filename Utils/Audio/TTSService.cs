@@ -9,8 +9,8 @@ namespace VPetLLM.Utils.Audio
         private Setting.TTSSetting _ttsSettings;
         private Setting.ProxySetting? _proxySettings;
         private readonly object _playbackLock = new object();
-        private bool _isPlaying = false;
-        private TaskCompletionSource<bool>? _currentPlaybackTask;
+        private Task _playbackTail = Task.CompletedTask;
+        private int _playbackGeneration;
 
         private volatile bool _isServiceUnavailable;
 
@@ -301,9 +301,6 @@ namespace VPetLLM.Utils.Audio
             try
             {
 
-                // 等待当前播放完成，确保不会被中断
-                await WaitForCurrentPlaybackAsync();
-
                 // 播放音频文件
                 await PlayAudioFileAsync(filePath);
 
@@ -320,23 +317,11 @@ namespace VPetLLM.Utils.Audio
         /// <summary>
         /// 等待当前播放完成
         /// </summary>
-        public async Task WaitForCurrentPlaybackAsync()
+        public Task WaitForCurrentPlaybackAsync()
         {
-            TaskCompletionSource<bool>? currentTask = null;
-
             lock (_playbackLock)
             {
-                if (_isPlaying && _currentPlaybackTask is not null)
-                {
-                    currentTask = _currentPlaybackTask;
-                }
-            }
-
-            if (currentTask is not null)
-            {
-                VPetLLMUtils.Logger.Log("TTS: 等待当前播放完成...");
-                await currentTask.Task;
-                VPetLLMUtils.Logger.Log("TTS: 当前播放已完成");
+                return _playbackTail;
             }
         }
 
@@ -414,7 +399,7 @@ namespace VPetLLM.Utils.Audio
                 await File.WriteAllBytesAsync(tempFile, audioData);
                 VPetLLMUtils.Logger.Log($"TTS: 音频文件保存到: {tempFile}");
 
-                _ = Task.Run(async () => await PlayAudioFileAsync(tempFile));
+                _ = PlayAudioFileAsync(tempFile);
                 VPetLLMUtils.Logger.Log($"TTS: 音频开始播放，立即返回");
 
                 OnTTSSuccess();
@@ -502,7 +487,7 @@ namespace VPetLLM.Utils.Audio
                 await File.WriteAllBytesAsync(tempFile, audioData);
                 VPetLLMUtils.Logger.Log($"TTS: 音频文件保存到: {tempFile}");
 
-                var playTask = Task.Run(async () => await PlayAudioFileAsync(tempFile));
+                var playTask = PlayAudioFileAsync(tempFile);
                 VPetLLMUtils.Logger.Log($"TTS: 音频开始播放，返回播放任务");
 
                 OnTTSSuccess();
@@ -608,33 +593,48 @@ namespace VPetLLM.Utils.Audio
         /// </summary>
         /// <param name="filePath">音频文件路径</param>
         /// <returns></returns>
-        public async Task PlayAudioFileAsync(string filePath)
+        public Task PlayAudioFileAsync(string filePath) => PlayAudioFileAsync(filePath, CancellationToken.None);
+
+        internal async Task PlayAudioFileAsync(string filePath, CancellationToken cancellationToken)
         {
+            var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task previous;
+            int generation;
+            lock (_playbackLock)
+            {
+                previous = _playbackTail;
+                _playbackTail = finished.Task;
+                generation = _playbackGeneration;
+            }
+
             try
             {
-                TaskCompletionSource<bool> currentTask;
-                lock (_playbackLock)
-                {
-                    _isPlaying = true;
-                    _currentPlaybackTask = new TaskCompletionSource<bool>();
-                    currentTask = _currentPlaybackTask;
-                }
+                await previous.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                if (generation != Volatile.Read(ref _playbackGeneration) || cancellationToken.IsCancellationRequested) return;
+                var player = _mediaPlayer;
+                if (player is null) return;
 
                 // 设置音量和增益（直接传递给 mpv）
-                _mediaPlayer?.SetVolume(_ttsSettings.Volume);
-                _mediaPlayer?.SetGain(_ttsSettings.VolumeGain);
+                player.SetVolume(_ttsSettings.Volume);
+                player.SetGain(_ttsSettings.VolumeGain);
 
                 VPetLLMUtils.Logger.Log($"TTS: 开始播放音频: {filePath}");
 
                 // mpv 播放时用静音占位驱动宿主保持说话动画（宿主播放器自身播放无需占位）
                 // 该能力恒开启，无需设置开关：纯增强，无实质代价
-                var holdAnimation = _mediaPlayer is not HostVoicePlayer
+                var holdAnimation = player is not HostVoicePlayer
                     && SilentVoiceAnimationHold.Begin();
 
                 try
                 {
                     // 使用播放器播放
-                    await _mediaPlayer.PlayAsync(filePath);
+                    Task playback;
+                    lock (_playbackLock)
+                    {
+                        if (generation != _playbackGeneration || cancellationToken.IsCancellationRequested) return;
+                        playback = player.PlayAsync(filePath);
+                    }
+                    await playback.ConfigureAwait(false);
                 }
                 finally
                 {
@@ -644,14 +644,15 @@ namespace VPetLLM.Utils.Audio
                     }
                 }
 
-                lock (_playbackLock)
-                {
-                    _isPlaying = false;
-                    currentTask?.TrySetResult(true);
-                }
-
                 VPetLLMUtils.Logger.Log($"TTS: 音频播放完成: {filePath}");
-
+            }
+            catch (Exception ex)
+            {
+                VPetLLMUtils.Logger.Log($"TTS播放错误: {ex.Message}");
+            }
+            finally
+            {
+                finished.TrySetResult(true);
                 // 清理临时文件
                 _ = Task.Run(async () =>
                 {
@@ -670,16 +671,6 @@ namespace VPetLLM.Utils.Audio
                     }
                 });
             }
-            catch (Exception ex)
-            {
-                VPetLLMUtils.Logger.Log($"TTS播放错误: {ex.Message}");
-
-                lock (_playbackLock)
-                {
-                    _isPlaying = false;
-                    _currentPlaybackTask?.TrySetResult(false);
-                }
-            }
         }
 
         /// <summary>
@@ -687,21 +678,25 @@ namespace VPetLLM.Utils.Audio
         /// </summary>
         public void Stop()
         {
+            var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_playbackLock)
+            {
+                _playbackGeneration++;
+                _playbackTail = Task.WhenAll(_playbackTail, stopped.Task);
+            }
             try
             {
                 _mediaPlayer?.Stop();
-
-                lock (_playbackLock)
-                {
-                    _isPlaying = false;
-                    _currentPlaybackTask?.TrySetResult(false);
-                }
 
                 VPetLLMUtils.Logger.Log("TTS: 已停止播放");
             }
             catch (Exception ex)
             {
                 VPetLLMUtils.Logger.Log($"TTS停止播放错误: {ex.Message}");
+            }
+            finally
+            {
+                stopped.TrySetResult(true);
             }
         }
 

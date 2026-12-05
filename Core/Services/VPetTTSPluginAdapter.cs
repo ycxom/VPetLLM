@@ -197,7 +197,7 @@ namespace VPetLLM.Core.Services
                 {
                     "IsPlaying", "IsPlaybackComplete", "LastHeartbeatTime",
                     "PlaybackProgress", "PlaybackPositionMs", "AudioDurationMs",
-                    "PlaybackStartTime", "EstimatedPlaybackEndTime"
+                    "PlaybackStartTime", "EstimatedPlaybackEndTime", "HasError", "LastErrorTime", "LastError"
                 })
                 {
                     var prop = type.GetProperty(name);

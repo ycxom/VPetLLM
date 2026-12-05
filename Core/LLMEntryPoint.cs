@@ -45,6 +45,7 @@ namespace VPetLLM.Core
 
                 // 过调度器串行化，避免与正在跑的那一轮并发读写同一份历史。
                 // exclusive：调用方要的是"自己这条"的回复，不能与别人合并成一次请求
+                Utils.Common.ChatDispatcher.EnsureCanAwaitNewRequest();
                 var response = await Utils.Common.ChatDispatcher.SubmitAsync(
                     message,
                     Utils.Common.ChatPriority.Plugin,

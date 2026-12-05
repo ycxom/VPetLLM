@@ -1,0 +1,7 @@
+Remix Icon 4.5.0
+Copyright RemixIcon contributors
+https://github.com/Remix-Design/RemixIcon/tree/v4.5.0
+
+remixicon.ttf is a subset of the upstream font. VPetLLM removed unused glyphs
+and retained the original family name and code points for the bundled icons.
+The font is distributed under the Apache License 2.0 (RemixIcon-LICENSE.txt).

@@ -69,6 +69,7 @@
 		<!-- Avalonia NuGet 默认收集所有 .axaml / .paml。只编译专用目录中已经移植的视图。 -->
 		<AvaloniaXaml Remove="@(AvaloniaXaml)" />
 		<AvaloniaXaml Include="UI\Avalonia\**\*.axaml" />
+		<AvaloniaResource Include="UI\Avalonia\Fonts\*" />
 	</ItemGroup>
 	<ItemGroup Condition="'$(UseAvaloniaHost)' != 'true'">
 		<Compile Remove="UI\Avalonia\**\*.cs" />

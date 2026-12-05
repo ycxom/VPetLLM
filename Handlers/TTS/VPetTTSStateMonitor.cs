@@ -20,6 +20,15 @@ namespace VPetLLM.Handlers.TTS
             Logger.Log("VPetTTSStateMonitor: 初始化状态监控器（按需检查模式）");
         }
 
+        internal string? GetPlaybackErrorSince(DateTime submittedAt)
+        {
+            var state = VPetTTSPluginAdapter.GetTTSState(_vpetTTSPlugin);
+            if (VPetTTSPluginAdapter.GetStateValue(state, "HasError") is true &&
+                VPetTTSPluginAdapter.GetStateValue(state, "LastErrorTime") is DateTime time && time >= submittedAt)
+                return VPetTTSPluginAdapter.GetStateValue(state, "LastError") as string ?? "外置语音播放失败";
+            return null;
+        }
+
         /// <summary>
         /// 获取当前播放状态（按需检查，不缓存）
         /// </summary>

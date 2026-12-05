@@ -718,6 +718,7 @@ namespace VPetLLM
 
                 // 初始化气泡延迟控制（性能优化）
                 InitializeBubbleDelayControl();
+                Utils.UI.BubbleTimerDispatcher.Attach(MW.Main?.MsgBar);
 
                 // 装上气泡独占守卫：回复期间别人的气泡请求会被静默吞掉，顶不掉正在念的回复。
                 // 放在这里只是先占好位；宿主中途换掉气泡实例时 BubbleGuard 会自愈重装
@@ -1388,6 +1389,7 @@ namespace VPetLLM
                 // 摘掉气泡守卫的 Harmony 补丁。不摘的话宿主之后每次说话都会
                 // 调进一个已经没人维护（甚至已卸载）的程序集
                 Run(Utils.UI.BubbleGuard.Uninstall, "卸载气泡守卫");
+                Run(() => Utils.UI.BubbleTimerDispatcher.Attach(null), "还原气泡计时器");
                 Run(Utils.UI.BubbleCopyGuard.Uninstall, "卸载气泡复制保护");
                 Run(Utils.UI.BubbleCloseInterrupt.Uninstall, "卸载气泡关闭中断");
             }
@@ -1834,6 +1836,7 @@ namespace VPetLLM
 
             try
             {
+                ChatDispatcher.EnsureCanAwaitNewRequest();
                 PromptHelper.ReloadPrompts();
                 var response = await ChatDispatcher.SubmitAsync(
                     prompt, ChatPriority.User, source: "VPetLLM.SendChat", newRound: true);

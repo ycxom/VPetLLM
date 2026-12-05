@@ -29,7 +29,12 @@ namespace VPetLLM.UI.Windows
         private readonly object _stateLock = new object();
 
         // 回复级别串行化：确保多个AI回复按顺序处理，防止跨回复的消息乱序
-        private static readonly SemaphoreSlim _responseLock = new SemaphoreSlim(1, 1);
+        private Task _responseTail = Task.CompletedTask;
+
+        internal Task WaitForPendingResponsesAsync()
+        {
+            lock (_stateLock) return _responseTail;
+        }
 
         /// <summary>
         /// 获取消息处理器（用于流式处理等待）
@@ -87,15 +92,42 @@ namespace VPetLLM.UI.Windows
 #if !VPET_AVALONIA
         private void ShowBubble(string text) => DirectBubbleManager.ShowBubble(_plugin, text);
 
+        private object? _thinkingBar;
+        private CancellationToken _thinkingBubbleToken;
+        private string? _thinkingBubbleText;
+
         private void ShowThinkingBubble(string text, CancellationToken cancellationToken)
         {
-            if (!cancellationToken.IsCancellationRequested)
-                DirectBubbleManager.ShowThinkingBubble(_plugin, text);
+            UiDispatcher.Invoke(() =>
+            {
+                if (cancellationToken.IsCancellationRequested || BubbleGuard.RealMsgBar is not { } bar) return;
+                MessageBarHelper.ShowBubbleQuick(bar, text, _plugin.MW.Core.Save.Name);
+                _thinkingBar = bar;
+                _thinkingBubbleToken = cancellationToken;
+                _thinkingBubbleText = text;
+            });
+        }
+
+        private void EndThinkingBubble()
+        {
+            UiDispatcher.Invoke(() =>
+            {
+                if (!_thinkingBubbleToken.IsCancellationRequested) return;
+                var bar = _thinkingBar;
+                var text = _thinkingBubbleText;
+                _thinkingBar = null;
+                _thinkingBubbleToken = default;
+                _thinkingBubbleText = null;
+                if (bar is null || !ReferenceEquals(bar, BubbleGuard.RealMsgBar) || IsBarTimerRunning(bar, "ShowTimer")) return;
+                if (MessageBarHelper.GetFieldValue<System.Windows.Controls.TextBox>(bar, "TText")?.Text == text)
+                    FastForwardBubbleClose(bar);
+            });
         }
 #endif
 
         public void HandleNormalResponse(string message)
         {
+            StopThinkingAnimationWithoutHide();
             ShowBubble(message);
         }
 
@@ -109,6 +141,7 @@ namespace VPetLLM.UI.Windows
         /// </summary>
         public void HandleErrorResponse(string message)
         {
+            StopThinkingAnimationWithoutHide();
             // 本轮已被用户中断：迟到的错误没有展示价值
             if (InterruptManager.IsInterrupted)
                 return;
@@ -119,7 +152,6 @@ namespace VPetLLM.UI.Windows
             try
             {
                 // 复用 HandleResponse 首响分支的收尾：停思考动画、复位流式状态
-                CancelThinking(Interlocked.Exchange(ref _thinkingCancellationTokenSource, null));
                 ResetStreamingState();
 
                 // 状态灯置错误态，等下一轮对话自然恢复
@@ -155,9 +187,7 @@ namespace VPetLLM.UI.Windows
             try { _messageProcessor?.Abort(); }
             catch (Exception ex) { Logger.Log($"TalkBox: 中断消息处理器失败: {ex.Message}"); }
 
-            // 让气泡和动画走宿主自己的收尾流程。
-            // StopThinkingAnimationWithoutHide 只清流式缓冲区、刻意不收气泡（流式接力要用），
-            // 所以中断后气泡会一直挂到它自己的计时器到点，桌宠也一直卡在说话/思考循环里
+            // 用户中断时也要结束已经开始显示的正文和宿主动画。
             try { CloseBubbleAndRestoreAnimation(); }
             catch (Exception ex) { Logger.Log($"TalkBox: 中断时收尾气泡/动画失败: {ex.Message}"); }
 
@@ -285,12 +315,31 @@ namespace VPetLLM.UI.Windows
         /// 处理AI回复 - 统一流式处理核心方法（优化：避免UI线程阻塞）
         /// 修改：统一流式和非流式处理流程，简化架构
         /// </summary>
-        public async void HandleResponse(string response)
+        public void HandleResponse(string response)
         {
-            // async void（由流式回调线程调用）：前奏异常必须兜住，否则直接崩掉宿主进程
-            bool isFirstResponse;
+            lock (_stateLock)
+            {
+                var token = InterruptManager.Token;
+                if (token.IsCancellationRequested) return;
+                bool isFirstResponse = _streamingState == StreamingState.Idle;
+                _streamingState = isFirstResponse ? StreamingState.FirstResponse : StreamingState.Streaming;
+                var previous = _responseTail;
+                _responseTail = Task.Run(async () =>
+                {
+                    try { await previous.ConfigureAwait(false); }
+                    catch (Exception ex) { Logger.Log($"TalkBox: 上一段回复处理失败: {ex.Message}"); }
+                    if (!token.IsCancellationRequested)
+                        await ProcessResponseAsync(response, isFirstResponse, token).ConfigureAwait(false);
+                });
+            }
+        }
+
+        private async Task ProcessResponseAsync(string response, bool isFirstResponse, CancellationToken token)
+        {
             try
             {
+                // 带图回灌可以在同一轮重新启动思考气泡，此时回复未必是首个分片。
+                StopThinkingAnimationWithoutHide();
                 // 用户已中断本轮：在途的流式片段一律丢弃，不再进入输出管线
                 if (InterruptManager.IsInterrupted)
                 {
@@ -304,77 +353,25 @@ namespace VPetLLM.UI.Windows
                 // 流式分片会调很多次，所以截断；完整性判断看下面的 begin/end 计数就够。
                 Logger.Log($"HandleResponse: 收到AI回复: {Truncate(response, 400)}");
 
-                // 使用状态机管理流式处理
-                lock (_stateLock)
-                {
-                    isFirstResponse = _streamingState == StreamingState.Idle;
-                    if (isFirstResponse)
-                        _streamingState = StreamingState.FirstResponse;
-                    else if (_streamingState == StreamingState.FirstResponse)
-                        _streamingState = StreamingState.Streaming;
-                }
-
-                // 首次响应：快速停止思考动画，更新状态灯为输出中
+                // 首次响应时更新状态灯。
                 if (isFirstResponse)
                 {
-                    CancelThinking(Interlocked.Exchange(ref _thinkingCancellationTokenSource, null));
-
                     // 更新状态灯为输出中
                     _plugin.FloatingSidebarManager?.SetOutputtingStatus();
                 }
+
+                if (IsCompleteMessage(response))
+                    await ProcessCompleteMessageAsStreaming(response);
+                else
+                    await _messageProcessor.ProcessMessageAsync(response, !isFirstResponse, autoSetIdleOnComplete: false);
             }
             catch (Exception ex)
             {
-                Logger.Log($"HandleResponse: 前置处理错误: {ex.Message}");
-                return;
+                if (token.IsCancellationRequested) return;
+                Logger.Log($"HandleResponse: 处理错误: {ex.Message}");
+                _plugin.FloatingSidebarManager?.SetErrorStatus();
+                await UiDispatcher.InvokeAsync(() => ShowBubble(response));
             }
-
-            // 统一处理：无论流式还是非流式，都使用StreamingCommandProcessor
-            // 这样可以避免两套不同的处理逻辑导致的问题
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    // 等待前一个回复处理完成，保证回复间的命令顺序。
-                    //
-                    // 两条分支都要在锁里：只含一条命令的回复（插件回执引出的那种，
-                    // 多半就是一句 say）走的是下面那条，过去它完全不排队 ——
-                    // 于是上一轮的语音还在放，它的气泡和语音就直接压上来，
-                    // 用户听到的是同一次互动被回答了两遍。
-                    await _responseLock.WaitAsync();
-                    try
-                    {
-                        // 检查是否为完整消息（非流式模式的特征：包含多个完整命令）
-                        if (IsCompleteMessage(response))
-                        {
-                            Logger.LogVerbose($"HandleResponse: 检测到完整消息，使用统一流式处理器拆分处理");
-                            await ProcessCompleteMessageAsStreaming(response);
-                        }
-                        else
-                        {
-                            // 流式片段，直接使用现有的流式处理逻辑
-                            await _messageProcessor.ProcessMessageAsync(response, !isFirstResponse, autoSetIdleOnComplete: false);
-                        }
-                    }
-                    finally
-                    {
-                        _responseLock.Release();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    if (InterruptManager.IsInterrupted)
-                    {
-                        Logger.Log("HandleResponse: 本轮已被用户中断，跳过错误提示");
-                        return;
-                    }
-
-                    Logger.Log($"HandleResponse: 处理错误: {ex.Message}");
-                    // 更新状态灯为错误状态
-                    _plugin.FloatingSidebarManager?.SetErrorStatus();
-                    await UiDispatcher.InvokeAsync(() => ShowBubble(response));
-                }
-            });
         }
         public override async void Responded(string text)
         {
@@ -396,30 +393,6 @@ namespace VPetLLM.UI.Windows
             }
             Logger.Log($"Responded called with text: {text}");
 
-            // 通知生命周期插件：处理开始
-            try
-            {
-                await _plugin.ProcessingLifecycleManager?.NotifyProcessingStartAsync(text);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"ProcessingLifecycleManager.NotifyProcessingStartAsync failed: {ex.Message}");
-            }
-
-            // 更新状态灯为处理中
-            // 注意：不在这里调用 BeginActiveSession()，会话跟踪由 StreamingCommandProcessor 和 ResultAggregator 管理
-            try
-            {
-                // 换令牌、重置流式状态放到 ChatDispatcher 真正派发这条消息时才做：
-                // 上一轮很可能还在飞，此刻动这些会掐断它的中断链路、把它剩下的分片
-                // 当成新回复的开头
-                _plugin.FloatingSidebarManager?.SetProcessingStatus();
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"Responded: 状态重置失败: {ex.Message}");
-            }
-
             try
             {
                 // 检查是否为 Debug 模式
@@ -427,6 +400,7 @@ namespace VPetLLM.UI.Windows
 
                 if (isDebugMode)
                 {
+                    await NotifyProcessingStartAsync(text);
                     Logger.Log("=== Debug 模式已激活 ===");
                     Logger.Log($"用户输入将直接作为 LLM 输出处理: {text}");
 
@@ -440,41 +414,8 @@ namespace VPetLLM.UI.Windows
                     return;
                 }
 
-                // 输出当前动画状态用于调试
-                var currentAnimDesc = AnimationStateChecker.GetCurrentAnimationDescription(_plugin.MW);
-                Logger.Log($"TalkBox.Responded: 当前动画状态 = {currentAnimDesc}");
-
                 // 检查是否为身体交互触发（带有[System]标记）
                 bool isBodyInteraction = text.StartsWith("[System]");
-
-                // 检查VPet是否正在执行重要动画（包括用户交互动画如捏脸）
-                bool isPlayingImportantAnimation = AnimationStateChecker.IsPlayingImportantAnimation(_plugin.MW);
-
-                if (isBodyInteraction)
-                {
-                    // 身体交互触发：完全跳过思考动画和气泡
-                    Logger.Log("身体交互触发，完全跳过思考动画和气泡");
-                }
-                else
-                {
-                    // 输入触发：显示气泡，仅在非重要动画时显示思考动作
-                    await UiDispatcher.InvokeAsync(() =>
-                    {
-                        if (isPlayingImportantAnimation)
-                        {
-                            // 重要动画播放中：不显示思考动作，仅显示气泡
-                            Logger.Log($"输入触发且重要动画播放中 ({currentAnimDesc})，仅显示思考气泡");
-                        }
-                        else
-                        {
-                            // 非重要动画：显示思考动作和气泡
-                            Logger.Log("输入触发且无重要动画，显示思考动作和气泡");
-                            DisplayThink();
-                        }
-                        // 无论是否在重要动画中，都显示思考气泡
-                        StartThinkingAnimation();
-                    });
-                }
 
                 Logger.Log("Calling ChatCore.Chat...");
                 if (_plugin.ChatCore == null)
@@ -490,20 +431,12 @@ namespace VPetLLM.UI.Windows
                 // 经调度器过闸：触摸/插件/语音几路同时到达时先并成一条再发，
                 // 不再各自唤起一次 LLM（见 ChatDispatcher）
                 await ChatDispatcher.SubmitAsync(
-                    text,
+                    !isBodyInteraction, text,
                     isBodyInteraction ? ChatPriority.Interaction : ChatPriority.User,
                     source: "TalkBox.Responded",
-                    newRound: true);
-
-                // 已中断就不再触发用户配置的工具回调，那是本轮的一部分
-                if (InterruptManager.IsInterrupted)
-                {
-                    Logger.Log("Responded: 本轮已被中断，跳过工具处理");
-                    return;
-                }
-
-                Logger.Log("Processing tools...");
-                await ProcessTools(text);
+                    newRound: true,
+                    beforeDispatch: () => NotifyProcessingStartAsync(text),
+                    afterResponse: () => ProcessTools(text));
                 Logger.Log("Responded finished.");
             }
             catch (Exception e)
@@ -535,24 +468,30 @@ namespace VPetLLM.UI.Windows
                     ShowBubble(e.ToString());
                 });
             }
-            finally
+        }
+
+        private async Task NotifyProcessingStartAsync(string text)
+        {
+            try
             {
-                // 注意：不在这里调用 NotifyProcessingCompleteAsync
-                // 因为 LLM 的响应是异步处理的，在 HandleResponse 中处理
-                // 会话结束将在 SmartMessageProcessor 完成所有处理后调用
-                
-                // 停止思考动画（确保清除）- 这是第二次调用，确保思考动画完全停止
-                Logger.Log("Responded: 准备停止思考动画（确保清除）");
-                StopThinkingAnimationWithoutHide();
-
-                // 重置流式处理状态，为下一次对话做准备
-                ResetStreamingState();
-
-                // 注意：不在这里调用 EndActiveSession()，会话跟踪由 StreamingCommandProcessor 管理
-                // StreamingCommandProcessor 会在所有命令处理完成后自动设置状态灯为 Idle
-
-                Logger.Log("Responded: 思考动画已停止（确保清除完成），状态灯由 StreamingCommandProcessor 管理");
+                if (_plugin.ProcessingLifecycleManager is { } lifecycle)
+                    await lifecycle.NotifyProcessingStartAsync(text);
+                _plugin.FloatingSidebarManager?.SetProcessingStatus();
             }
+            catch (Exception ex)
+            {
+                Logger.Log($"Responded: 通知处理开始失败: {ex.Message}");
+            }
+        }
+
+        internal void StartDispatchThinking()
+        {
+            UiDispatcher.Invoke(() =>
+            {
+                if (!AnimationStateChecker.IsPlayingImportantAnimation(_plugin.MW))
+                    DisplayThink();
+                StartThinkingAnimation();
+            });
         }
 
         /// <summary>
@@ -575,32 +514,19 @@ namespace VPetLLM.UI.Windows
 
             try
             {
-                // 检查VPet是否正在执行重要动画
-                bool isPlayingImportantAnimation = AnimationStateChecker.IsPlayingImportantAnimation(_plugin.MW);
-
-                // 显示思考动画
-                await UiDispatcher.InvokeAsync(() =>
-                {
-                    if (!isPlayingImportantAnimation)
-                    {
-                        DisplayThink();
-                    }
-                    StartThinkingAnimation();
-                });
-
                 // 发送消息
                 // ChatCore.Chat() 内部会通过 ResponseHandler 触发 SmartMessageProcessor
                 // SmartMessageProcessor 会在处理完成后自动管理动画状态
                 if (_plugin.ChatCore is not null)
                 {
                     await ChatDispatcher.SubmitAsync(
-                        text,
+                        true, text,
                         newRound ? ChatPriority.User : ChatPriority.Plugin,
                         source: "TalkBox.SendChat",
                         isRetry: !newRound,
-                        newRound: newRound);
+                        newRound: newRound,
+                        originToken: newRound ? default : InterruptManager.Token);
                 }
-                // 注意：不在这里停止思考动画，由 SmartMessageProcessor 处理
             }
             catch (Exception e)
             {
@@ -611,8 +537,6 @@ namespace VPetLLM.UI.Windows
                 }
 
                 Logger.Log($"An error occurred in SendChat: {e}");
-                // 只有在发生异常时才停止思考动画
-                StopThinkingAnimationWithoutHide();
                 await UiDispatcher.InvokeAsync(() =>
                 {
                     // 使用直接气泡管理器显示错误消息
@@ -654,33 +578,20 @@ namespace VPetLLM.UI.Windows
 
             try
             {
-                // 检查VPet是否正在执行重要动画
-                bool isPlayingImportantAnimation = AnimationStateChecker.IsPlayingImportantAnimation(_plugin.MW);
-
-                // 显示思考动画
-                await UiDispatcher.InvokeAsync(() =>
-                {
-                    if (!isPlayingImportantAnimation)
-                    {
-                        DisplayThink();
-                    }
-                    StartThinkingAnimation();
-                });
-
                 // 发送带图片的消息
                 // ChatCore.ChatWithImage() 内部会通过 ResponseHandler 触发 SmartMessageProcessor
                 // SmartMessageProcessor 会在处理完成后自动管理动画状态
                 if (_plugin.ChatCore is not null)
                 {
                     await ChatDispatcher.SubmitAsync(
-                        text,
+                        true, text,
                         newRound ? ChatPriority.User : ChatPriority.Plugin,
                         images,
                         "TalkBox.SendChatWithImages",
                         isRetry: !newRound,
-                        newRound: newRound);
+                        newRound: newRound,
+                        originToken: newRound ? default : InterruptManager.Token);
                 }
-                // 注意：不在这里停止思考动画，由 SmartMessageProcessor 处理
             }
             catch (Exception e)
             {
@@ -691,8 +602,6 @@ namespace VPetLLM.UI.Windows
                 }
 
                 Logger.Log($"An error occurred in SendChatWithImages: {e}");
-                // 只有在发生异常时才停止思考动画
-                StopThinkingAnimationWithoutHide();
                 await UiDispatcher.InvokeAsync(() =>
                 {
                     // 使用直接气泡管理器显示错误消息
@@ -722,13 +631,11 @@ namespace VPetLLM.UI.Windows
                         var responseString = await response.Content.ReadAsStringAsync();
                         var actionQueue = _plugin.ActionProcessor.Process(responseString, _plugin.Settings);
 
-                        await UiDispatcher.InvokeAsync(async () =>
+                        foreach (var item in actionQueue)
                         {
-                            foreach (var item in actionQueue)
-                            {
-                                await item.Handler.Execute(item.Value, _plugin.MW);
-                            }
-                        });
+                            var execution = UiDispatcher.Invoke(() => item.Handler.Execute(item.Value, _plugin.MW));
+                            await execution;
+                        }
                     }
                     catch (Exception e)
                     {
@@ -814,7 +721,7 @@ namespace VPetLLM.UI.Windows
         }
 
         /// <summary>
-        /// 启动思考动画 - 显示动态的"思考中"气泡（优化：直接使用 DirectBubbleManager）
+        /// 显示动态的“思考中”气泡，直到回复接管。
         /// </summary>
         public void StartThinkingAnimation()
         {
@@ -867,46 +774,21 @@ namespace VPetLLM.UI.Windows
         }
 
         /// <summary>
-        /// 停止思考动画但不隐藏气泡（用于流式响应，让新气泡直接覆盖）
-        /// 优化：改为同步清理，确保在返回前完成状态清理
-        /// 注意：不调用 ClearStreamState，因为它会清除 oldsaysstream 导致正在显示的 Say 气泡消失
+        /// 停止刷新，只让仍显示本次思考文字的气泡淡出。保留已接管气泡的正文。
         /// </summary>
         public void StopThinkingAnimationWithoutHide()
         {
-            CancelThinking(Interlocked.Exchange(ref _thinkingCancellationTokenSource, null));
-
-#if !VPET_AVALONIA
-            // 同步清理思考动画循环状态（不触碰 oldsaysstream，保护正在显示的 Say 气泡）
-            Logger.Log("TalkBox: 使用DirectBubbleManager停止思考动画（同步清理模式）");
-            
+            var source = Interlocked.Exchange(ref _thinkingCancellationTokenSource, null);
+            if (source is null) return;
+            CancelThinking(source);
             try
             {
-                UiDispatcher.Invoke(() =>
-                {
-                    try
-                    {
-                        var msgBar = BubbleGuard.RealMsgBar;
-                        if (msgBar is not null)
-                        {
-                            // 只清除流式输出缓冲区（outputtext/outputtextsample），不清除 oldsaysstream
-                            // oldsaysstream 保存的是当前正在显示的 Say 气泡文本，清除会导致气泡消失
-                            MessageBarHelper.ClearStreamBuffersOnly(msgBar);
-                            Logger.Log("TalkBox: 流式状态已清理");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Log($"TalkBox: 清理流式状态失败: {ex.Message}");
-                    }
-                });
+                EndThinkingBubble();
             }
             catch (Exception ex)
             {
                 Logger.Log($"TalkBox: 同步清理失败: {ex.Message}");
             }
-#else
-            EndThinkingBubble();
-#endif
         }
 
         /// <summary>
@@ -970,60 +852,10 @@ namespace VPetLLM.UI.Windows
                     return;
                 }
 
-                // 创建一个完成信号，用于等待所有命令处理完成
-                var allCommandsCompletedSource = new TaskCompletionSource<bool>();
-                var completedCount = 0;
-                var lockObject = new object();
-
-                // 命令总数必须在**投喂之前**就定下来。
-                //
-                // 原来它初值 0、等 Complete() 之后才赋值，而命令回调在投喂阶段就开始跑了：
-                // 第一条命令完成时比较的是 1 >= 0，当场判定"全部完成" —— 于是提前结束独占会话、
-                // 通知插件生命周期结束，剩下的命令在会话关闭之后才执行（实测 pinch 晚了 1 秒）。
-                //
-                // 这个数只是对原始消息做正则，不依赖 StreamingCommandProcessor 的任何状态，
-                // 放在后面纯属没必要 —— 注意它的队列是异步排空的，Complete() 返回时
-                // 后续命令可能还没派发出来，所以"派发计数"那类方案在这里同样不成立。
-                var commandCount = System.Text.RegularExpressions.Regex.Matches(
-                    completeMessage, @"<\|\w+_begin\|>").Count;
-                Logger.Log($"统一流式处理: 检测到 {commandCount} 个命令");
-
-                // 创建StreamingCommandProcessor来处理完整消息
                 var streamProcessor = new Handlers.Core.StreamingCommandProcessor(
-                    async (command) =>
-                    {
-                        Logger.Log($"统一流式处理: 处理命令片段: {command}");
-                        
-                        try
-                        {
-                            // 所有命令都传递 skipInit=true，因为独占会话已经在外层启动
-                            // autoSetIdleOnComplete=false，让最后统一管理状态灯
-                            // 传递会话 ID，让 SmartMessageProcessor 知道外部会话的存在
-                            await _messageProcessor.ProcessMessageAsync(
-                                command, 
-                                skipInitialization: true, 
-                                autoSetIdleOnComplete: false,
-                                existingSessionId: exclusiveSessionId  // 传递会话 ID
-                            );
-                        }
-                        finally
-                        {
-                            // 命令处理完成，增加计数
-                            lock (lockObject)
-                            {
-                                completedCount++;
-                                Logger.Log($"统一流式处理: 命令完成 {completedCount}/{commandCount}");
-                                
-                                // 如果所有命令都完成了，设置完成信号
-                                if (completedCount >= commandCount)
-                                {
-                                    allCommandsCompletedSource.TrySetResult(true);
-                                }
-                            }
-                        }
-                    },
-                    _plugin
-                );
+                    command => _messageProcessor.ProcessMessageAsync(command,
+                        skipInitialization: true, autoSetIdleOnComplete: false,
+                        existingSessionId: exclusiveSessionId), _plugin);
 
                 // 将完整消息逐字符添加到StreamingCommandProcessor
                 // 这样可以模拟流式接收，触发命令检测和处理
@@ -1040,37 +872,7 @@ namespace VPetLLM.UI.Windows
                     streamProcessor.AddText(c.ToString());
                 }
 
-                // 完成处理（触发所有命令的处理）
-                streamProcessor.Complete();
-
-                // 没有命令就没有回调会来触发信号，这里直接放行
-                if (commandCount == 0)
-                {
-                    allCommandsCompletedSource.TrySetResult(true);
-                }
-
-                Logger.Log("统一流式处理: StreamingCommandProcessor.Complete() 已调用，等待所有命令处理完成...");
-
-                // 等待所有命令真正处理完成。
-                // 必须同时等中断信号：中断会把队列里没执行的命令直接丢掉，
-                // 那些命令的完成计数永远补不齐，只等这个信号量就是永久挂起 ——
-                // 独占会话结束不了、_responseLock 也放不掉。
-                // 再加一道超时兜底：命令总数是按消息里 <|xxx_begin|> 的出现次数数出来的，
-                // 而模型完全可能把标记字样写进 say 的文本里 —— 那时实际执行数会少于计数，
-                // 计数永远补不齐。没有超时的话这里会一直挂到用户手动中断为止，
-                // 而挂着的东西是独占会话和 _responseLock，桌宠会彻底不响应。
-                var safetyTimeout = Task.Delay(TimeSpan.FromMinutes(2));
-                var finished = await Task.WhenAny(
-                    allCommandsCompletedSource.Task,
-                    InterruptManager.WhenInterruptedAsync(),
-                    safetyTimeout);
-
-                if (InterruptManager.IsInterrupted)
-                    Logger.Log("统一流式处理: 被中断，不再等待剩余命令");
-                else if (finished == safetyTimeout)
-                    Logger.Log($"统一流式处理: 等待命令完成超时（{completedCount}/{commandCount}），继续收尾");
-                else
-                    Logger.Log("统一流式处理: 所有命令处理完成");
+                await streamProcessor.CompleteAsync();
             }
             catch (Exception ex)
             {

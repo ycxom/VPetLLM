@@ -21,8 +21,7 @@ namespace VPetLLM.Handlers.Core
         private readonly MpvPlayer? _mpvPlayer;
         // 非 readonly：VPetTTS 插件检测可能晚于本类构造完成，支持延迟初始化
         private VPetTTSIntegrationManager? _vpetTTSIntegration;
-        private bool _isProcessing = false;
-        private readonly object _processingLock = new object();
+        private int _processingCount;
 
         // 气泡显示状态跟踪（用于智能过渡逻辑）
         private bool _isBubbleDisplayed = false;
@@ -135,10 +134,6 @@ namespace VPetLLM.Handlers.Core
             try { _unifiedBubbleFacade?.Clear(); }
             catch (Exception ex) { Logger.Log($"SmartMessageProcessor: 清理气泡状态失败: {ex.Message}"); }
 
-            lock (_processingLock)
-            {
-                _isProcessing = false;
-            }
             _isBubbleDisplayed = false;
         }
 
@@ -221,16 +216,7 @@ namespace VPetLLM.Handlers.Core
         /// <summary>
         /// 获取当前是否正在处理消息
         /// </summary>
-        public bool IsProcessing
-        {
-            get
-            {
-                lock (_processingLock)
-                {
-                    return _isProcessing;
-                }
-            }
-        }
+        public bool IsProcessing => Volatile.Read(ref _processingCount) > 0;
 
         /// <summary>
         /// 处理AI回复消息，解析动作指令并按顺序执行
@@ -242,6 +228,7 @@ namespace VPetLLM.Handlers.Core
         /// <param name="existingSessionId">外部已启动的独占会话 ID（如果有）</param>
         public async Task ProcessMessageAsync(string response, bool skipInitialization = false, bool autoSetIdleOnComplete = true, string existingSessionId = null)
         {
+            var cancellationToken = InterruptManager.Token;
             // 整段演出期间独占气泡：这中间别的插件（以及宿主自己的闲置说话、打工播报）
             // 再说话，就会把桌宠正在念的这段直接顶掉——文字没了，语音还在放。
             // 守卫会把那些请求静默吞掉，调用方看到的仍是一次正常返回的调用。
@@ -251,7 +238,7 @@ namespace VPetLLM.Handlers.Core
             if (!string.IsNullOrEmpty(existingSessionId))
             {
                 Logger.LogVerbose($"SmartMessageProcessor: 使用外部独占会话 ID: {existingSessionId}");
-                await ProcessMessageInternalAsync(response, skipInitialization, autoSetIdleOnComplete, existingSessionId);
+                await ProcessMessageInternalAsync(response, skipInitialization, autoSetIdleOnComplete, existingSessionId, cancellationToken);
                 return;
             }
 
@@ -265,7 +252,7 @@ namespace VPetLLM.Handlers.Core
             {
                 Logger.LogVerbose($"SmartMessageProcessor: 处理消息，SkipInit={skipInitialization}，" +
                            $"自建会话: {ownedSessionId ?? "无"}");
-                await ProcessMessageInternalAsync(response, skipInitialization, autoSetIdleOnComplete, ownedSessionId);
+                await ProcessMessageInternalAsync(response, skipInitialization, autoSetIdleOnComplete, ownedSessionId, cancellationToken);
             }
             finally
             {
@@ -343,32 +330,25 @@ namespace VPetLLM.Handlers.Core
         /// 内部消息处理方法（实际执行逻辑）
         /// </summary>
         /// <param name="existingSessionId">外部已启动的独占会话 ID（如果有）</param>
-        private async Task ProcessMessageInternalAsync(string response, bool skipInitialization = false, bool autoSetIdleOnComplete = true, string existingSessionId = null)
+        private async Task ProcessMessageInternalAsync(string response, bool skipInitialization, bool autoSetIdleOnComplete, string existingSessionId, CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(response))
                 return;
 
             // 本轮已被用户中断：排队等待的片段不再启动处理
-            if (InterruptManager.IsInterrupted)
+            if (cancellationToken.IsCancellationRequested || InterruptManager.IsInterrupted)
             {
                 Logger.Log("SmartMessageProcessor: 本轮已被中断，跳过该消息");
                 return;
             }
 
             // 设置处理状态
-            lock (_processingLock)
-            {
-                _isProcessing = true;
-            }
-
-            // 开始消息处理会话，防止状态灯过早切换为Idle
-            // 无论是否跳过初始化，都需要维护会话（确保会话计数正确）
-            _plugin?.FloatingSidebarManager?.BeginActiveSession("SmartMessageProcessor");
-            Logger.LogVerbose("SmartMessageProcessor: 开始消息处理会话");
-            bool sessionStarted = true;
-
+            Interlocked.Increment(ref _processingCount);
+            bool sessionStarted = false;
             try
             {
+                _plugin?.FloatingSidebarManager?.BeginActiveSession("SmartMessageProcessor");
+                sessionStarted = true;
                 Logger.LogVerbose($"SmartMessageProcessor: 开始处理消息: {response}, 跳过初始化: {skipInitialization}");
 
                 // 设置状态灯为输出中（无论是首次响应还是后续命令）
@@ -448,7 +428,7 @@ namespace VPetLLM.Handlers.Core
                     foreach (var segment in messageSegments)
                     {
                         // 中断在段边界生效：已经播出去的那一段让它自然结束，后面的不再输出
-                        if (InterruptManager.IsInterrupted)
+                        if (cancellationToken.IsCancellationRequested || InterruptManager.IsInterrupted)
                         {
                             Logger.LogVerbose("SmartMessageProcessor: 检测到中断，停止处理剩余片段");
                             break;
@@ -456,7 +436,7 @@ namespace VPetLLM.Handlers.Core
 
                         if (segment.Type == SegmentType.Talk)
                         {
-                            await ProcessTalkSegmentWithPreloadAsync(segment, talkIndex++).ConfigureAwait(false);
+                            await ProcessTalkSegmentWithPreloadAsync(segment, talkIndex++, cancellationToken).ConfigureAwait(false);
                         }
                         else
                         {
@@ -469,11 +449,8 @@ namespace VPetLLM.Handlers.Core
                     // 通知TouchInteractionHandler完成VPetLLM动作
                     TouchInteractionHandler.NotifyVPetLLMActionEnd();
 
-                    // 先统一Flush一次本次会话内所有聚合结果，确保只回灌一次
-                    // 修复：使用异步版本并等待完成，确保 Plugin 回灌完成后再结束会话
-                    Logger.LogVerbose("SmartMessageProcessor: 等待 ResultAggregator 回灌完成...");
-                    await global::VPetLLM.Utils.Common.ResultAggregator.FlushSessionAsync(_sessionId);
-                    Logger.LogVerbose("SmartMessageProcessor: ResultAggregator 回灌已完成");
+                    // 回灌是队列中的下一次请求，当前输出必须能在它执行前结束。
+                    global::VPetLLM.Utils.Common.ResultAggregator.FlushSession(_sessionId);
 
                     // 退出本次会话，恢复上下文
                     if (global::VPetLLM.Utils.System.ExecutionContext.CurrentMessageId.Value == _sessionId)
@@ -483,10 +460,7 @@ namespace VPetLLM.Handlers.Core
             finally
             {
                 // 清除处理状态
-                lock (_processingLock)
-                {
-                    _isProcessing = false;
-                }
+                Interlocked.Decrement(ref _processingCount);
 
                 // 结束消息处理会话
                 if (sessionStarted)
@@ -771,7 +745,7 @@ namespace VPetLLM.Handlers.Core
         /// 使用预加载管理器处理talk动作片段
         /// 优化：音频下载和播放并行进行，提高用户体验
         /// </summary>
-        private async Task ProcessTalkSegmentWithPreloadAsync(MessageSegment segment, int talkIndex)
+        private async Task ProcessTalkSegmentWithPreloadAsync(MessageSegment segment, int talkIndex, CancellationToken cancellationToken)
         {
             Logger.LogVerbose($"SmartMessageProcessor: 处理talk动作 #{talkIndex}: {segment.Content}");
 
@@ -794,7 +768,6 @@ namespace VPetLLM.Handlers.Core
                         Logger.LogVerbose($"SmartMessageProcessor: 检测到VPetTTS插件，使用TTS序列化处理");
 
                         // 使用TTS请求序列化器确保按顺序处理
-                        var cancellationToken = InterruptManager.Token;
                         var success = await _ttsSerializer.ProcessTTSRequestAsync(talkText, segment.Content, cancellationToken);
                         if (cancellationToken.IsCancellationRequested || InterruptManager.IsInterrupted)
                         {
@@ -808,10 +781,7 @@ namespace VPetLLM.Handlers.Core
                         }
                         else
                         {
-                            Logger.Log($"SmartMessageProcessor: TTS序列化处理失败，回退到传统处理");
-                            // 回退到传统处理方式
-                            await ExecuteActionAsync(segment.Content).ConfigureAwait(false);
-                            await WaitForExternalTTSCompleteAsync(talkText).ConfigureAwait(false);
+                            Logger.Log("SmartMessageProcessor: TTS序列化处理未完成");
                         }
 
                         return;
@@ -829,6 +799,7 @@ namespace VPetLLM.Handlers.Core
                         // 使用统一TTS处理器获取音频
                         Logger.LogVerbose($"SmartMessageProcessor: 从统一TTS处理器获取音频 #{talkIndex}");
                         audioFile = await _unifiedTTSProcessor.GetAudioAsync(talkText, talkIndex);
+                        if (cancellationToken.IsCancellationRequested) return;
                         ttsSucceeded = !string.IsNullOrEmpty(audioFile);
 
                         if (ttsSucceeded)
@@ -857,6 +828,7 @@ namespace VPetLLM.Handlers.Core
                         // 先等待前一个音频播放完成，再显示气泡，确保气泡和音频同步
                         Logger.LogVerbose($"SmartMessageProcessor: 等待前一个音频播放完成...");
                         await _plugin.TTSService.WaitForCurrentPlaybackAsync().ConfigureAwait(false);
+                        if (cancellationToken.IsCancellationRequested) return;
                         Logger.LogVerbose($"SmartMessageProcessor: 前一个音频已播放完成");
                         
                         // 使用 ExecuteActionAsync 执行完整命令，保留动画参数
@@ -865,7 +837,7 @@ namespace VPetLLM.Handlers.Core
                         
                         // 播放音频
                         Logger.LogVerbose($"SmartMessageProcessor: 开始播放内置TTS音频");
-                        await _plugin.TTSService.PlayAudioFileAsync(audioFile).ConfigureAwait(false);
+                        await _plugin.TTSService.PlayAudioFileAsync(audioFile, cancellationToken).ConfigureAwait(false);
                         Logger.LogVerbose($"SmartMessageProcessor: 内置TTS音频播放完成");
                         
                         // 通知播放完成
@@ -895,6 +867,7 @@ namespace VPetLLM.Handlers.Core
                 }
                 catch (Exception ex)
                 {
+                    if (cancellationToken.IsCancellationRequested) return;
                     Logger.Log($"SmartMessageProcessor: 处理音频 #{talkIndex} 失败: {ex.Message}");
                     Logger.Log($"SmartMessageProcessor: 异常堆栈: {ex.StackTrace}");
 

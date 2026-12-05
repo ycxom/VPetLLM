@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using VPetLLM.UI.Windows;
 using VPetLLM.Utils.Common;
 
 // ChatDispatcher 的调度行为回归检查：短时间内的多路灌入必须合并成一次请求，
@@ -146,7 +148,50 @@ Reset();
     Check(result == "", "空灌入应直接返回空串。");
 }
 
-stubField.SetValue(null, null);
+// 关闭合并，模型先返回但气泡/语音还在播放。后续请求必须在原位等输出完成。
+{
+    var host = (VPetLLM.VPetLLM)RuntimeHelpers.GetUninitializedObject(typeof(VPetLLM.VPetLLM));
+    host.Settings = (VPetLLM.Setting)RuntimeHelpers.GetUninitializedObject(typeof(VPetLLM.Setting));
+    host.Settings.EnableChatCoalescing = false;
+    host.TalkBox = (TalkBox)RuntimeHelpers.GetUninitializedObject(typeof(TalkBox));
+    var output = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    typeof(TalkBox).GetField("_stateLock", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host.TalkBox, new object());
+    typeof(TalkBox).GetField("_responseTail", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(host.TalkBox, output.Task);
+    var instance = typeof(VPetLLM.VPetLLM).GetProperty("Instance")!;
+    instance.SetValue(null, host);
+    var modelReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var sent = new System.Collections.Concurrent.ConcurrentQueue<string>();
+    Func<string, IReadOnlyList<byte[]>?, bool, Task<string>> send = (text, _, _) =>
+    {
+        sent.Enqueue(text);
+        modelReturned.TrySetResult();
+        return Task.FromResult(text);
+    };
+    stubField.SetValue(null, send);
+    try
+    {
+        var first = ChatDispatcher.SubmitAsync("text", ChatPriority.User, newRound: true);
+        await modelReturned.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = ChatDispatcher.SubmitAsync("image", ChatPriority.User, images: new[] { new byte[] { 42 } }, newRound: true);
+        var submitFeedback = typeof(ChatDispatcher).GetMethod("SubmitFeedbackAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var oldReceipt = (Task<string>)submitFeedback.Invoke(null, new object?[] { "stale receipt", null, InterruptManager.Token })!;
+        var third = ChatDispatcher.SubmitAsync("plugin", ChatPriority.Plugin);
+        var anyCompleted = Task.WhenAny(first, second, third);
+        Check(await Task.WhenAny(anyCompleted, Task.Delay(150)) != anyCompleted, "输出尚未结束，不应完成任何调用。");
+        Check(sent.SequenceEqual(new[] { "text" }), "第一条输出期间不应启动后续模型调用。");
+        Check(InterruptManager.Interrupt(), "应能中断首条请求所属的会话。");
+        output.TrySetResult();
+        await Task.WhenAll(first, second, oldReceipt, third).WaitAsync(TimeSpan.FromSeconds(3));
+        Check(await oldReceipt == "", "下一轮重置令牌后不应重发已中断的旧回执。");
+        Check(sent.SequenceEqual(new[] { "text", "image", "plugin" }), "关闭合并后各来源应逐条先进先出。");
+    }
+    finally
+    {
+        output.TrySetResult();
+        instance.SetValue(null, null);
+        stubField.SetValue(null, null);
+    }
+}
 
 // ── 6. 宿主就绪前灌入先排队，LoadPlugin 放行后才发 ─────────────────────────────
 // 不装替身：走真实 SendAsync，闸门之后因为没有 VPetLLM 实例而返回空串 —— 只验证时序

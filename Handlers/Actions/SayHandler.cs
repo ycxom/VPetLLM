@@ -40,6 +40,8 @@ namespace VPetLLM.Handlers.Actions
 
             try
             {
+                // 多人模式可替换宿主的 MessageBar。
+                BubbleTimerDispatcher.Attach(mainWindow.Main.MsgBar);
                 string text;
                 string animation = null;
                 string bodyAnimation = null;
@@ -254,28 +256,25 @@ namespace VPetLLM.Handlers.Actions
                             plan = SayAnimationPlanner.Plan(graphs.Has, targetMode, currentMode);
                         }
 
-                        // 自己串的循环段必须是说话类动画：气泡结束时宿主只给说话类动画收尾，
-                        // 其他类型会一直循环下去。不满足就退回交给宿主（按当前心情）。
-                        if (plan.Kind == SayPlanKind.OwnLoop && !graphs.AllSayType(AnimatType.B_Loop, plan.Mode))
-                        {
-                            Logger.Log($"SayHandler: '{animName}' 不是说话类动画，无法自行循环，交给宿主按当前心情播放");
-                            plan = new SayPlan(SayPlanKind.HostSay, currentMode);
-                        }
-
                         Logger.Log($"SayHandler: 说话动画 '{animName}'，当前心情 {currentMode}，目标心情 {targetMode} -> {plan.Kind}({plan.Mode})");
 
                         switch (plan.Kind)
                         {
                             case SayPlanKind.HostSay:
-                                // 宿主按当前心情选出的开始/循环/结束段就是这一套（A_Start→B_Loop→C_End 完整流程）
-                                main.SayGuarded(text, animName, true);
-                                break;
-
                             case SayPlanKind.OwnLoop:
-                                // 先显示气泡（照常触发 SayProcess：TTS、表情包），再用同一心情的开始段接循环段。
-                                // 气泡结束时宿主会对说话类动画执行 DisplayCEndtoNomal 收尾。
+                                // 单独提交气泡：开始段被抢占时，宿主会丢弃动画回调，但仍应显示文字并触发 SayProcess。
                                 await ShowBubbleOnlyAsync(mainWindow, text);
-                                PlayOwnLoop(main, animName, graphs.Get(AnimatType.A_Start, plan.Mode), graphs.Get(AnimatType.B_Loop, plan.Mode));
+                                var starts = graphs.Get(AnimatType.A_Start, plan.Mode);
+                                var loops = graphs.Get(AnimatType.B_Loop, plan.Mode);
+                                if (graphs.AllSayType(AnimatType.A_Start, plan.Mode) && graphs.AllSayType(AnimatType.B_Loop, plan.Mode))
+                                {
+                                    PlayOwnLoop(main, animName, starts, loops);
+                                }
+                                else
+                                {
+                                    // 无动画名的气泡只会给 Say 类型收尾。其他动画播一轮后主动收尾。
+                                    main.Display(Pick(starts), () => main.Display(Pick(loops), () => main.DisplayCEndtoNomal(animName)));
+                                }
                                 break;
 
                             case SayPlanKind.Single:
@@ -331,7 +330,7 @@ namespace VPetLLM.Handlers.Actions
                         // 直接使用VPet原生API
                         mainWindow.Main.SayGuarded(text, null, false);
 
-                        Logger.Log($"SayHandler: 气泡显示完成（使用VPet原生API）");
+                        Logger.Log("SayHandler: 已向宿主提交气泡显示请求");
                     }
                     else
                     {

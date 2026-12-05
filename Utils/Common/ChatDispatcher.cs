@@ -38,10 +38,7 @@ namespace VPetLLM.Utils.Common
     /// 与 <see cref="ResultAggregator"/> 的分工：那个聚合的是"一轮之内插件产生的回执"，
     /// 按会话收口；这个聚合的是"跨来源、跨轮次的所有灌入"，是最后一道闸门。
     ///
-    /// 为什么不会把自己锁死：派发线程只 await <c>ChatCore.Chat</c> 本身。回复的输出处理
-    /// （TalkBox.HandleResponse 是 async void，内部再 Task.Run）根本不在这条 await 链上，
-    /// 所以由输出处理触发的回灌（ResultAggregator、插件调用）尽管排在队列里等，
-    /// 也不会拦住正在跑的那一轮。另有 <see cref="QueueWaitTimeout"/> 兜底。
+    /// 每批请求在模型返回并完成本地回复输出后才让出队列。
     /// </summary>
     public static class ChatDispatcher
     {
@@ -60,6 +57,10 @@ namespace VPetLLM.Utils.Common
 
             /// <summary>这条灌入开启新一轮对话（用户提问），派发前要换发中断令牌、重置流式状态。</summary>
             public bool NewRound;
+            public bool ShowThinking;
+            public Func<Task>? BeforeDispatch;
+            public Func<Task>? AfterResponse;
+            public CancellationToken OriginToken;
 
             public readonly TaskCompletionSource<string> Completion =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -70,15 +71,17 @@ namespace VPetLLM.Utils.Common
         private static readonly SemaphoreSlim _arrival = new(0);
         private static Task? _worker;
         private static long _seq;
+        private static readonly AsyncLocal<Task?> _currentDispatch = new();
+
+        // Only the active request and callbacks inheriting its execution context can depend on themselves.
+        internal static void EnsureCanAwaitNewRequest()
+        {
+            if (_currentDispatch.Value is { IsCompleted: false })
+                throw new InvalidOperationException("无法在本轮处理回调中等待下一次 LLM 请求。请在本轮结束后调用。");
+        }
 
         private const int DefaultWindowMs = 200;
         private const int DefaultMaxWaitMs = 1000;
-
-        /// <summary>
-        /// 排队等待的上限。超过还没轮到就绕开队列直接发 —— 万一某一轮卡死在网络超时里，
-        /// 后面的灌入不该跟着一起陪葬。绕行只发生在"还没被取走"的项上，不会重复发送。
-        /// </summary>
-        private static readonly TimeSpan QueueWaitTimeout = TimeSpan.FromMinutes(3);
 
         /// <summary>
         /// 替代真正 ChatCore 调用的测试替身，见 <see cref="SendAsync"/>。生产运行时恒为 null。
@@ -122,7 +125,7 @@ namespace VPetLLM.Utils.Common
 
         private static Setting? Settings => VPetLLM.Instance?.Settings;
 
-        /// <summary>关掉即完全旁路（回到各入口直接调 ChatCore 的旧行为），用于排障。</summary>
+        /// <summary>是否将相邻灌入合并成一个请求。关闭时仍然按顺序逐条派发。</summary>
         public static bool IsEnabled => Settings?.EnableChatCoalescing ?? true;
 
         /// <summary>静默窗口：这么久没有新灌入就收批发出。0 表示不等待，只做串行化。</summary>
@@ -153,26 +156,31 @@ namespace VPetLLM.Utils.Common
         /// 这条灌入是否开启新一轮对话。true 时会在真正派发前调用 <see cref="BeginRound"/>。
         /// 插件回执、工具回灌传 false —— 它们是上一轮的延续，共用同一个中断令牌。
         /// </param>
-        public static async Task<string> SubmitAsync(
+        public static Task<string> SubmitAsync(
             string text,
             ChatPriority priority,
             IReadOnlyList<byte[]>? images = null,
             string? source = null,
             bool exclusive = false,
             bool isRetry = false,
-            bool newRound = false)
+            bool newRound = false) =>
+            SubmitAsync(false, text, priority, images, source, exclusive, isRetry, newRound);
+
+        internal static Task<string> SubmitFeedbackAsync(string text, IReadOnlyList<byte[]>? images, CancellationToken originToken) =>
+            SubmitAsync(images is { Count: > 0 }, text, ChatPriority.Plugin, images, source: "ResultAggregator",
+                isRetry: true, originToken: originToken);
+
+        internal static Task<string> SubmitAsync(
+            bool showThinking, string text, ChatPriority priority,
+            IReadOnlyList<byte[]>? images = null, string? source = null,
+            bool exclusive = false, bool isRetry = false, bool newRound = false,
+            Func<Task>? beforeDispatch = null, Func<Task>? afterResponse = null,
+            CancellationToken originToken = default)
         {
             if (string.IsNullOrWhiteSpace(text) && (images is null || images.Count == 0))
-                return "";
+                return Task.FromResult("");
 
             source ??= priority.ToString();
-
-            if (!IsEnabled)
-            {
-                Logger.LogVerbose($"ChatDispatcher: 合并已关闭，{source} 直接发送");
-                if (newRound) BeginRound();
-                return await Task.Run(() => SendAsync(text, images, isRetry)).ConfigureAwait(false);
-            }
 
             var item = new PendingChat
             {
@@ -180,9 +188,13 @@ namespace VPetLLM.Utils.Common
                 Priority = priority,
                 Images = images,
                 Source = source,
-                Exclusive = exclusive,
+                Exclusive = exclusive || !IsEnabled,
                 IsRetry = isRetry,
-                NewRound = newRound
+                NewRound = newRound,
+                ShowThinking = showThinking,
+                BeforeDispatch = beforeDispatch,
+                AfterResponse = afterResponse,
+                OriginToken = originToken
             };
 
             lock (_lock)
@@ -198,31 +210,7 @@ namespace VPetLLM.Utils.Common
 
             Logger.LogVerbose($"ChatDispatcher: {source} 入队（优先级 {priority}，队列 {PendingCount} 条）");
 
-            // 定时器随派发完成一起取消，否则每条灌入都会留一个 3 分钟才到期的计时器
-            using var timeoutCts = new CancellationTokenSource();
-            var finished = await Task.WhenAny(
-                item.Completion.Task,
-                Task.Delay(QueueWaitTimeout, timeoutCts.Token)).ConfigureAwait(false);
-            timeoutCts.Cancel();
-
-            if (finished != item.Completion.Task)
-            {
-                // 还在队列里说明前面那轮卡住了；已被取走的话就老实等着，那是正常的 LLM 耗时
-                bool stillQueued;
-                lock (_lock)
-                {
-                    stillQueued = _pending.Remove(item);
-                }
-
-                if (stillQueued)
-                {
-                    Logger.Log($"ChatDispatcher: {source} 排队超过 {QueueWaitTimeout.TotalSeconds:F0}s，绕开队列直接发送");
-                    if (newRound) BeginRound();
-                    return await Task.Run(() => SendAsync(text, images, isRetry)).ConfigureAwait(false);
-                }
-            }
-
-            return await item.Completion.Task.ConfigureAwait(false);
+            return item.Completion.Task;
         }
 
         /// <summary>调用方必须持有 <see cref="_lock"/>。</summary>
@@ -243,7 +231,8 @@ namespace VPetLLM.Utils.Common
                     await _arrival.WaitAsync().ConfigureAwait(false);
 
                     // 抖动窗口：等这一串灌完再收批
-                    await WaitForQuietWindowAsync().ConfigureAwait(false);
+                    if (IsEnabled)
+                        await WaitForQuietWindowAsync().ConfigureAwait(false);
 
                     List<PendingChat> batch;
                     lock (_lock)
@@ -267,7 +256,7 @@ namespace VPetLLM.Utils.Common
                 }
                 catch (Exception ex)
                 {
-                    // 工作循环一旦退出，后面所有灌入都会挂在队列上等到超时才绕行。
+                    // 工作循环一旦退出，后面所有灌入都会挂在队列上。
                     // 任何异常都必须就地咽下，循环不能停
                     Logger.Log($"ChatDispatcher: 派发循环异常: {ex.Message}");
                 }
@@ -337,6 +326,21 @@ namespace VPetLLM.Utils.Common
         /// </summary>
         private static async Task DispatchBatchAsync(List<PendingChat> batch)
         {
+            if (_sendStub is null)
+            {
+                Task gate;
+                lock (_lock) gate = _hostReady.Task;
+                await gate.ConfigureAwait(false);
+            }
+
+            // 中断只取消来源于该轮的回执，同批的新用户输入仍须派发。
+            foreach (var item in batch.Where(p => p.OriginToken.IsCancellationRequested).ToList())
+            {
+                item.Completion.TrySetResult("");
+                batch.Remove(item);
+            }
+            if (batch.Count == 0) return;
+
             var ordered = batch
                 .OrderBy(p => (int)p.Priority)
                 .ThenBy(p => p.Seq)
@@ -365,20 +369,50 @@ namespace VPetLLM.Utils.Common
             // 开新一轮必须卡在这个位置，不能放在各入口提交的时候：那时上一轮多半还在飞，
             // 提前换令牌会把在途请求的中断链路掐断、把流式状态机重置到 Idle，
             // 于是上一轮剩下的分片被当成新回复的开头处理 —— 这正是消息串轮的来源
-            if (ordered.Any(p => p.NewRound))
-                BeginRound();
-
             string result = "";
             Exception? error = null;
 
             try
             {
-                result = await SendAsync(text, images, isRetry).ConfigureAwait(false);
+                _currentDispatch.Value = batch[0].Completion.Task;
+                if (ordered.Any(p => p.NewRound))
+                    BeginRound();
+                var token = InterruptManager.Token;
+
+                var talkBox = VPetLLM.Instance?.TalkBox;
+                bool showThinking = ordered.Any(p => p.ShowThinking);
+                try
+                {
+                    foreach (var item in batch)
+                        if (item.BeforeDispatch is not null)
+                            await item.BeforeDispatch().ConfigureAwait(false);
+                    if (showThinking) talkBox?.StartDispatchThinking();
+                    result = await SendAsync(text, images, isRetry).ConfigureAwait(false);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (showThinking) talkBox?.StopThinkingAnimationWithoutHide();
+                    }
+                    finally
+                    {
+                        if (talkBox is not null)
+                            await talkBox.WaitForPendingResponsesAsync().ConfigureAwait(false);
+                    }
+                }
+                foreach (var item in batch)
+                    if (item.AfterResponse is not null && !token.IsCancellationRequested)
+                        await item.AfterResponse().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 error = ex;
                 Logger.Log($"ChatDispatcher: 派发失败: {ex.Message}");
+            }
+            finally
+            {
+                _currentDispatch.Value = null;
             }
 
             foreach (var item in ordered)
@@ -420,15 +454,6 @@ namespace VPetLLM.Utils.Common
             var stub = _sendStub;
             if (stub is not null)
                 return await stub(text, images, isRetry).ConfigureAwait(false);
-
-            // 所有灌入（合并、旁路、排队超时绕行）最后都走到这里，闸门只需要这一道
-            Task gate;
-            lock (_lock) gate = _hostReady.Task;
-            if (!gate.IsCompleted)
-            {
-                Logger.Log("ChatDispatcher: 宿主尚未加载完毕（存档/主界面未就绪），灌入暂缓到 LoadPlugin 之后");
-                await gate.ConfigureAwait(false);
-            }
 
             var core = VPetLLM.Instance?.ChatCore;
             if (core is null)

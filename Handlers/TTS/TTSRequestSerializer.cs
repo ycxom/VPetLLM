@@ -11,6 +11,8 @@ namespace VPetLLM.Handlers.TTS
         private volatile bool _isProcessing = false;
         private TTSRequest _currentRequest = null;
         private SmartMessageProcessor _smartMessageProcessor = null;
+        private bool _externalPlaybackUnresolved;
+        private Task<bool>? _externalStop;
         private readonly TTSOperationTracker _operationTracker;
 
         public TTSRequestSerializer()
@@ -29,7 +31,7 @@ namespace VPetLLM.Handlers.TTS
             public string ActionContent { get; set; }
             public DateTime RequestTime { get; set; } = DateTime.Now;
             internal CancellationToken CancellationToken { get; init; }
-            public TaskCompletionSource<bool> CompletionSource { get; set; } = new TaskCompletionSource<bool>();
+            public TaskCompletionSource<bool> CompletionSource { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         /// <summary>
@@ -41,7 +43,7 @@ namespace VPetLLM.Handlers.TTS
         public Task<bool> ProcessTTSRequestAsync(string text, string actionContent) =>
             ProcessTTSRequestAsync(text, actionContent, InterruptManager.Token);
 
-        internal async Task<bool> ProcessTTSRequestAsync(string text, string actionContent, CancellationToken cancellationToken)
+        internal Task<bool> ProcessTTSRequestAsync(string text, string actionContent, CancellationToken cancellationToken)
         {
             var request = new TTSRequest
             {
@@ -72,7 +74,7 @@ namespace VPetLLM.Handlers.TTS
                 _ = Task.Run(ProcessQueueAsync);
             }
 
-            return await request.CompletionSource.Task;
+            return request.CompletionSource.Task;
         }
 
         /// <summary>
@@ -147,13 +149,15 @@ namespace VPetLLM.Handlers.TTS
             {
                 // 循环体本身出意外（锁外的日志、Task.Run 调度等）也必须交还排空权，
                 // 否则 _isProcessing 永远留在 true，后续请求再也没有人来排空
-                Logger.Log($"TTSRequestSerializer: 队列排空异常终止: {ex.Message}");
-
                 lock (_lockObject)
                 {
+                    _currentRequest?.CompletionSource.TrySetResult(false);
+                    while (_requestQueue.Count > 0)
+                        _requestQueue.Dequeue().CompletionSource.TrySetResult(false);
                     _currentRequest = null;
                     _isProcessing = false;
                 }
+                Logger.Log($"TTSRequestSerializer: 队列排空异常终止: {ex.Message}");
             }
         }
 
@@ -174,6 +178,7 @@ namespace VPetLLM.Handlers.TTS
             var useExclusiveSession = vpetTTSIntegration?.IsInExclusiveSession() ?? false;
 
             string ttsRequestId = null;
+            var submittedAt = DateTime.Now;
 
             try
             {
@@ -183,54 +188,39 @@ namespace VPetLLM.Handlers.TTS
                 {
                     Logger.Log($"TTSRequestSerializer: 在独占会话中提交TTS请求");
 
-                    ttsRequestId = await vpetTTSIntegration.SubmitTTSRequestAsync(request.Text);
-                    Logger.Log($"TTSRequestSerializer: TTS请求已提交，请求ID: {ttsRequestId}");
+                    // 旧插件可能无法停止卡住的播放。在它恢复前只出气泡。
+                    _externalPlaybackUnresolved = _externalPlaybackUnresolved &&
+                        (_externalStop?.IsCompleted == false || IsExternalPlaybackActive(vpetTTSIntegration));
+                    if (!_externalPlaybackUnresolved)
+                    {
+                        try
+                        {
+                            ttsRequestId = await vpetTTSIntegration.SubmitTTSRequestAsync(request.Text);
+                        }
+                        catch (Exception ex) when (!request.CancellationToken.IsCancellationRequested)
+                        {
+                            Logger.Log($"TTSRequestSerializer: 提交失败，回退到宿主气泡: {ex.Message}");
+                        }
+                    }
                 }
 
                 // 等语音真正出声，再放气泡 —— 这是气泡/语音同步的关键一步。
                 // 提交只是把请求排进 VPetTTS 的队列，音频可能还在合成、或在等前一句播完；
                 // 在这里显示气泡，字就会比声音早几百毫秒到几秒。
-                await WaitForPlaybackStartAsync(vpetTTSIntegration, ttsRequestId, request.CancellationToken);
+                var durationMs = await WaitForPlaybackStartAsync(vpetTTSIntegration, ttsRequestId, request.CancellationToken);
                 request.CancellationToken.ThrowIfCancellationRequested();
 
                 _operationTracker.MarkPlaybackStart(request.Id);
                 await ExecuteActionAsync(request.ActionContent);
+                if (_externalPlaybackUnresolved && useExclusiveSession)
+                    throw new InvalidOperationException("上一个外置语音请求仍未停止");
 
                 // 等待TTS完成
                 if (useExclusiveSession && !string.IsNullOrEmpty(ttsRequestId) && vpetTTSIntegration != null)
                 {
-                    // 在独占会话中，等待请求完成
-                    Logger.Log($"TTSRequestSerializer: 等待TTS请求完成，请求ID: {ttsRequestId}");
-                    var timeoutMs = Math.Max(0, TTSCoordinationSettings.Instance.RequestCompleteTimeoutMs);
-                    var completed = false;
-                    try
-                    {
-                        if (timeoutMs > 0)
-                        {
-                            var timeoutSeconds = (int)Math.Ceiling(timeoutMs / 1000d);
-                            completed = await vpetTTSIntegration.WaitForRequestCompleteAsync(ttsRequestId, timeoutSeconds)
-                                .WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), request.CancellationToken);
-                        }
-                    }
-                    catch (TimeoutException)
-                    {
-                        // 对方可能卡在状态查询；仍按本地超时推进队列。
-                    }
-                    catch (Exception ex) when (!request.CancellationToken.IsCancellationRequested)
-                    {
-                        // 气泡已显示，查询失败不能让调用方再执行一次同一条命令。
-                        Logger.Log($"TTSRequestSerializer: 查询TTS请求完成状态失败: {ex.Message}");
-                    }
-                    request.CancellationToken.ThrowIfCancellationRequested();
-
-                    if (completed)
-                    {
-                        Logger.Log($"TTSRequestSerializer: TTS请求完成，请求ID: {ttsRequestId}");
-                    }
-                    else
-                    {
-                        Logger.Log($"TTSRequestSerializer: TTS请求等待超时，请求ID: {ttsRequestId}");
-                    }
+                    await WaitForSubmittedPlaybackAsync(vpetTTSIntegration, ttsRequestId, durationMs, request);
+                    if (vpetTTSIntegration.GetStateMonitor()?.GetPlaybackErrorSince(submittedAt) is string error)
+                        throw new InvalidOperationException(error);
                 }
                 else
                 {
@@ -238,6 +228,7 @@ namespace VPetLLM.Handlers.TTS
                     await WaitForExternalTTSCompleteAsync(request.Text);
                 }
 
+                request.CancellationToken.ThrowIfCancellationRequested();
                 // 标记操作成功完成
                 _operationTracker.CompleteOperation(request.Id, true);
 
@@ -258,18 +249,18 @@ namespace VPetLLM.Handlers.TTS
         ///
         /// 旧版插件、合成失败或起播超时仍照常显示气泡。用户中断则取消显示。
         /// </summary>
-        private async Task WaitForPlaybackStartAsync(
+        private async Task<long> WaitForPlaybackStartAsync(
             VPetTTSIntegrationManager vpetTTSIntegration, string ttsRequestId, CancellationToken cancellationToken)
         {
             if (vpetTTSIntegration is null || string.IsNullOrEmpty(ttsRequestId))
             {
-                return;
+                return -1;
             }
 
             var settings = TTSCoordinationSettings.Instance;
             if (!settings.EnablePlaybackStartSync || settings.PlaybackStartTimeoutMs <= 0)
             {
-                return;
+                return -1;
             }
 
             var timeoutMs = settings.PlaybackStartTimeoutMs;
@@ -290,7 +281,50 @@ namespace VPetLLM.Handlers.TTS
             Logger.Log(durationMs >= 0
                 ? $"TTSRequestSerializer: 语音已起播（等待 {waited}ms，音频时长 {durationMs}ms），现在显示气泡"
                 : $"TTSRequestSerializer: 等待 {waited}ms 未检测到起播，直接显示气泡");
+            return durationMs;
+        }
 
+        private static bool IsExternalPlaybackActive(VPetTTSIntegrationManager integration) =>
+            integration.GetStateMonitor()?.IsPlaying == true || integration.IsProcessing();
+
+        private async Task WaitForSubmittedPlaybackAsync(VPetTTSIntegrationManager integration, string id, long durationMs, TTSRequest request)
+        {
+            var token = request.CancellationToken;
+            var timeoutMs = Math.Max(1, TTSCoordinationSettings.Instance.RequestCompleteTimeoutMs);
+            var waitMs = Math.Min(Math.Max(0, durationMs), int.MaxValue - timeoutMs) + timeoutMs;
+            bool terminal;
+            try
+            {
+                terminal = await integration.WaitForRequestCompleteAsync(id, TimeSpan.FromMilliseconds(waitMs), token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                Logger.Log($"TTSRequestSerializer: 请求状态不可用，等待外置播放器: {ex.Message}");
+                await WaitForExternalTTSCompleteAsync(request.Text).WaitAsync(token);
+                terminal = !IsExternalPlaybackActive(integration);
+            }
+            token.ThrowIfCancellationRequested();
+            // 已经起播的长音频可以继续。只对持续没有进度的播放器执行停播。
+            var monitor = integration.GetStateMonitor();
+            if (monitor?.IsPlaying == true)
+            {
+                var position = monitor.GetPlaybackProgress().PositionMs;
+                var stalled = global::System.Diagnostics.Stopwatch.StartNew();
+                while (monitor.IsPlaying && stalled.ElapsedMilliseconds < timeoutMs)
+                {
+                    await Task.Delay(Math.Min(200, timeoutMs), token);
+                    var current = monitor.GetPlaybackProgress().PositionMs;
+                    if (current > position) stalled.Restart();
+                    position = current;
+                }
+                if (!IsExternalPlaybackActive(integration)) return;
+            }
+            else if (terminal) return;
+
+            _externalPlaybackUnresolved = true;
+            _externalStop = integration.InterruptAsync();
+            await _externalStop.WaitAsync(TimeSpan.FromSeconds(3), token);
+            throw new TimeoutException($"外置语音请求 {id} 未报告完成");
         }
 
         /// <summary>
