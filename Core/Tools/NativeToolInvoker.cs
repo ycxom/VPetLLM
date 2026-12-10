@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using VPetLLM.Core.Abstractions.Interfaces.Plugin;
+using VPetLLM.Core.Abstractions.Models;
 using VPetLLM.Utils.System;
 using HostPlugin = VPetLLM.Core.Abstractions.Interfaces.Plugin.IVPetLLMPlugin;
 using HostActionPlugin = VPetLLM.Core.Abstractions.Interfaces.Plugin.IActionPlugin;
@@ -14,7 +17,7 @@ namespace VPetLLM.Core.Tools
     /// <summary>
     /// 执行模型发起的原生工具调用。
     ///
-    /// 插件的入口始终是 <c>Function(string arguments)</c>，吃的是标记协议里那套
+    /// 旧版插件的入口是 <c>Function(string arguments)</c>，吃的是标记协议里那套
     /// <c>name(value), other(value)</c> 文本；而 function calling 给的是 JSON。
     /// 所以这里要做一次回译。<see cref="NativeToolDefinition.ArgumentStyle"/> 决定怎么译
     /// —— 这正是之前给插件加结构化 schema 时顺带拿到的信息。
@@ -24,11 +27,25 @@ namespace VPetLLM.Core.Tools
         /// <summary>单次工具调用的兜底超时，防止某个插件把整轮对话挂死。</summary>
         public static TimeSpan CallTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
+        private static readonly JsonSerializerOptions ReceiptJson = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+        };
+
+        public static Task<NativeToolResult> InvokeAsync(
+            NativeToolCall call,
+            IReadOnlyList<NativeToolDefinition> definitions,
+            IEnumerable<HostPlugin> plugins) => InvokeAsync(call, definitions, plugins, CancellationToken.None);
+
         public static async Task<NativeToolResult> InvokeAsync(
             NativeToolCall call,
             IReadOnlyList<NativeToolDefinition> definitions,
-            IEnumerable<HostPlugin> plugins)
+            IEnumerable<HostPlugin> plugins,
+            CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var definition = definitions.FirstOrDefault(d =>
                 string.Equals(d.Name, call.Name, StringComparison.OrdinalIgnoreCase));
 
@@ -64,6 +81,12 @@ namespace VPetLLM.Core.Tools
             if (plugin is not HostActionPlugin actionPlugin)
             {
                 return Fail(call, $"Plugin '{definition.PluginName}' cannot be invoked.");
+            }
+
+            if (plugin is IStructuredToolPlugin structured &&
+                definition.ArgumentStyle == NativeToolArgumentStyle.NamedArguments)
+            {
+                return await InvokeStructuredAsync(call, definition, structured, cancellationToken);
             }
 
             var arguments = BuildPluginArguments(definition, call.Arguments);
@@ -108,6 +131,87 @@ namespace VPetLLM.Core.Tools
                 RemoteChat.RemoteChatSessionContext.PluginCompleted(definition.PluginName, ex.Message, false);
                 Logger.Log($"NativeToolInvoker: {call.Name} 抛出异常: {ex.Message}");
                 return Fail(call, $"Plugin error: {ex.Message}", definition.PluginName, arguments);
+            }
+        }
+
+        private static async Task<NativeToolResult> InvokeStructuredAsync(NativeToolCall call,
+            NativeToolDefinition definition, IStructuredToolPlugin plugin, CancellationToken cancellationToken)
+        {
+            var input = call.Arguments;
+            string? invalidAction = null;
+            if (definition.Parameters["properties"]?["action"]?["enum"] is JArray { Count: 1 } actions &&
+                actions[0].Type == JTokenType.String)
+            {
+                var action = actions[0].Value<string>()!;
+                if (input["action"] is not { Type: JTokenType.String } supplied ||
+                    supplied.Value<string>() != action)
+                {
+                    invalidAction = $"Tool '{call.Name}' requires action '{action}'.";
+                }
+            }
+
+            var arguments = BuildPluginArguments(definition, input);
+            RemoteChat.RemoteChatSessionContext.PluginStarted(definition.PluginName, arguments);
+            string content;
+            bool succeeded;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(CallTimeout);
+            Task<ToolExecutionResult>? execution = null;
+            try
+            {
+                ToolExecutionResult receipt;
+                if (invalidAction is not null)
+                {
+                    receipt = new(ToolExecutionStatus.Rejected, invalidAction);
+                }
+                else
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    var json = JsonSerializer.Deserialize<JsonElement>(input.ToString(Newtonsoft.Json.Formatting.None));
+                    execution = plugin.ExecuteToolAsync(call.Id, json, deadline.Token);
+                    receipt = await execution.WaitAsync(deadline.Token);
+                }
+
+                content = SerializeReceipt(call.Id, receipt);
+                succeeded = receipt.Status is ToolExecutionStatus.Succeeded or ToolExecutionStatus.Partial;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                ObserveFault(execution);
+                RemoteChat.RemoteChatSessionContext.PluginCompleted(definition.PluginName, "cancelled", false);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                ObserveFault(execution);
+                var message = deadline.IsCancellationRequested
+                    ? "Tool timed out. Check the current state before retrying."
+                    : "Tool execution was interrupted. Check the current state before retrying. " + ex.Message;
+                content = SerializeReceipt(call.Id, new(ToolExecutionStatus.Unknown, message));
+                succeeded = false;
+            }
+
+            RemoteChat.RemoteChatSessionContext.PluginCompleted(definition.PluginName, content, succeeded);
+            return new NativeToolResult
+            {
+                Call = call,
+                Content = content,
+                PluginName = definition.PluginName,
+                MarkerArguments = arguments,
+                Succeeded = succeeded
+            };
+        }
+
+        private static string SerializeReceipt(string callId, ToolExecutionResult receipt) =>
+            JsonSerializer.Serialize(new { callId, receipt.Status, receipt.Message, receipt.Data }, ReceiptJson);
+
+        private static void ObserveFault(Task? execution)
+        {
+            if (execution is not null)
+            {
+                _ = execution.ContinueWith(task => Logger.Log($"NativeToolInvoker: {task.Exception}"),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
         }
 

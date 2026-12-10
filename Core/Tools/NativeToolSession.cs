@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using VPetLLM.Core.Abstractions.Interfaces.Plugin;
+using VPetLLM.Utils.Common;
 using VPetLLM.Utils.System;
 using HostPlugin = VPetLLM.Core.Abstractions.Interfaces.Plugin.IVPetLLMPlugin;
 using HostActionPlugin = VPetLLM.Core.Abstractions.Interfaces.Plugin.IActionPlugin;
@@ -72,11 +74,13 @@ namespace VPetLLM.Core.Tools
 
         private readonly IReadOnlyList<NativeToolDefinition> _definitions;
         private readonly List<HostPlugin> _plugins;
+        private readonly CancellationToken _cancellationToken;
 
         private NativeToolSession(IReadOnlyList<NativeToolDefinition> definitions, List<HostPlugin> plugins)
         {
             _definitions = definitions;
             _plugins = plugins;
+            _cancellationToken = InterruptManager.Token;
         }
 
         public bool HasTools => _definitions.Count > 0;
@@ -366,8 +370,10 @@ namespace VPetLLM.Core.Tools
             var results = new List<NativeToolResult>();
             foreach (var call in calls)
             {
-                results.Add(await NativeToolInvoker.InvokeAsync(call, _definitions, _plugins));
+                _cancellationToken.ThrowIfCancellationRequested();
+                results.Add(await NativeToolInvoker.InvokeAsync(call, _definitions, _plugins, _cancellationToken));
             }
+            _cancellationToken.ThrowIfCancellationRequested();
             return results;
         }
 
