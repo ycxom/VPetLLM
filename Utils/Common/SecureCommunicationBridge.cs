@@ -150,7 +150,22 @@ namespace VPetLLM.Utils.Common
 		{
 			if (!response.Headers.TryGetValues(HeaderTransport, out var versions) ||
 				!versions.Contains(TransportVersion, StringComparer.Ordinal))
-				throw new HttpRequestException("The authentication service returned an unauthenticated response.");
+			{
+				// Only log bounded transport metadata. A proxy error page may contain private data.
+				var marker = versions is null ? "missing" : versions.FirstOrDefault();
+				if (versions is not null && (marker is not { Length: > 0 and <= 4 } || !marker.All(char.IsAsciiDigit)))
+					marker = "invalid";
+				var host = response.RequestMessage?.RequestUri is { IsAbsoluteUri: true } uri ? uri.IdnHost : "unknown";
+				var type = response.Content.Headers.ContentType?.MediaType switch
+				{
+					"text/html" or "text/plain" or "application/json" or "application/octet-stream" => response.Content.Headers.ContentType.MediaType,
+					null => "missing",
+					_ => "other"
+				};
+				throw new HttpRequestException("The authentication service returned an unauthenticated response. " +
+					$"Host={host}, HTTP={(int)response.StatusCode}, type={type}, " +
+					$"{HeaderTransport}={marker}, expected={TransportVersion}.", null, response.StatusCode);
+			}
 			if (!response.Headers.TryGetValues(HeaderResponseNonce, out var nonceValues))
 				throw new HttpRequestException("The authentication service response is missing its nonce.");
 
@@ -241,11 +256,13 @@ namespace VPetLLM.Utils.Common
 		{
 			private readonly HttpContent? _source;
 			private readonly ProtectedRequestLease _lease;
+			private readonly long? _sourceLength;
 			private int _serialized;
 
 			internal ChunkedAeadHttpContent(HttpContent? source, ProtectedRequestLease lease)
 			{
 				_source = source;
+				_sourceLength = source is null ? 0 : source.Headers.ContentLength;
 				_lease = lease;
 			}
 
@@ -269,9 +286,10 @@ namespace VPetLLM.Utils.Common
 							.ConfigureAwait(false);
 						while (true)
 						{
-							var read = await sourceStream.ReadAsync(
-								plaintext.AsMemory(0, ChunkPlaintextBytes), cancellationToken)
-								.ConfigureAwait(false);
+							var buffer = plaintext.AsMemory(0, ChunkPlaintextBytes);
+							var read = _sourceLength.HasValue
+								? await sourceStream.ReadAtLeastAsync(buffer, buffer.Length, false, cancellationToken).ConfigureAwait(false)
+								: await sourceStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
 							if (read == 0)
 								break;
 							var written = NativeMethods.EncryptRequestChunk(
@@ -306,6 +324,13 @@ namespace VPetLLM.Utils.Common
 
 			protected override bool TryComputeLength(out long length)
 			{
+				// Some HTTP gateways require Content-Length even for a framed application payload.
+				if (_sourceLength is long size)
+				{
+					var frames = size / ChunkPlaintextBytes + (size % ChunkPlaintextBytes == 0 ? 0 : 1);
+					length = checked(size + (frames + 1) * (ChunkHeaderBytes + ChunkTagBytes));
+					return true;
+				}
 				length = 0;
 				return false;
 			}

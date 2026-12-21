@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Linq;
 using System.Net.Http;
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Infrastructure.Exceptions;
@@ -664,7 +664,7 @@ namespace VPetLLM.Core.Providers.Chat
                         // 检查是否是服务器错误
                         if (responseContent.Contains("Failed to retrieve proxy group") ||
                             responseContent.Contains("INTERNAL_SERVER_ERROR") ||
-                            response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                            response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.BadGateway)
                         {
                             Logger.Log($"Free API 服务器错误: {response.StatusCode} - {responseContent}");
 
@@ -672,7 +672,7 @@ namespace VPetLLM.Core.Providers.Chat
                             if (!isRetry)
                             {
                                 Logger.Log("尝试重试 Free API 请求...");
-                                await Task.Delay(2000); // 等待2秒后重试
+                                await Task.Delay(2000, InterruptManager.Token);
                                 return await Chat(prompt, true);
                             }
 
@@ -734,7 +734,7 @@ namespace VPetLLM.Core.Providers.Chat
                         // 检查是否是服务器错误
                         if (responseContent.Contains("Failed to retrieve proxy group") ||
                             responseContent.Contains("INTERNAL_SERVER_ERROR") ||
-                            response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                            response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.BadGateway)
                         {
                             Logger.Log($"Free API 服务器错误: {response.StatusCode} - {responseContent}");
 
@@ -742,7 +742,7 @@ namespace VPetLLM.Core.Providers.Chat
                             if (!isRetry)
                             {
                                 Logger.Log("尝试重试 Free API 请求...");
-                                await Task.Delay(2000); // 等待2秒后重试
+                                await Task.Delay(2000, InterruptManager.Token);
                                 return await Chat(prompt, true);
                             }
 

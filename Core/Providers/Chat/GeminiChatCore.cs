@@ -200,7 +200,7 @@ namespace VPetLLM.Core.Providers.Chat
                 // 工具循环强制非流式，见 NativeToolLoop 的说明
                 toolPayload["stream"] = false;
             }
-            var content = new StringContent(toolPayload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
+            var json = toolPayload.ToString(Newtonsoft.Json.Formatting.None);
 
             var apiUrl = BuildOpenAIEndpoint(node.Url);
             global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
@@ -218,9 +218,8 @@ namespace VPetLLM.Core.Providers.Chat
                             toolPayload, toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
-                                    body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
+                                using var roundResponse = await GeminiChatRequest.PostAsync(client, apiUrl,
+                                    body.ToString(Newtonsoft.Json.Formatting.None), InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpErrorAsync(roundResponse, "Gemini");
@@ -243,8 +242,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else if (useStreaming)
                     {
                         Logger.Log("Gemini (OpenAI兼容): 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiUrl) { Content = content };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiUrl, json, InterruptManager.Token, streaming: true);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -293,7 +291,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else
                     {
                         Logger.Log("Gemini (OpenAI兼容): 使用非流式传输模式");
-                        var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiUrl, json, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -381,7 +379,7 @@ namespace VPetLLM.Core.Providers.Chat
             Utils.Common.ReasoningEffortHelper.Apply(toolPayload, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.Gemini);
             toolSession?.AttachGeminiTools(toolPayload);
 
-            var content = new StringContent(toolPayload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
+            var json = toolPayload.ToString(Newtonsoft.Json.Formatting.None);
 
             var useStreaming = UseStreaming(node.EnableStreaming);
             // 工具循环强制非流式，端点也要跟着按非流式选，否则会打到 streamGenerateContent
@@ -401,9 +399,8 @@ namespace VPetLLM.Core.Providers.Chat
                             toolPayload, toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
-                                    body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync(apiEndpoint, roundContent, InterruptManager.Token);
+                                using var roundResponse = await GeminiChatRequest.PostAsync(client, apiEndpoint,
+                                    body.ToString(Newtonsoft.Json.Formatting.None), InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpErrorAsync(roundResponse, "Gemini");
@@ -426,8 +423,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else if (useStreaming)
                     {
                         Logger.Log("Gemini ChatWithImage: 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiEndpoint) { Content = content };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiEndpoint, json, InterruptManager.Token, streaming: true);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -473,7 +469,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else
                     {
                         Logger.Log("Gemini ChatWithImage: 使用非流式传输模式");
-                        var response = await client.PostAsync(apiEndpoint, content, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiEndpoint, json, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -601,7 +597,7 @@ namespace VPetLLM.Core.Providers.Chat
                 // 工具循环强制非流式，见 NativeToolLoop 的说明
                 toolPayload["stream"] = false;
             }
-            var content = new StringContent(toolPayload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
+            var json = toolPayload.ToString(Newtonsoft.Json.Formatting.None);
 
             var apiUrl = BuildOpenAIEndpoint(node.Url);
             global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
@@ -619,9 +615,8 @@ namespace VPetLLM.Core.Providers.Chat
                             toolPayload, toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
-                                    body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
+                                using var roundResponse = await GeminiChatRequest.PostAsync(client, apiUrl,
+                                    body.ToString(Newtonsoft.Json.Formatting.None), InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpErrorAsync(roundResponse, "Gemini");
@@ -644,8 +639,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else if (node.EnableStreaming)
                     {
                         Logger.Log("Gemini (OpenAI兼容): 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiUrl) { Content = content };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiUrl, json, InterruptManager.Token, streaming: true);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -704,7 +698,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else
                     {
                         Logger.Log("Gemini (OpenAI兼容): 使用非流式传输模式");
-                        var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiUrl, json, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -775,7 +769,7 @@ namespace VPetLLM.Core.Providers.Chat
             Utils.Common.ReasoningEffortHelper.Apply(payload, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.Gemini);
             toolSession?.AttachGeminiTools(payload);
 
-            var content = new StringContent(payload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
+            var json = payload.ToString(Newtonsoft.Json.Formatting.None);
 
             // 工具循环强制非流式，所以端点也要按非流式来选
             var apiEndpoint = BuildGeminiEndpoint(node.Url, node.Model,
@@ -795,9 +789,8 @@ namespace VPetLLM.Core.Providers.Chat
                             payload, toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
-                                    body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync(apiEndpoint, roundContent, InterruptManager.Token);
+                                using var roundResponse = await GeminiChatRequest.PostAsync(client, apiEndpoint,
+                                    body.ToString(Newtonsoft.Json.Formatting.None), InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpErrorAsync(roundResponse, "Gemini");
@@ -820,8 +813,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else if (node.EnableStreaming)
                     {
                         Logger.Log("Gemini: 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiEndpoint) { Content = content };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiEndpoint, json, InterruptManager.Token, streaming: true);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -870,7 +862,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else
                     {
                         Logger.Log("Gemini: 使用非流式传输模式");
-                        var response = await client.PostAsync(apiEndpoint, content, InterruptManager.Token);
+                        using var response = await GeminiChatRequest.PostAsync(client, apiEndpoint, json, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {

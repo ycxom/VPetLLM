@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -111,7 +111,9 @@ static class Program
         Check("关停确实停定时器", shutdown.Contains("_syncTimer?.Stop()"));
         Check("关停确实关停动画协调器（否则后台队列循环还攥着死窗口）",
             shutdown.Contains("AnimationHelper.Shutdown"));
-        Check("关停确实退订宿主事件", shutdown.Contains("UnregisterItemUseHook"));
+        // 物品使用钩子随 32589ec 一起去掉了；现在挂的是宿主购买事件（Event_TakeItemHandle / 降级 Event_TakeItem）。
+        Check("★ 关停确实退订宿主购买事件（否则宿主继续调进已卸载的程序集）",
+            shutdown.Contains("Run(UnregisterTakeItemHandleEvent,"));
 
         // 退出时的存档必须等落盘：Exit() 最后一句是 Environment.Exit(0)
         var save = src[src.IndexOf("public override void Save()")..];

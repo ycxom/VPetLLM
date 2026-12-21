@@ -76,6 +76,21 @@ if (bridge is not null)
 
 	if (protectRequest is not null)
 	{
+		foreach (var size in new[] { 0, 1, 65535, 65536, 65537, 131072 })
+		{
+			using var sample = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/")
+			{
+				Content = new StreamContent(new ShortReadStream(new byte[size]))
+			};
+			var setup = (Task)protectRequest.Invoke(null, [sample, CancellationToken.None])!;
+			await setup;
+			using var session = (IDisposable)setup.GetType().GetProperty("Result")!.GetValue(setup)!;
+			var announced = sample.Content.Headers.ContentLength;
+			using var wire = new MemoryStream();
+			await sample.Content.CopyToAsync(wire);
+			Check(announced == wire.Length, $"Protected Content-Length mismatch for {size} bytes");
+		}
+
 		const string secret = "managed framing private request";
 		using var protectedRequest = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/")
 		{
@@ -89,6 +104,27 @@ if (bridge is not null)
 			var requestId = (byte[])lease.GetType().GetProperty(
 				"RequestId", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(lease)!;
 			var encrypted = await protectedRequest.Content.ReadAsByteArrayAsync();
+			foreach (var version in new[] { null, "1", "unsafe-value" })
+			{
+				using var rejected = new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway)
+				{
+					RequestMessage = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/?private=secret"),
+					Content = new StringContent("secret", System.Text.Encoding.UTF8, "text/html")
+				};
+				if (version is not null) rejected.Headers.Add("X-VPet-Transport", version);
+				try
+				{
+					await (Task)bridge.GetMethod("UnprotectResponseAsync", flags)!.Invoke(null, [rejected, lease, CancellationToken.None])!;
+					Check(false, "An unauthenticated gateway response was accepted");
+				}
+				catch (HttpRequestException ex)
+				{
+					Check(ex.StatusCode == rejected.StatusCode && ex.Message.Contains("example.invalid") &&
+						ex.Message.Contains("text/html") && !ex.Message.Contains("secret") && !ex.Message.Contains("unsafe-value") &&
+						ex.Message.Contains("X-VPet-Transport=" + (version switch { null => "missing", "1" => "1", _ => "invalid" })),
+						"Gateway diagnostic is incomplete or exposed untrusted data");
+				}
+			}
 			Check(requestId.Length == 16, "Native request protector must return a 128-bit request identifier.");
 			Check(protectedRequest.Headers.Contains("X-VPet-Wrapped-Key") &&
 				protectedRequest.Headers.Contains("X-VPet-Request-Nonce"),
@@ -135,3 +171,9 @@ if (failures.Count > 0)
 
 Console.WriteLine("Secure application transport checks passed.");
 return 0;
+
+sealed class ShortReadStream(byte[] bytes) : MemoryStream(bytes)
+{
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        => base.ReadAsync(buffer[..Math.Min(buffer.Length, 733)], cancellationToken);
+}
