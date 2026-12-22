@@ -77,6 +77,7 @@ static partial class Program
         Test_SegmentsBecomeAtoms();
         Test_LouvainSplitsCliques();
         Test_NebulaLayoutIsDeterministic();
+        Test_MirrorFollowsLocalCommit();
 
         Console.WriteLine();
         Console.WriteLine($"通过 {_pass}，失败 {_fail}");

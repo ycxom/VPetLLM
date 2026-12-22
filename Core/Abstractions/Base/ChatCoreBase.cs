@@ -1,4 +1,4 @@
-﻿using VPet_Simulator.Windows.Interface;
+using VPet_Simulator.Windows.Interface;
 using System.Net;
 using System.Net.Http;
 using VPetLLM.Core.Data.Managers;
@@ -1190,9 +1190,6 @@ namespace VPetLLM.Core.Abstractions.Base
         {
             var result = new CoreHistoryResult();
 
-            // 记忆检索已移至 Tool/Handler 机制 (<|retrieve_memories_begin|> query <|retrieve_memories_end|>)
-            // 由 AI 主动决定何时需要检索，不再自动匹配注入
-
             var systemContent = GetSystemMessage();
             var keepContext = KeepContextEnabled;
             var overflowMode = Settings?.OverflowMode == Setting.ContextOverflowMode.Overflow;
@@ -1215,6 +1212,19 @@ namespace VPetLLM.Core.Abstractions.Base
                     + "(Past records of earlier conversation, oldest first; for the same matter the later entry wins. "
                     + "They are not part of the current turn — do not continue, repeat or append to them.)\n"
                     + $"{ClampSummaryForPrompt(summary)}\n[/Previous Conversation Summary]";
+            }
+
+            if (keepContext && OverflowManager is { } overflow && !string.IsNullOrWhiteSpace(userQuery)
+                && MemoryMirror.IsConversationQuery(userQuery) && !InterruptManager.IsInterrupted
+                && MemoryMirror.GetEnabledPlugin() is { } mirror)
+            {
+                overflow.BackfillMirror(mirror);
+                var recall = await MemoryMirror.RecallAsync(
+                    mirror, overflow.MirrorScope, userQuery, systemContent, InterruptManager.Token);
+                var budget = ResolveContextBudget();
+                if (recall is not null && (budget <= 0 || TokenCounter.EstimateTokenCount(systemContent + recall + userQuery)
+                    < budget * ContextBudgetTriggerRatio))
+                    systemContent += recall;
             }
 
             var history = new List<Message>

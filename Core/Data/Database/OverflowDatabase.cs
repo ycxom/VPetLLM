@@ -62,6 +62,11 @@ namespace VPetLLM.Core.Data.Database
                         ON overflow_segments(summary_id);
                     CREATE INDEX IF NOT EXISTS idx_overflow_segments_hash
                         ON overflow_segments(content_hash);
+
+                    CREATE TABLE IF NOT EXISTS overflow_mirror_identity (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                        namespace TEXT NOT NULL
+                    );
                 ";
                 cmd.ExecuteNonQuery();
 
@@ -107,6 +112,17 @@ namespace VPetLLM.Core.Data.Database
             {
                 Logger.Log($"Failed to initialize overflow tables: {ex.Message}");
             }
+        }
+
+        internal string GetMirrorNamespace()
+        {
+            using var connection = SQLiteHelper.OpenConnection(_dbPath);
+            using var command = connection.CreateCommand();
+            command.CommandText = @"
+                INSERT OR IGNORE INTO overflow_mirror_identity (singleton, namespace) VALUES (1, @namespace);
+                SELECT namespace FROM overflow_mirror_identity WHERE singleton = 1;";
+            command.Parameters.AddWithValue("@namespace", Guid.NewGuid().ToString("N"));
+            return (string)command.ExecuteScalar()!;
         }
 
         /// <summary>
@@ -551,6 +567,27 @@ namespace VPetLLM.Core.Data.Database
             {
                 Logger.Log($"Failed to get active overflow summaries: {ex.Message}");
             }
+            return results;
+        }
+
+        internal List<OverflowSummaryRecord> GetActiveSummariesAfter(string provider, int afterId, int limit)
+        {
+            using var connection = SQLiteHelper.OpenConnection(_dbPath);
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = $@"
+                SELECT id, summary_text, segment_start_index, segment_end_index, token_count, threshold, created_at, kind, superseded
+                FROM overflow_summaries
+                WHERE provider = @provider AND id > @afterId AND {ActiveFilter}
+                ORDER BY id ASC LIMIT @limit";
+            AddFilterParameters(cmd, provider);
+            cmd.Parameters.AddWithValue("@afterId", afterId);
+            cmd.Parameters.AddWithValue("@limit", limit);
+
+            var results = new List<OverflowSummaryRecord>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                results.Add(ReadSummary(reader));
+
             return results;
         }
 

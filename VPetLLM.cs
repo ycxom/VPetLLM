@@ -1972,7 +1972,7 @@ namespace VPetLLM
 
         /// <summary>
         /// 获取本地与 GitHub main 分支 info.lps 中的最新版本信息。
-        /// 版本请求只使用插件商店专用代理设置。
+        /// 优先使用插件商店专用代理，失败时直连 GitHub。
         /// </summary>
         public Task<VersionCheckResult> CheckLatestVersionAsync(bool forceRefresh = false)
         {

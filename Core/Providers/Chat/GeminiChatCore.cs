@@ -369,7 +369,7 @@ namespace VPetLLM.Core.Providers.Chat
                 },
                 systemInstruction = new
                 {
-                    parts = new[] { new { text = GetSystemMessage() } }
+                    parts = new[] { new { text = history[0].DisplayContent } }
                 }
             };
 
@@ -541,7 +541,7 @@ namespace VPetLLM.Core.Providers.Chat
 
             ContextLimitKey = Utils.Common.ContextLimitGuard.MakeKey("Gemini", node.Url, node.Model);
             CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, node.EnableToolCall);
-            List<Message> history = await GetCoreHistoryAsync(userQuery: prompt);
+            List<Message> history = await GetCoreHistoryAsync(userQuery: isRetry ? null : prompt);
             if (tempUserMessage is not null)
             {
                 history.Add(tempUserMessage);
@@ -759,7 +759,7 @@ namespace VPetLLM.Core.Providers.Chat
                 },
                 systemInstruction = new
                 {
-                    parts = new[] { new { text = GetSystemMessage() } }
+                    parts = new[] { new { text = history[0].DisplayContent } }
                 }
             };
 

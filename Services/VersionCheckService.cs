@@ -1,7 +1,9 @@
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using VPetLLM.Core.Services;
+using VPetLLM.Utils.System;
 
 namespace VPetLLM.Services
 {
@@ -60,16 +62,26 @@ namespace VPetLLM.Services
     {
         internal const string RemoteInfoUrl =
             "https://raw.githubusercontent.com/ycxom/VPetLLM/refs/heads/main/3000_VPetLLM/info.lps";
+        internal const string GitHubApiInfoUrl =
+            "https://api.github.com/repos/ycxom/VPetLLM/contents/3000_VPetLLM/info.lps?ref=main";
 
         private static readonly Regex VersionFieldPattern = new(
             @"(?:^|\|)ver#(?<version>\d+):(?:\||$)",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private readonly Setting.PluginStoreSetting? _pluginStoreSettings;
+        private readonly Func<HttpClientHandler, HttpClient> _createClient;
 
         public VersionCheckService(Setting.PluginStoreSetting? pluginStoreSettings)
+            : this(pluginStoreSettings, handler => new HttpClient(handler))
+        {
+        }
+
+        internal VersionCheckService(Setting.PluginStoreSetting? pluginStoreSettings,
+            Func<HttpClientHandler, HttpClient> createClient)
         {
             _pluginStoreSettings = pluginStoreSettings;
+            _createClient = createClient;
         }
 
         public async Task<VersionCheckResult> CheckAsync(CancellationToken cancellationToken = default)
@@ -92,24 +104,60 @@ namespace VPetLLM.Services
                 var decision = ProxyRoutingPolicy.ResolvePluginStore(
                     _pluginStoreSettings?.UseProxy == true,
                     _pluginStoreSettings?.ProxyUrl);
-                var requestUrl = ProxyRoutingPolicy.BuildPluginStoreUrl(decision, RemoteInfoUrl);
-
-                using var handler = ProxyRoutingPolicy.CreatePluginStoreHandler(decision);
-                using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("VPetLLM-VersionCheck/1.0");
-
-                var remoteInfo = await client.GetStringAsync(requestUrl, cancellationToken);
-                var latestVersion = ParseVersion(remoteInfo);
-                if (latestVersion is null)
+                var direct = new PluginStoreProxyDecision(PluginStoreProxyMode.Direct);
+                var attempts = new List<(PluginStoreProxyDecision Route, string Url)>();
+                if (decision.Mode != PluginStoreProxyMode.Direct)
                 {
-                    return VersionCheckResult.Failure(
-                        "Remote info.lps does not contain a valid ver field.",
-                        currentVersion);
+                    attempts.Add((decision, RemoteInfoUrl));
+                }
+                attempts.Add((direct, RemoteInfoUrl));
+                attempts.Add((direct, GitHubApiInfoUrl));
+
+                var failures = new List<string>();
+                foreach (var (route, url) in attempts)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var requestUri = new Uri(ProxyRoutingPolicy.BuildPluginStoreUrl(route, url));
+                    var host = route.Mode == PluginStoreProxyMode.HttpProxy
+                        ? $"{requestUri.Host} via {new Uri(route.ProxyUrl!).Host}"
+                        : requestUri.Host;
+                    string failure;
+                    try
+                    {
+                        using var client = _createClient(ProxyRoutingPolicy.CreatePluginStoreHandler(route));
+                        client.Timeout = TimeSpan.FromSeconds(5);
+                        client.DefaultRequestHeaders.UserAgent.ParseAdd("VPetLLM-VersionCheck/1.0");
+                        if (url == GitHubApiInfoUrl)
+                        {
+                            client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github.raw+json"));
+                        }
+
+                        var remoteInfo = await client.GetStringAsync(requestUri, cancellationToken);
+                        var latestVersion = ParseVersion(remoteInfo);
+                        if (latestVersion is not null)
+                        {
+                            return VersionCheckResult.Success(currentVersion, latestVersion);
+                        }
+
+                        failure = "invalid info.lps";
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        failure = ex.StatusCode is { } statusCode ? $"HTTP {(int)statusCode}" : ex.HttpRequestError.ToString();
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        failure = "request timed out";
+                    }
+
+                    var detail = $"{host} ({failure})";
+                    failures.Add(detail);
+                    Logger.Log($"VersionCheck: source failed: {detail}");
                 }
 
-                return VersionCheckResult.Success(currentVersion, latestVersion);
+                return VersionCheckResult.Failure(string.Join(", ", failures), currentVersion);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 return VersionCheckResult.Failure(ex.GetBaseException().Message, currentVersion);
             }

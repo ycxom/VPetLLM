@@ -533,7 +533,7 @@ namespace VPetLLM.Core.Providers.Chat
 
                 ContextLimitKey = Utils.Common.ContextLimitGuard.MakeKey("Free", _apiUrl, _model);
 
-                List<Message> history = await GetCoreHistoryAsync(userQuery: prompt);
+                List<Message> history = await GetCoreHistoryAsync(userQuery: isRetry ? null : prompt);
                 // 如果有临时用户消息，添加到历史末尾用于API请求
                 if (tempUserMessage is not null)
                 {

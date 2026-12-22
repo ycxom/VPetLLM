@@ -1,4 +1,4 @@
-﻿using VPetLLM.Core.Data.Database;
+using VPetLLM.Core.Data.Database;
 using VPetLLM.Core.Services.Embedding;
 using VPetLLM.Core.Services.MemoryGraph;
 using VPetLLM.Infrastructure.Exceptions;
@@ -35,6 +35,10 @@ namespace VPetLLM.Core.Data.Managers
         private readonly Setting _settings;
         private readonly string _providerName;
         private readonly ChatCoreBase _chatCore;
+        private readonly object _mirrorGate = new();
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IMemoryMirrorPlugin, Dictionary<string, (string Target, int Id)>> _mirrorCursors = new();
+        private string? _mirrorNamespace;
+        private int _mirrorBackfillRunning;
 
         /// <summary>
         /// Index (in full history) up to which messages have been summarized.
@@ -121,6 +125,73 @@ namespace VPetLLM.Core.Data.Managers
         /// Legacy rows (no provider column) carry '' and thus map to merged mode.
         /// </summary>
         private string EffectiveProvider => _settings?.SeparateChatByProvider == true ? _providerName : "";
+
+        internal string MirrorScope => MemoryMirror.Scope(EffectiveProvider);
+
+        internal void BackfillMirror(IMemoryMirrorPlugin plugin)
+        {
+            if (Interlocked.Exchange(ref _mirrorBackfillRunning, 1) != 0)
+                return;
+
+            var provider = EffectiveProvider;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    lock (_mirrorGate)
+                    {
+                        if (!plugin.Enabled || plugin.MirrorTargetKey is not string target)
+                            return;
+
+                        var cursors = _mirrorCursors.GetOrCreateValue(plugin);
+                        var cursor = cursors.TryGetValue(provider, out var prior) && prior.Target == target ? prior.Id : 0;
+                        foreach (var entry in _database.GetActiveSummariesAfter(provider, cursor, limit: 8))
+                        {
+                            if (!plugin.Enabled || plugin.MirrorTargetKey != target)
+                                break;
+
+                            ArchiveSummary(plugin, provider, entry.Id, entry.SummaryText);
+                            if (plugin.MirrorTargetKey != target)
+                                break;
+
+                            cursors[provider] = (target, entry.Id);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log($"Memory mirror backfill failed ({ex.GetType().Name})");
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _mirrorBackfillRunning, 0);
+                }
+            });
+        }
+
+        private void ArchiveSummary(IMemoryMirrorPlugin plugin, string provider, int id, string summary)
+        {
+            if (string.IsNullOrWhiteSpace(summary) || MemoryMirror.HasToolPayload(summary)
+                || summary.Contains("[System:", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _mirrorNamespace ??= _database.GetMirrorNamespace();
+            var archiveId = FormattableString.Invariant($"overflow:{_mirrorNamespace}:{id}");
+            plugin.Archive(MemoryMirror.Scope(provider), archiveId, summary);
+        }
+
+        private void MirrorCommittedSummary(string provider, int id, string summary)
+        {
+            try
+            {
+                if (MemoryMirror.GetEnabledPlugin() is { } plugin)
+                    ArchiveSummary(plugin, provider, id, summary);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Memory mirror archive #{id} failed ({ex.GetType().Name})");
+            }
+        }
 
         /// <summary>
         /// 滚动总结自身的 token 预算，0 表示不限制。
@@ -565,6 +636,13 @@ namespace VPetLLM.Core.Data.Managers
             var tokenCount = TokenCounter.EstimateMessagesTokenCount(batch);
 
             var historyText = string.Join("\n", batch
+                .Where(m => (m.NormalizedRole is "user" or "assistant") && m.MessageType is not ("Plugin" or "System")
+                    && !string.IsNullOrWhiteSpace(m.Content) && !MemoryMirror.HasToolPayload(m.Content))
+                .Select(m =>
+                {
+                    var index = m.Content!.IndexOf("[System:", StringComparison.OrdinalIgnoreCase);
+                    return index < 0 ? m : m.WithContent(m.Content[..index]);
+                })
                 .Where(m => !string.IsNullOrWhiteSpace(m.Content))
                 .Select(FormatForSummary));
 
@@ -644,8 +722,18 @@ namespace VPetLLM.Core.Data.Managers
             }
             summary = filtered.Text;
 
-            var summaryId = _database.CreateSummary(
-                EffectiveProvider, summary, batchStart, batchEnd - 1, tokenCount, msgThreshold, OverflowSummaryKind.Segment);
+            var provider = EffectiveProvider;
+            int summaryId;
+            lock (_mirrorGate)
+            {
+                if (generation != _generation)
+                    return SummarizeOutcome.Stale;
+
+                summaryId = _database.CreateSummary(
+                    provider, summary, batchStart, batchEnd - 1, tokenCount, msgThreshold, OverflowSummaryKind.Segment);
+                if (summaryId > 0)
+                    MirrorCommittedSummary(provider, summaryId, summary);
+            }
 
             var segments = batch.Select((m, i) => new OverflowSegmentData
             {
@@ -659,7 +747,7 @@ namespace VPetLLM.Core.Data.Managers
             if (summaryId > 0)
             {
                 _database.AddSegments(summaryId, segments);
-                MemoryGraph?.IngestSummary(EffectiveProvider, summaryId, filtered.Kept, filtered.Duplicates, markers, DateTime.UtcNow);
+                MemoryGraph?.IngestSummary(provider, summaryId, filtered.Kept, filtered.Duplicates, markers, DateTime.UtcNow);
             }
 
             ReloadActiveEntries();
@@ -847,9 +935,19 @@ namespace VPetLLM.Core.Data.Managers
             if (TokenCounter.EstimateTokenCount(merged) > mergeBudget)
                 merged = TruncateToTokenBudget(merged, mergeBudget);
 
-            var id = _database.ConsolidateSummaries(EffectiveProvider, merged,
-                toMerge.Min(e => e.SegmentStartIndex), toMerge.Max(e => e.SegmentEndIndex),
-                toMerge.Sum(e => e.TokenCount), msgThreshold, toMerge.Select(e => e.Id).ToList());
+            var provider = EffectiveProvider;
+            int id;
+            lock (_mirrorGate)
+            {
+                if (generation != _generation)
+                    return;
+
+                id = _database.ConsolidateSummaries(provider, merged,
+                    toMerge.Min(e => e.SegmentStartIndex), toMerge.Max(e => e.SegmentEndIndex),
+                    toMerge.Sum(e => e.TokenCount), msgThreshold, toMerge.Select(e => e.Id).ToList());
+                if (id > 0)
+                    MirrorCommittedSummary(provider, id, merged);
+            }
             if (id > 0)
                 ReloadActiveEntries();
         }
@@ -978,7 +1076,8 @@ namespace VPetLLM.Core.Data.Managers
         /// </summary>
         public void UpdateSummaryText(int summaryId, string newText)
         {
-            _database.UpdateSummaryText(summaryId, newText);
+            lock (_mirrorGate)
+                _database.UpdateSummaryText(summaryId, newText);
             MemoryGraph?.ReplaceSummary(EffectiveProvider, summaryId, newText, DateTime.UtcNow);
             RefreshFromDatabase();
         }
@@ -989,7 +1088,8 @@ namespace VPetLLM.Core.Data.Managers
         /// </summary>
         public void DeleteSummary(int summaryId)
         {
-            _database.DeleteSummary(summaryId);
+            lock (_mirrorGate)
+                _database.DeleteSummary(summaryId);
             MemoryGraph?.DeleteSummary(summaryId);
             RefreshFromDatabase();
         }
@@ -1010,7 +1110,11 @@ namespace VPetLLM.Core.Data.Managers
         /// </summary>
         public void ClearAll()
         {
-            Interlocked.Increment(ref _generation);
+            lock (_mirrorGate)
+            {
+                Interlocked.Increment(ref _generation);
+                _database.ClearAll(EffectiveProvider);
+            }
             _lastSummarizedIndex = 0;
             _currentSummary = null;
             _activeEntries = new();
@@ -1018,7 +1122,6 @@ namespace VPetLLM.Core.Data.Managers
             AccumulatedOverflowTokens = 0;
             _consolidationFailures = 0;
             _consolidationSkipsLeft = 0;
-            _database.ClearAll(EffectiveProvider);
             MemoryGraph?.Clear(EffectiveProvider);
         }
 

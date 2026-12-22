@@ -139,7 +139,7 @@ namespace VPetLLM.Core.Providers.Chat
                 ContextLimitKey = Utils.Common.ContextLimitGuard.MakeKey(
                     "LMStudio", Node.Url, Node.Model);
                 CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, Node.EnableToolCall);
-                List<Message> history = await GetCoreHistoryAsync(userQuery: prompt);
+                List<Message> history = await GetCoreHistoryAsync(userQuery: isRetry ? null : prompt);
                 if (tempUserMessage is not null)
                 {
                     history.Add(tempUserMessage);
