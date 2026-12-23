@@ -52,6 +52,7 @@ static class Program
             Test_PluginHashFailure(dir).GetAwaiter().GetResult();
             Test_PluginRoutes(dir).GetAwaiter().GetResult();
             Test_PluginPanelLoads(dir);
+            Test_DynamicPluginContext(dir);
             Test_Localization();
         }
         finally
@@ -61,6 +62,65 @@ static class Program
 
         Console.WriteLine($"\n{_pass} passed, {_fail} failed");
         return _fail == 0 ? 0 : 1;
+    }
+
+    static void Test_DynamicPluginContext(string dir)
+    {
+        var settings = Fresh(dir);
+        settings.EnablePlugin = true;
+        settings.EnableState = settings.EnableBuy = settings.EnableActionExecution = false;
+        var window = DispatchProxy.Create<VPet_Simulator.Windows.Interface.IMainWindow, EmptyWindowProxy>();
+        var provider = new SystemMessageProvider(settings, window, new VPetLLM.Handlers.Core.ActionProcessor(window));
+        var instance = typeof(VPetLLM.VPetLLM).GetProperty("Instance")!;
+        var original = instance.GetValue(null);
+        var host = (VPetLLM.VPetLLM)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(VPetLLM.VPetLLM));
+        host.Settings = settings;
+        var first = new FakeDynamicInfoPlugin { Name = "source_a", Info = "[context-a1]" };
+        var second = new FakeDynamicInfoPlugin { Name = "source_b", Info = "[context-b]" };
+        var backup = host.Plugins.ToList();
+        try
+        {
+            host.Plugins.Clear();
+            host.Plugins.AddRange([first, second]);
+            instance.SetValue(null, host);
+            foreach (var actions in new[] { true, false })
+            foreach (var tools in new[] { true, false })
+            {
+                settings.EnableAction = actions;
+                first.Reads = second.Reads = 0;
+                var prompt = provider.GetSystemMessage(tools);
+                Check($"每个动态信息插件每轮读取并注入一次，动作={actions}，原生工具={tools}",
+                    first.Reads == 1 && second.Reads == 1 &&
+                    prompt.Split(first.Info).Length == 2 && prompt.Split(second.Info).Length == 2);
+            }
+            var previous = first.Info;
+            first.Info = "[context-a2]";
+            var updated = provider.GetSystemMessage(false);
+            Check("动态信息更新后只保留最新值", updated.Contains(first.Info) && !updated.Contains(previous));
+
+            first.Enabled = false;
+            first.Reads = 0;
+            var remaining = provider.GetSystemMessage(false);
+            Check("停用一个插件后不再读取它，其他插件继续注入", first.Reads == 0 &&
+                !remaining.Contains(first.Info) && remaining.Contains(second.Info));
+            first.Enabled = true;
+            Check("重新启用后自动恢复注入", provider.GetSystemMessage(false).Contains(first.Info));
+            first.ThrowOnRead = true;
+            Check("一个插件读取失败不影响后续插件", provider.GetSystemMessage(false).Contains(second.Info));
+
+            first.ThrowOnRead = false;
+            first.Reads = second.Reads = 0;
+            settings.EnablePlugin = false;
+            var disabled = provider.GetSystemMessage(false);
+            Check("关闭插件总开关后不读取或注入任何动态信息", first.Reads == 0 && second.Reads == 0 &&
+                !disabled.Contains(first.Info) && !disabled.Contains(second.Info));
+        }
+        finally
+        {
+            host.Plugins.Clear();
+            host.Plugins.AddRange(backup);
+            instance.SetValue(null, original);
+        }
     }
 
     /// <summary>全新安装的状态：一个没选模型的 Ollama 节点 + 未启用的 Free 节点，语音都没配过。</summary>
@@ -670,10 +730,13 @@ static class Program
             Check("没有设置的插件不算", !items["fake_nosetting"].CanOpenSettings);
             Check("没启用的插件不算（没初始化，开了也是空的）", !items["fake_disabled"].CanOpenSettings);
 
-            // 极客界面的按钮看 CanRunSettingAction
-            Check("极客界面：有入口的插件显示设置按钮", items["fake_action"].CanRunSettingAction);
-            Check("极客界面：没启用的插件不显示", !items["fake_disabled"].CanRunSettingAction);
-            Check("极客界面：只有面板的插件不显示（面板在插件面板页，点了也没事做）", !items["fake_tab"].CanRunSettingAction);
+            // 极客界面的按钮看 CanOpenSettings：有 action(setting) 的直接执行，只有内嵌面板的跳到「插件面板」页
+            Check("极客界面：有入口的插件显示设置按钮", items["fake_action"].CanOpenSettings);
+            Check("极客界面：只有内嵌面板的插件也显示（Engram 这类插件没有别的入口）", items["fake_tab"].CanOpenSettings);
+            Check("极客界面：没启用的插件不显示", !items["fake_disabled"].CanOpenSettings);
+            Check("极客界面：没有任何设置的插件不显示", !items["fake_nosetting"].CanOpenSettings);
+            // 点击时按 CanRunSettingAction 分流：真有 action 的去执行，否则跳面板
+            Check("只有面板的插件不走 action(setting)", !items["fake_tab"].CanRunSettingAction);
 
             // 极客界面和简易界面都走这个方法。假插件的 Task 都已完成，这里等不会卡住 UI 线程
             var store = new PluginStoreService(host);
@@ -1141,7 +1204,11 @@ static class Program
         // 极客窗口起不来（要真实宿主），这里只能看源码：按钮绑的属性存在，点击处理确实等了插件
         var xaml = File.ReadAllText(Path.Combine(root, "UI", "Windows", "winSettingNew.xaml"));
         var code = File.ReadAllText(Path.Combine(root, "UI", "Windows", "winSettingNew.xaml.cs"));
-        Check("极客界面的设置按钮绑定 CanRunSettingAction", xaml.Contains($"{{Binding {nameof(UnifiedPluginItem.CanRunSettingAction)}}}"));
+        var axaml = File.ReadAllText(Path.Combine(root, "UI", "Avalonia", "Settings", "winSettingNew.axaml"));
+        Check("极客界面的设置按钮绑定 CanOpenSettings（只有内嵌面板的插件也有入口）", xaml.Contains($"{{Binding {nameof(UnifiedPluginItem.CanOpenSettings)}}}"));
+        Check("Avalonia 极客界面的设置按钮绑定 CanOpenSettings", axaml.Contains($"{{Binding {nameof(UnifiedPluginItem.CanOpenSettings)}}}"));
+        Check("只有内嵌面板的插件点击后跳到「插件面板」页", code.Contains("if (!plugin.CanRunSettingAction)") && code.Contains("ShowPluginPanel(plugin);"));
+        Check("插件批次（安装/启用/卸载）完成后重建面板页", code.IndexOf("PopulatePluginPanels();", StringComparison.Ordinal) != code.LastIndexOf("PopulatePluginPanels();", StringComparison.Ordinal));
         Check("极客界面的点击处理等了插件", code.Contains($"await _pluginStore.{nameof(PluginStoreService.RunSettingActionAsync)}(plugin)"));
     }
 }
@@ -1168,6 +1235,24 @@ class FakeDownloads : HttpMessageHandler
     }
 
     protected override void Dispose(bool disposing) { }
+}
+
+public class EmptyWindowProxy : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? method, object?[]? args) => null;
+}
+
+class FakeDynamicInfoPlugin : FakePlugin, IDynamicInfoPlugin
+{
+    public string Info = "";
+    public int Reads;
+    public bool ThrowOnRead;
+    public string GetDynamicInfo()
+    {
+        Reads++;
+        if (ThrowOnRead) throw new InvalidOperationException("Test plugin failure");
+        return Info;
+    }
 }
 
 class FakePlugin : IVPetLLMPlugin

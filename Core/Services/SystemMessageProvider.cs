@@ -10,6 +10,7 @@ using WorkType = VPet_Simulator.Core.GraphHelper.Work.WorkType;
 #endif
 using VPetLLM.Handlers.Infrastructure;
 using VPetLLM.Core.Data.Managers;
+using DynamicInfoPlugin = VPetLLM.Core.Abstractions.Interfaces.Plugin.IDynamicInfoPlugin;
 
 namespace VPetLLM.Core.Services
 {
@@ -287,22 +288,6 @@ namespace VPetLLM.Core.Services
                     parts.Add(GetExpressionStateText(core, lang));
                 }
 
-
-                // 只有在EnablePlugin开启时才添加插件动态信息
-                if (_settings.EnablePlugin)
-                {
-                    var dynamicPluginInfos = VPetLLM.Instance.Plugins
-                        .OfType<IDynamicInfoPlugin>()
-                        .Where(p => p.Enabled)
-                        .Select(p => p.GetDynamicInfo())
-                        .Where(info => !string.IsNullOrEmpty(info));
-
-                    if (dynamicPluginInfos.Any())
-                    {
-                        parts.AddRange(dynamicPluginInfos);
-                    }
-                }
-
                 var instructions = new List<string>();
                 foreach (var handler in _actionProcessor.Handlers)
                 {
@@ -454,6 +439,21 @@ namespace VPetLLM.Core.Services
             // 只有在EnablePlugin开启时才添加插件说明（独立于EnableAction）
             if (_settings.EnablePlugin && VPetLLM.Instance.Plugins.Any(p => p.Enabled))
             {
+                // 当前曲目等动态信息独立于动作和工具调用。显式别名避免匹配到 Core 下的旧接口。
+                foreach (var plugin in VPetLLM.Instance.Plugins.OfType<DynamicInfoPlugin>())
+                {
+                    if (!plugin.Enabled) continue;
+                    try
+                    {
+                        var info = plugin.GetDynamicInfo();
+                        if (!string.IsNullOrWhiteSpace(info)) parts.Add(info);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Log($"SystemMessageProvider: 读取插件 {plugin.Name} 动态信息失败: {ex.Message}");
+                    }
+                }
+
                 // 这句提示词说的是"**本节点**已开启原生工具调用"，所以判断依据必须是
                 // 本轮真正要发往的那个节点。调用方给了 nodeToolsEnabled 就用它；
                 // 给不了（比如提示词预览）才回退到"任一启用节点开了工具"的粗略判断。

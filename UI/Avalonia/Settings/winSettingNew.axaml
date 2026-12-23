@@ -1534,7 +1534,7 @@
                                                     </Button>
 
                                                     <!-- 设置按钮 -->
-                                                    <Button Content="{Binding SettingActionText}" Margin="0,0,4,0" Padding="8,4" FontSize="12" Classes="Inline1" Classes.t0_0="{Binding CanRunSettingAction}" Click="Button_PluginSetting_Click" ToolTip.Tip="{Binding SettingActionText}">
+                                                    <Button Content="{Binding SettingActionText}" Margin="0,0,4,0" Padding="8,4" FontSize="12" Classes="Inline1" Classes.t0_0="{Binding CanOpenSettings}" Click="Button_PluginSetting_Click" ToolTip.Tip="{Binding SettingActionText}">
                                                         
                                                     </Button>
 

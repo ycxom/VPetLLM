@@ -1,4 +1,4 @@
-﻿<Window x:Class="VPetLLM.UI.Windows.winSettingNew"
+<Window x:Class="VPetLLM.UI.Windows.winSettingNew"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -3031,16 +3031,16 @@
 
                                                     <!-- 设置按钮 -->
                                                     <Button Click="Button_PluginSetting_Click"
-                                                           Content="{Binding SettingActionText}"
-                                                           Margin="0,0,4,0"
-                                                           Padding="8,4"
-                                                           FontSize="12"
-                                                           ToolTip="{Binding SettingActionText}">
+                                                            Content="{Binding SettingActionText}"
+                                                            Margin="0,0,4,0"
+                                                            Padding="8,4"
+                                                            FontSize="12"
+                                                            ToolTip="{Binding SettingActionText}">
                                                         <Button.Style>
                                                             <Style TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
                                                                 <Setter Property="Visibility" Value="Collapsed"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding CanRunSettingAction}" Value="True">
+                                                                    <DataTrigger Binding="{Binding CanOpenSettings}" Value="True">
                                                                         <Setter Property="Visibility" Value="Visible"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>

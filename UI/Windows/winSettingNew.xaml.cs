@@ -2183,6 +2183,13 @@ namespace VPetLLM.UI.Windows
             catch (Exception ex)
             {
                 Logger.Log($"PopulatePluginPanels 失败: {ex.Message}");
+                // 出错时也不能让上一轮的面板留在页面上：那可能是已禁用插件的旧界面。
+                // 退到"暂无面板"的空提示，和没有任何面板插件时一致。
+                if (PluginPanelTabs.Items.Count == 0)
+                {
+                    SetControlVisibility(PluginPanelTabs, false);
+                    if (PluginPanelsEmptyHint is not null) SetControlVisibility(PluginPanelsEmptyHint, true);
+                }
             }
         }
 
@@ -3613,6 +3620,11 @@ namespace VPetLLM.UI.Windows
             // 整批只刷这一次列表（每刷一次都要给所有插件文件算 SHA256，很贵）。
             RefreshPluginList();
 
+            // 面板页是窗口打开时按"当时已加载且启用"的插件建的。之后装上/启用/卸载/禁用，
+            // 插件集合变了，这页却不会跟着变——Engram 这类只有内嵌面板的插件，
+            // 装好后在这页里找不到，用户就没有别的入口能进它的设置。
+            PopulatePluginPanels();
+
             // 让上面那次刷新先把本地部分渲染出来，再弹汇总框；
             // 否则模态框一开，用户看到的还是刷新前的旧状态。
             await Task.Delay(150);
@@ -3739,6 +3751,14 @@ namespace VPetLLM.UI.Windows
         {
             if (((Button)sender).DataContext is not UnifiedPluginItem plugin) return;
 
+            // 只有内嵌面板、没声明 action(setting) 的插件（Engram、RemoteChat…）：
+            // 它的界面在「插件面板」页里，这里直接把用户带过去。
+            if (!plugin.CanRunSettingAction)
+            {
+                ShowPluginPanel(plugin);
+                return;
+            }
+
             var failure = await _pluginStore.RunSettingActionAsync(plugin);
             if (failure is not null)
 #if VPET_AVALONIA
@@ -3746,6 +3766,23 @@ namespace VPetLLM.UI.Windows
 #else
                 MessageBox.Show(failure, LanguageHelper.Get("Error", _plugin.Settings.Language, "错误"), MessageBoxButton.OK, MessageBoxImage.Warning);
 #endif
+        }
+
+        /// <summary>切到「插件面板」页，并选中该插件的子页。</summary>
+        private void ShowPluginPanel(UnifiedPluginItem plugin)
+        {
+            // 插件集合可能刚变过（启用、安装），先重建再找，免得选中的还是上一轮的旧面板
+            PopulatePluginPanels();
+            Tabs_Settings.SelectedItem = Tab_PluginPanels;
+            // 子页的 Header 是 TabTitle（"Engram"），和插件 Name（"engram_memory"）不一定一样，
+            // 所以按插件对象引用找，而不是按标题文字。
+            if (plugin.LocalPlugin is IPluginTab tabPlugin)
+            {
+                var tabPlugins = PluginManager.Plugins.Where(p => p.Enabled).OfType<IPluginTab>().ToList();
+                var target = tabPlugins.IndexOf(tabPlugin);
+                if (target >= 0)
+                    PluginPanelTabs.SelectedIndex = target;
+            }
         }
 
         /// <summary>
