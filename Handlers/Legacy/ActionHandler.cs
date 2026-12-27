@@ -1,6 +1,7 @@
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
 using VPetLLM.Handlers.Animation;
+using VPetLLM.Handlers.UI;
 using VPetLLM.Handlers.Infrastructure;
 using VPetLLM.Handlers.State;
 using static VPet_Simulator.Core.GraphInfo;
@@ -322,14 +323,14 @@ namespace VPetLLM.Handlers.Legacy
                         case "touch_head":
                         case "touchhead":
                             Logger.Log("ActionHandler: Executing interactive action 'touch_head'");
-                            mainWindow.Main.DisplayTouchHead?.Invoke();
+                            TouchInteractionHandler.DisplayTouch(mainWindow, TouchType.Head, () => mainWindow.Main.DisplayTouchHead?.Invoke());
                             actionTriggered = true;
                             Logger.Log("ActionHandler: Interactive action 'touch_head' completed");
                             break;
                         case "touch_body":
                         case "touchbody":
                             Logger.Log("ActionHandler: Executing interactive action 'touch_body'");
-                            mainWindow.Main.DisplayTouchBody?.Invoke();
+                            TouchInteractionHandler.DisplayTouch(mainWindow, TouchType.Body, () => mainWindow.Main.DisplayTouchBody?.Invoke());
                             actionTriggered = true;
                             Logger.Log("ActionHandler: Interactive action 'touch_body' completed");
                             break;
@@ -340,7 +341,7 @@ namespace VPetLLM.Handlers.Legacy
                             // 调用VPet的DisplayPinch方法（如果可用）
                             try
                             {
-                                if (VPetHostAdapter.TryDisplayPinch(mainWindow))
+                                if (TouchInteractionHandler.DisplayPinch(mainWindow))
                                 {
                                     actionTriggered = true;
                                     Logger.Log("ActionHandler: Interactive action 'pinch' completed");

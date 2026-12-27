@@ -95,6 +95,14 @@ namespace VPetLLM.Utils.UI
         {
             return await Task.Run(() =>
             {
+                // 托管堆占用随时变化，不能用于识别设备，否则每次启动都会重新跑分。
+                var memoryLimit = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+                string FallbackHash()
+                {
+                    var info = $"{RuntimeInformation.ProcessArchitecture}:{Environment.ProcessorCount}:{memoryLimit}:{Environment.MachineName}:{Environment.UserName}";
+                    return Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(info)));
+                }
+                if (!OperatingSystem.IsWindows()) return FallbackHash();
                 try
                 {
                     var deviceInfo = new StringBuilder();
@@ -121,7 +129,6 @@ namespace VPetLLM.Utils.UI
                     // 内存信息（使用 .NET 方法）
                     try
                     {
-                        var totalMemory = GC.GetTotalMemory(false);
                         // 尝试获取物理内存信息
                         var memoryStatus = new MEMORYSTATUSEX();
                         if (NativeMethods.GlobalMemoryStatusEx(memoryStatus))
@@ -130,13 +137,13 @@ namespace VPetLLM.Utils.UI
                         }
                         else
                         {
-                            deviceInfo.Append($"MEM:{totalMemory};");
+                            deviceInfo.Append($"MEM:{memoryLimit};");
                         }
                     }
                     catch (Exception ex)
                     {
                         Logger.Log($"BubbleDelayController: 获取内存信息失败: {ex.Message}");
-                        deviceInfo.Append($"MEM:{GC.GetTotalMemory(false)};");
+                        deviceInfo.Append($"MEM:{memoryLimit};");
                     }
 
                     // 显卡信息（从注册表获取）
@@ -209,13 +216,7 @@ namespace VPetLLM.Utils.UI
                 catch (Exception ex)
                 {
                     Logger.Log($"BubbleDelayController: 生成设备标识失败: {ex.Message}");
-                    // 使用简化的标识
-                    var fallbackInfo = $"{Environment.ProcessorCount}:{GC.GetTotalMemory(false)}:{Environment.MachineName}:{Environment.UserName}";
-                    using (var md5 = MD5.Create())
-                    {
-                        var hash = md5.ComputeHash(Encoding.UTF8.GetBytes(fallbackInfo));
-                        return Convert.ToHexString(hash);
-                    }
+                    return FallbackHash();
                 }
             });
         }
@@ -245,7 +246,7 @@ namespace VPetLLM.Utils.UI
                     try
                     {
                         var memoryStatus = new MEMORYSTATUSEX();
-                        if (NativeMethods.GlobalMemoryStatusEx(memoryStatus))
+                        if (OperatingSystem.IsWindows() && NativeMethods.GlobalMemoryStatusEx(memoryStatus))
                         {
                             var totalMemoryGB = memoryStatus.ullTotalPhys / (1024 * 1024 * 1024);
                             memoryScore = totalMemoryGB >= 16 ? 300 : // 16GB+
@@ -260,7 +261,7 @@ namespace VPetLLM.Utils.UI
                     }
 
                     // 显卡测试
-                    var gpuScore = HasDiscreteGPUFromRegistry() ? 200 : 50;
+                    var gpuScore = OperatingSystem.IsWindows() && HasDiscreteGPUFromRegistry() ? 200 : 50;
                     Logger.Log($"BubbleDelayController: GPU得分: {gpuScore}");
 
                     // 综合评分

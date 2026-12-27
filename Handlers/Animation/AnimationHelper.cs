@@ -10,7 +10,7 @@ namespace VPetLLM.Handlers.Animation
     public static class AnimationHelper
     {
         private static readonly object _gate = new object();
-        private static bool _initialized = false;
+        private static volatile bool _initialized = false;
 
         /// <summary>
         /// 初始化动画协调器。
@@ -192,7 +192,7 @@ namespace VPetLLM.Handlers.Animation
         public static bool IsFlickerRisk()
         {
             if (!_initialized) return false;
-            return AnimationCoordinator.Instance.GetState().FlickerRiskLevel > 50;
+            return AnimationCoordinator.Instance.FlickerRiskLevel > 50;
         }
 
         /// <summary>
@@ -201,8 +201,8 @@ namespace VPetLLM.Handlers.Animation
         public static int GetRecommendedDelay()
         {
             if (!_initialized) return 0;
-            var state = AnimationCoordinator.Instance.GetState();
-            return state.FlickerRiskLevel > 0 ? Math.Max(50, state.FlickerRiskLevel) : 0;
+            var riskLevel = AnimationCoordinator.Instance.FlickerRiskLevel;
+            return riskLevel > 0 ? Math.Max(50, riskLevel) : 0;
         }
     }
 }

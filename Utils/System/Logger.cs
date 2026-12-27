@@ -20,6 +20,12 @@ namespace VPetLLM.Utils.System
     {
         public static ObservableCollection<string> Logs { get; } = new ObservableCollection<string>();
 
+        // 一次只排一个 UI 回调。清空操作与写入共用队列，保证清空后的新日志不会被旧回调删除。
+        private static readonly Queue<string> Pending = new();
+        private static bool _clearPending;
+        private static bool _scheduled;
+        private const int BatchSize = 64;
+        private static int MaxCount => VPetLLM.Instance?.Settings?.MaxLogCount is > 0 and int count ? count : 1000;
         private static WeakReference<ScrollViewer>? _cachedLogScroller;
         private static DateTime _lastScrollUtc = DateTime.MinValue;
         private static readonly TimeSpan ScrollThrottle = TimeSpan.FromMilliseconds(250);
@@ -40,43 +46,82 @@ namespace VPetLLM.Utils.System
 
         public static void Log(string message)
         {
-            // 使用 BeginInvoke 异步调度，避免阻塞调用线程
-            var app = Application.Current;
-            if (app is null) return; // 应用程序未初始化时跳过
+            if (Application.Current is { } app) Enqueue(app, FormatLogMessage(message));
+        }
 
-            // 预先格式化消息，避免在 UI 线程中进行
-            var formattedMessage = FormatLogMessage(message);
+        public static void Clear()
+        {
+            if (Application.Current is { } app) Enqueue(app, null);
+        }
 
-#if VPET_AVALONIA
-            Dispatcher.UIThread.Post(AddLog);
-#else
-            app.Dispatcher.BeginInvoke(new Action(AddLog));
-#endif
-
-            void AddLog()
+        private static void Enqueue(Application app, string? line)
+        {
+            lock (Pending)
             {
-                Logs.Add(formattedMessage);
-
-                var settings = VPetLLM.Instance?.Settings;
-                // 上限 <= 0 一律回落到默认值：设置页只做 int.TryParse，0 和负数都存得进来，
-                // 当成"不裁剪"会让 Logs 无限增长，把设置页的 ListBox 拖死。
-                var maxCount = settings?.MaxLogCount ?? 1000;
-                if (maxCount <= 0)
-                    maxCount = 1000;
-
-                if (Logs.Count > maxCount)
+                if (line is null)
                 {
-                    var excess = Logs.Count - maxCount;
-                    // RemoveAt(0) 每次 O(n)，超限时按批裁，避免一条条挪数组
-                    var remove = Math.Min(excess + Math.Max(32, maxCount / 20), Logs.Count - 1);
-                    for (var i = 0; i < remove; i++)
+                    Pending.Clear();
+                    _clearPending = true;
+                }
+                else
+                {
+                    // UI 忙时也只保留最近 MaxCount 条，避免后台队列无限增长。
+                    int limit = MaxCount;
+                    while (Pending.Count >= limit)
                     {
-                        Logs.RemoveAt(0);
+                        Pending.Dequeue();
+                        _clearPending = true;
                     }
+                    Pending.Enqueue(line);
+                }
+                if (_scheduled) return;
+                _scheduled = true;
+            }
+            ScheduleFlush(app);
+        }
+
+        private static void ScheduleFlush(Application app)
+        {
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Post(() => Flush(app), DispatcherPriority.Background);
+#else
+            app.Dispatcher.BeginInvoke(SystemWindows.Threading.DispatcherPriority.Background, new Action(() => Flush(app)));
+#endif
+        }
+
+        private static void Flush(Application app)
+        {
+            try
+            {
+                int maxCount = MaxCount;
+                for (int i = 0; i < BatchSize; i++)
+                {
+                    string? line;
+                    lock (Pending)
+                    {
+                        if (_clearPending)
+                        {
+                            line = null;
+                            _clearPending = false;
+                        }
+                        else if (!Pending.TryDequeue(out line)) break;
+                    }
+                    // 集合通知会调用外部代码，不能持有队列锁。
+                    if (line is null) { Logs.Clear(); continue; }
+                    Logs.Add(line);
+                    if (Logs.Count <= maxCount) continue;
+                    int remove = Math.Min(Logs.Count - maxCount + Math.Max(32, maxCount / 20), Logs.Count - 1);
+                    for (int j = 0; j < remove; j++) Logs.RemoveAt(0);
                 }
 
-                if (settings?.LogAutoScroll == true && Logs.Count > 0)
+                if (VPetLLM.Instance?.Settings?.LogAutoScroll == true && Logs.Count > 0)
                     TryScrollLogBox(app);
+            }
+            finally
+            {
+                bool more;
+                lock (Pending) _scheduled = more = _clearPending || Pending.Count != 0;
+                if (more) ScheduleFlush(app);
             }
         }
 
@@ -206,16 +251,5 @@ namespace VPetLLM.Utils.System
         }
 #endif
 
-        public static void Clear()
-        {
-            var app = Application.Current;
-            if (app is null) return;
-
-#if VPET_AVALONIA
-            Dispatcher.UIThread.Post(Logs.Clear);
-#else
-            app.Dispatcher.BeginInvoke(new Action(Logs.Clear));
-#endif
-        }
     }
 }

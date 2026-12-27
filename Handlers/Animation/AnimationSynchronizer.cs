@@ -58,7 +58,10 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         /// <param name="timeoutMs">超时时间 (毫秒)</param>
         /// <returns>true 如果动画完成，false 如果超时</returns>
-        public async Task<bool> WaitForAnimationCompleteAsync(int timeoutMs = 5000)
+        public Task<bool> WaitForAnimationCompleteAsync(int timeoutMs = 5000) =>
+            WaitForAnimationCompleteAsync(timeoutMs, CancellationToken.None);
+
+        internal async Task<bool> WaitForAnimationCompleteAsync(int timeoutMs, CancellationToken cancellationToken)
         {
             // Stopwatch 而非 DateTime.Now：墙钟被校时/夏令时拨动会让超时判断失准。
             var sw = global::System.Diagnostics.Stopwatch.StartNew();
@@ -69,7 +72,7 @@ namespace VPetLLM.Handlers.Animation
                     Logger.Log($"AnimationSynchronizer: Wait timed out after {timeoutMs}ms");
                     return false;
                 }
-                await Task.Delay(50);
+                await Task.Delay(50, cancellationToken);
             }
             return true;
         }
@@ -164,6 +167,11 @@ namespace VPetLLM.Handlers.Animation
             Logger.Log($"AnimationSynchronizer: cannot execute animation - {reason}");
             return false;
         }
+
+        // 高优先级状态切换需要能够结束真正的工作/睡眠，但不能打断用户和宿主正在控制的动画。
+        internal bool CanDispatch(IMainWindow mainWindow, AnimationRequest request) =>
+            !CurrentState.IsUserInteracting &&
+            (request.Force || VPetMovementPolicy.GetAnimationOverrideBlockReason(mainWindow) is null);
 
         /// <summary>
         /// 检查是否正在播放语音
@@ -387,12 +395,17 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         /// <param name="mainWindow">主窗口</param>
         /// <returns>true 如果成功继续动画</returns>
-        public bool TryContinueCurrentAnimation(IMainWindow mainWindow)
+        public bool TryContinueCurrentAnimation(IMainWindow mainWindow) =>
+            TryContinueCurrentAnimation(mainWindow, null, CancellationToken.None);
+
+        internal bool TryContinueCurrentAnimation(IMainWindow mainWindow, AnimationRequest? request, CancellationToken cancellationToken)
         {
             if (mainWindow?.Main is null) return false;
 
             return ExecuteOnUIThread(() =>
             {
+                if (cancellationToken.IsCancellationRequested || (request is not null && !CanDispatch(mainWindow, request)))
+                    return false;
                 try
                 {
                     // 获取 PetGrid 和 PetGrid2 的 Tag（当前动画）

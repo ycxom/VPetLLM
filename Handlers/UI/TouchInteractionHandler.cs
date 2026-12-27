@@ -1,6 +1,11 @@
-using System.Windows;
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Utils.Localization;
+using GraphInfo = VPet_Simulator.Core.GraphInfo;
+#if VPET_AVALONIA
+using PetMain = VPet_Simulator.Core.MutiPlatform.Display.Main;
+#else
+using PetMain = VPet_Simulator.Core.Main;
+#endif
 
 namespace VPetLLM.Handlers.UI
 {
@@ -21,101 +26,53 @@ namespace VPetLLM.Handlers.UI
         private int _consecutiveTouchCount = 0;
         private DateTime _lastTouchTime = DateTime.MinValue;
 
-        // 捏脸/拖动检测定时器（须在 Dispose 中停止，否则插件卸载后仍以 10Hz 轮询宿主）
-        private System.Timers.Timer _pinchCheckTimer;
+        private PetMain? _registeredMain;
+        private bool _isRaised;
+        private DateTime _lastPinchCallTime = DateTime.MinValue;
         private volatile bool _disposed;
 
-        // 智能过滤系统 - 跟踪VPetLLM动作执行状态
-        private static bool _isVPetLLMActionInProgress = false;
-        private static DateTime _lastVPetLLMActionTime = DateTime.MinValue;
+        // 宿主在 DisplayTouch 调用栈内同步触发事件。标记不跨线程、不跨窗口，也不延续到下一次输入。
+        [ThreadStatic] private static (IMainWindow Window, TouchType Type) _syntheticTouch;
+        // 动画协调器由多个窗口共享，最后一次拖动结束时才恢复队列。
         private static readonly object _actionStateLock = new object();
-
-        // 动作执行监听
-        private static readonly List<TouchInteractionHandler> _allInstances = new List<TouchInteractionHandler>();
+        private static int _raisedCount;
 
         public TouchInteractionHandler(VPetLLM plugin)
         {
             _plugin = plugin;
             _mainWindow = plugin.MW;
             _recentInteractions = new List<TouchInteraction>();
-
-            // 注册到全局实例列表
-            lock (_actionStateLock)
-            {
-                _allInstances.Add(this);
-            }
-
-            // 延迟注册事件，确保Main已经初始化
-            if (_plugin?.MW?.Main is not null)
-            {
-                RegisterTouchEvents();
-                Logger.Log("TouchInteractionHandler initialized with events registered.");
-            }
-            else
-            {
-                Logger.Log("TouchInteractionHandler initialized, events will be registered later.");
-                // 使用定时器延迟注册事件
-                var timer = new System.Timers.Timer(1000); // 1秒后重试
-                timer.Elapsed += (s, e) =>
-                {
-                    timer.Stop();
-                    timer.Dispose();
-                    TryRegisterTouchEvents();
-                };
-                timer.Start();
-            }
+            _ = RegisterTouchEventsAsync();
         }
 
-        /// <summary>
-        /// 尝试注册触摸事件监听
-        /// </summary>
-        private void TryRegisterTouchEvents()
+        private async Task RegisterTouchEventsAsync()
         {
             try
             {
-                if (_disposed)
+                var main = _mainWindow?.Main;
+                if (main is null)
                 {
-                    return;
+                    // 保留宿主尚未加载完毕时的一次延迟重试。
+                    await Task.Delay(1000).ConfigureAwait(false);
+                    if (_disposed) return;
+                    main = _mainWindow?.Main;
                 }
 
-                if (_plugin?.MW?.Main is not null)
-                {
-                    RegisterTouchEvents();
-                    Logger.Log("Touch events registered successfully (delayed).");
-                }
-                else
+                if (main is null)
                 {
                     Logger.Log("Failed to register touch events: MW.Main not available.");
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"Error registering touch events: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// 注册触摸事件监听
-        /// </summary>
-        private void RegisterTouchEvents()
-        {
-            try
-            {
-                if (_plugin?.MW?.Main is null)
-                {
-                    Logger.Log("Cannot register touch events: MW.Main is null.");
                     return;
                 }
 
-                // 监听摸头事件
-                _plugin.MW.Main.Event_TouchHead += OnTouchHead;
-
-                // 监听摸身体事件  
-                _plugin.MW.Main.Event_TouchBody += OnTouchBody;
-
-                // 监听捏脸事件（通过Hook DisplayPinch方法）
-                HookDisplayPinch();
-
+                lock (_actionStateLock)
+                {
+                    if (_disposed) return;
+                    _registeredMain = main;
+                    main.Event_TouchHead += OnTouchHead;
+                    main.Event_TouchBody += OnTouchBody;
+                    main.GraphDisplayHandler += OnGraphDisplayed;
+                    UpdateRaised(main.DisplayType);
+                }
                 Logger.Log("Touch events registered successfully.");
             }
             catch (Exception ex)
@@ -140,86 +97,40 @@ namespace VPetLLM.Handlers.UI
             await HandleTouchInteraction(TouchType.Body);
         }
 
-        /// <summary>
-        /// 捏脸事件处理
-        /// </summary>
-        private async void OnTouchPinch()
+        // 在 _actionStateLock 内调用。没有捏脸配置的模型也可以拖动。
+        private void UpdateRaised(GraphInfo? current)
         {
-            await HandleTouchInteraction(TouchType.Pinch);
+            bool raised = current?.Type is GraphInfo.GraphType.Raised_Dynamic or GraphInfo.GraphType.Raised_Static;
+            if (raised == _isRaised || (raised && !Animation.AnimationHelper.IsInitialized)) return;
+            _isRaised = raised;
+            _raisedCount += raised ? 1 : -1;
+            Animation.AnimationHelper.SetUserInteracting(_raisedCount > 0);
         }
 
-        // 用于跟踪捏脸调用的时间戳，避免重复触发
-        private DateTime _lastPinchCallTime = DateTime.MinValue;
-
-        /// <summary>
-        /// Hook DisplayPinch方法来监听捏脸事件
-        /// 这是最简单可靠的方法，因为无论如何触发捏脸，都会调用DisplayPinch
-        /// </summary>
-        private void HookDisplayPinch()
+        private void OnGraphDisplayed(GraphInfo graph)
         {
             try
             {
-                // 检查是否有捏脸动画配置
-                if (_plugin?.MW?.Main?.Core?.Graph?.GraphConfig?.Data?.ContainsLine("pinch") != true)
+                lock (_actionStateLock)
                 {
-                    Logger.Log("Pinch animation not available in current pet model.");
-                    return;
+                    if (_disposed || _registeredMain is null) return;
+                    // 两端都先更新 DisplayType，再同步通知。WPF 可能并发切图，拖动取最新状态。
+                    UpdateRaised(_registeredMain.DisplayType);
+                    if (graph.Animat != GraphInfo.AnimatType.A_Start || graph.Name != "pinch" ||
+                        IsSyntheticTouch(_mainWindow, TouchType.Pinch) ||
+                        _registeredMain.Core?.Graph?.GraphConfig?.Data?.ContainsLine("pinch") != true) return;
+
+                    var now = DateTime.Now;
+                    if ((now - _lastPinchCallTime).TotalMilliseconds <= 500) return;
+                    _lastPinchCallTime = now;
                 }
 
-                // 使用定时器定期检查Main.DisplayType来检测捏脸动画
-                // 同时检测拖动状态，通知AnimationCoordinator暂停队列处理以减少拖动卡顿
-                bool _wasRaised = false;
-                var checkTimer = new System.Timers.Timer(100); // 每100ms检查一次
-                _pinchCheckTimer = checkTimer;
-                checkTimer.Elapsed += (s, e) =>
-                {
-                    try
-                    {
-                        if (_disposed || _plugin?.MW?.Main?.DisplayType is null)
-                            return;
-
-                        var displayType = _plugin.MW.Main.DisplayType;
-
-                        // 检测拖动状态（Raised动画），通知AnimationCoordinator
-                        bool isRaised = displayType.Type == VPet_Simulator.Core.GraphInfo.GraphType.Raised_Dynamic
-                                     || displayType.Type == VPet_Simulator.Core.GraphInfo.GraphType.Raised_Static;
-                        if (isRaised != _wasRaised)
-                        {
-                            _wasRaised = isRaised;
-                            Handlers.Animation.AnimationHelper.SetUserInteracting(isRaised);
-                            Logger.Log(isRaised
-                                ? "TouchInteractionHandler: 检测到拖动开始，暂停动画队列处理"
-                                : "TouchInteractionHandler: 拖动结束，恢复动画队列处理");
-                        }
-
-                        // 检查是否正在播放捏脸动画
-                        if (displayType.Name == "pinch" &&
-                            displayType.Animat == VPet_Simulator.Core.GraphInfo.AnimatType.A_Start)
-                        {
-                            var now = DateTime.Now;
-                            // 避免短时间内重复触发（500ms内只触发一次）
-                            if ((now - _lastPinchCallTime).TotalMilliseconds > 500)
-                            {
-                                _lastPinchCallTime = now;
-                                Logger.Log("Detected pinch animation start, triggering VPetLLM feedback.");
-
-                                // 异步触发捏脸反馈
-                                System.Threading.Tasks.Task.Run(() => OnTouchPinch());
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Log($"Error in pinch detection timer: {ex.Message}");
-                    }
-                };
-                checkTimer.Start();
-
-                Logger.Log("Pinch detection timer started successfully.");
+                // 在宿主回调里先检查线程标记，反馈仍在后台处理，避免阻塞首帧。
+                _ = Task.Run(() => HandleTouchInteraction(TouchType.Pinch));
             }
             catch (Exception ex)
             {
-                Logger.Log($"Error hooking DisplayPinch: {ex.Message}\nStackTrace: {ex.StackTrace}");
+                Logger.Log($"Error handling display event: {ex.Message}");
             }
         }
 
@@ -230,7 +141,7 @@ namespace VPetLLM.Handlers.UI
         {
             try
             {
-                var now = DateTime.Now;
+                if (_disposed || IsSyntheticTouch(_mainWindow, touchType)) return;
 
                 // 检查是否为默认插件
                 if (!_plugin.IsVPetLLMDefaultPlugin())
@@ -244,35 +155,28 @@ namespace VPetLLM.Handlers.UI
                     return;
                 }
 
-                // 检查是否是VPet自身动作触发的事件（避免误识别）
-                if (IsVPetActionInProgress())
-                {
-                    Logger.Log($"VPet action in progress, ignoring {touchType} touch to avoid false interaction.");
-                    return;
-                }
-
-                // 检查冷却时间
-                if ((now - _lastInteractionTime).TotalMilliseconds < _plugin.Settings.TouchFeedback.TouchCooldown)
-                {
-                    Logger.Log($"Touch interaction on cooldown, ignoring {touchType} touch.");
-                    return;
-                }
-
-                // 更新连续触摸计数
-                UpdateConsecutiveTouchCount(now);
-
-                // 记录交互
-                var interaction = new TouchInteraction
-                {
-                    Type = touchType,
-                    Timestamp = now,
-                    ConsecutiveCount = _consecutiveTouchCount,
-                    PetMood = GetPetMood(),
-                    PetHealth = GetPetHealth()
-                };
-
+                // 宿主触摸事件和后台捏脸反馈可能并发，共用同一次冷却判断和记录。
+                TouchInteraction interaction;
                 lock (_lockObject)
                 {
+                    if (_disposed) return;
+                    var now = DateTime.Now;
+                    if ((now - _lastInteractionTime).TotalMilliseconds < _plugin.Settings.TouchFeedback.TouchCooldown)
+                    {
+                        Logger.Log($"Touch interaction on cooldown, ignoring {touchType} touch.");
+                        return;
+                    }
+
+                    UpdateConsecutiveTouchCount(now);
+                    _lastInteractionTime = now;
+                    interaction = new TouchInteraction
+                    {
+                        Type = touchType,
+                        Timestamp = now,
+                        ConsecutiveCount = _consecutiveTouchCount,
+                        PetMood = GetPetMood(),
+                        PetHealth = GetPetHealth()
+                    };
                     _recentInteractions.Add(interaction);
                     // 保持最近10次交互记录
                     if (_recentInteractions.Count > 10)
@@ -281,9 +185,7 @@ namespace VPetLLM.Handlers.UI
                     }
                 }
 
-                _lastInteractionTime = now;
-
-                Logger.Log($"Processing {touchType} touch interaction (consecutive: {_consecutiveTouchCount})");
+                Logger.Log($"Processing {touchType} touch interaction (consecutive: {interaction.ConsecutiveCount})");
 
                 // 生成LLM反馈
                 await GenerateTouchFeedback(interaction);
@@ -333,7 +235,7 @@ namespace VPetLLM.Handlers.UI
                 // 这样可以保持对话上下文的连续性
                 await VPetLLM.UiDispatcher.InvokeAsync(() =>
                 {
-                    _plugin.TalkBox.Responded(touchPrompt);
+                    if (!_disposed) _plugin.TalkBox?.Responded(touchPrompt);
                 });
             }
             catch (Exception ex)
@@ -441,10 +343,7 @@ namespace VPetLLM.Handlers.UI
         {
             try
             {
-                if (_plugin?.MW?.Main?.Core?.Save is not null)
-                {
-                    return _plugin.MW.Main.Core.Save.Feeling;
-                }
+                return _mainWindow?.Main?.Core?.Save?.Feeling ?? 50.0;
             }
             catch (Exception ex)
             {
@@ -460,10 +359,7 @@ namespace VPetLLM.Handlers.UI
         {
             try
             {
-                if (_plugin?.MW?.Main?.Core?.Save is not null)
-                {
-                    return _plugin.MW.Main.Core.Save.Health;
-                }
+                return _mainWindow?.Main?.Core?.Save?.Health ?? 50.0;
             }
             catch (Exception ex)
             {
@@ -472,74 +368,27 @@ namespace VPetLLM.Handlers.UI
             return 50.0; // 默认值
         }
 
+        internal static bool IsSyntheticTouch(IMainWindow window, TouchType type) =>
+            _syntheticTouch.Window is not null && ReferenceEquals(_syntheticTouch.Window, window) && _syntheticTouch.Type == type;
 
-
-        /// <summary>
-        /// 智能检查VPet是否正在执行动作（避免误识别为用户交互）
-        /// </summary>
-        private bool IsVPetActionInProgress()
+        internal static void DisplayTouch(IMainWindow window, TouchType type, Action display)
         {
-            try
-            {
-                lock (_actionStateLock)
-                {
-                    // 检查VPetLLM是否正在执行动作
-                    if (_isVPetLLMActionInProgress)
-                    {
-                        Logger.Log("VPetLLM action in progress, ignoring touch event to avoid false trigger.");
-                        return true;
-                    }
-
-                    // 检查距离上次VPetLLM动作的时间
-                    var timeSinceLastAction = DateTime.Now - _lastVPetLLMActionTime;
-                    if (timeSinceLastAction.TotalMilliseconds < 3000) // 3秒内
-                    {
-                        Logger.Log($"Recent VPetLLM action detected ({timeSinceLastAction.TotalMilliseconds}ms ago), ignoring touch event.");
-                        return true;
-                    }
-                }
-
-                // 额外检查：距离上次用户交互的时间
-                var timeSinceLastInteraction = DateTime.Now - _lastInteractionTime;
-                if (timeSinceLastInteraction.TotalMilliseconds < 1000) // 1秒内
-                {
-                    Logger.Log("Recent user interaction detected, applying cooldown.");
-                    return true;
-                }
-
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"Error checking VPet action status: {ex.Message}");
-                return false; // 出错时不阻止交互
-            }
+            var previous = _syntheticTouch;
+            _syntheticTouch = (window, type);
+            try { display(); }
+            finally { _syntheticTouch = previous; }
         }
 
-        /// <summary>
-        /// 通知VPetLLM开始执行动作（由SmartMessageProcessor调用）
-        /// </summary>
-        public static void NotifyVPetLLMActionStart()
+        // Avalonia 的 Display 会同步切到 UI 线程，合成动作的标记必须在同一线程设置。
+        internal static bool DisplayPinch(IMainWindow window)
         {
-            lock (_actionStateLock)
-            {
-                _isVPetLLMActionInProgress = true;
-                _lastVPetLLMActionTime = DateTime.Now;
-                Logger.Log("VPetLLM action started - touch events will be filtered");
-            }
-        }
-
-        /// <summary>
-        /// 通知VPetLLM完成动作执行（由SmartMessageProcessor调用）
-        /// </summary>
-        public static void NotifyVPetLLMActionEnd()
-        {
-            lock (_actionStateLock)
-            {
-                _isVPetLLMActionInProgress = false;
-                _lastVPetLLMActionTime = DateTime.Now;
-                Logger.Log("VPetLLM action completed - touch events filtering will continue for 3 seconds");
-            }
+#if VPET_AVALONIA
+            if (!VPetLLM.UiDispatcher.CheckAccess())
+                return VPetLLM.UiDispatcher.Invoke(() => DisplayPinch(window));
+#endif
+            bool displayed = false;
+            DisplayTouch(window, TouchType.Pinch, () => displayed = VPetHostAdapter.TryDisplayPinch(window));
+            return displayed;
         }
 
         /// <summary>
@@ -549,34 +398,18 @@ namespace VPetLLM.Handlers.UI
         {
             try
             {
-                _disposed = true;
-
-                // 停止捏脸/拖动检测定时器
-                _pinchCheckTimer?.Stop();
-                _pinchCheckTimer?.Dispose();
-                _pinchCheckTimer = null;
-
-                // 从全局实例列表中移除
-                bool noRemainingInstances;
                 lock (_actionStateLock)
                 {
-                    _allInstances.Remove(this);
-                    noRemainingInstances = _allInstances.Count == 0;
+                    if (_disposed) return;
+                    _disposed = true;
+                    if (_registeredMain is null) return;
+                    _registeredMain.Event_TouchHead -= OnTouchHead;
+                    _registeredMain.Event_TouchBody -= OnTouchBody;
+                    _registeredMain.GraphDisplayHandler -= OnGraphDisplayed;
+                    _registeredMain = null;
+                    UpdateRaised(null);
                 }
-
-                if (noRemainingInstances)
-                    Handlers.Animation.AnimationHelper.SetUserInteracting(false);
-
-                if (_plugin?.MW?.Main is not null)
-                {
-                    _plugin.MW.Main.Event_TouchHead -= OnTouchHead;
-                    _plugin.MW.Main.Event_TouchBody -= OnTouchBody;
-                    Logger.Log("TouchInteractionHandler disposed successfully.");
-                }
-                else
-                {
-                    Logger.Log("TouchInteractionHandler disposed (no events to unregister).");
-                }
+                Logger.Log("TouchInteractionHandler disposed successfully.");
             }
             catch (Exception ex)
             {

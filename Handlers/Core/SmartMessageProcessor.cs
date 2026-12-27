@@ -409,9 +409,6 @@ namespace VPetLLM.Handlers.Core
                 var _sessionId = Guid.NewGuid();
                 global::VPetLLM.Utils.System.ExecutionContext.CurrentMessageId.Value = _sessionId;
 
-                // 通知TouchInteractionHandler开始执行VPetLLM动作
-                TouchInteractionHandler.NotifyVPetLLMActionStart();
-
                 // 解析消息，提取文本片段和动作指令
                 var messageSegments = ParseMessage(response);
 
@@ -446,9 +443,6 @@ namespace VPetLLM.Handlers.Core
                 }
                 finally
                 {
-                    // 通知TouchInteractionHandler完成VPetLLM动作
-                    TouchInteractionHandler.NotifyVPetLLMActionEnd();
-
                     // 回灌是队列中的下一次请求，当前输出必须能在它执行前结束。
                     global::VPetLLM.Utils.Common.ResultAggregator.FlushSession(_sessionId);
 
@@ -470,7 +464,7 @@ namespace VPetLLM.Handlers.Core
                 }
 
                 // 只有在autoSetIdleOnComplete为true时才自动设置Idle状态
-                // 流式处理时由StreamingCommandProcessor统一管理状态灯
+                // 流式输出由活动会话计数和 ChatDispatcher 的整轮收尾管理。
                 if (autoSetIdleOnComplete)
                 {
                     try

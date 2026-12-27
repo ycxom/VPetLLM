@@ -7,6 +7,8 @@ using VPetLLM.Utils.Audio;
 
 var player = new ControlledPlayer();
 var dispatcher = DispatchProxy.Create<ITTSDispatcher, UnusedDispatcher>();
+TtsSettingsChecks.Run(dispatcher);
+await TtsCacheChecks.RunAsync().WaitAsync(TimeSpan.FromSeconds(15));
 using var service = new TTSService(new Setting.TTSSetting(), null, dispatcher);
 typeof(TTSService).GetField("_mediaPlayer", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(service, player);
 

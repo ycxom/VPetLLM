@@ -44,7 +44,16 @@ internal sealed class BubbleTimerDispatcher(MessageBar bar) : ISynchronizeInvoke
         bubble.Dispatcher.Invoke(() => RunTick(method, args));
 
     // Timer.BeginInvoke 传入的第一个事件参数是触发 Elapsed 的计时器。
-    private object? RunTick(Delegate method, object?[]? args) =>
-        args is [global::System.Timers.Timer timer, ..] && timer.Enabled && timer.SynchronizingObject == this
-            ? method.DynamicInvoke(args) : null;
+    private object? RunTick(Delegate method, object?[]? args)
+    {
+        if (args is not [global::System.Timers.Timer timer, ..] || !timer.Enabled || timer.SynchronizingObject != this)
+            return null;
+
+        if (method is global::System.Timers.ElapsedEventHandler elapsed && args.Length == 2)
+        {
+            elapsed(timer, (global::System.Timers.ElapsedEventArgs)args[1]!);
+            return null;
+        }
+        return method.DynamicInvoke(args);
+    }
 }

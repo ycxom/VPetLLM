@@ -22,7 +22,6 @@ namespace VPetLLM.Handlers.UI
     {
         private readonly VPetLLM _vpetLLM;
         private FloatingSidebar? _sidebar;
-        private DispatcherTimer? _settingsCheckTimer;
         private bool _isDisposed = false;
 
         // 活动会话计数器，用于跟踪是否有活动的处理
@@ -47,69 +46,21 @@ namespace VPetLLM.Handlers.UI
         {
             _vpetLLM = vpetLLM ?? throw new ArgumentNullException(nameof(vpetLLM));
 
-            SubscribeToSettingsWindowEvents();
             Logger.Log("FloatingSidebarManager initialized (UserControl mode)");
-        }
-
-        /// <summary>
-        /// 订阅设置窗口事件
-        /// </summary>
-        private void SubscribeToSettingsWindowEvents()
-        {
-            try
-            {
-                _settingsCheckTimer = new DispatcherTimer
-                {
-                    Interval = TimeSpan.FromMilliseconds(500)
-                };
-
-                bool wasSettingsWindowOpen = false;
-
-                _settingsCheckTimer.Tick += (s, e) =>
-                {
-                    try
-                    {
-                        bool isSettingsWindowOpen = _vpetLLM.SettingWindow?.IsVisible == true;
-
-                        if (wasSettingsWindowOpen && !isSettingsWindowOpen)
-                        {
-                            OnSettingsWindowClosed();
-                        }
-
-                        wasSettingsWindowOpen = isSettingsWindowOpen;
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Log($"Error checking settings window state: {ex.Message}");
-                    }
-                };
-
-                _settingsCheckTimer.Start();
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"Error subscribing to settings window events: {ex.Message}");
-            }
         }
 
         /// <summary>
         /// 设置窗口关闭时的处理
         /// </summary>
-        private void OnSettingsWindowClosed()
+        internal void OnSettingsWindowClosed()
         {
+            if (_isDisposed) return;
             try
             {
                 var settings = GetFloatingSidebarSettings();
-                ApplyConfiguration(settings);
-
-                if (settings.IsEnabled && !IsVisible)
-                {
-                    Show();
-                }
-                else if (!settings.IsEnabled && IsVisible)
-                {
-                    Hide();
-                }
+                if (!settings.IsEnabled && IsVisible) Hide();
+                else if (settings.IsEnabled && !IsVisible) Show();
+                else if (IsVisible) ApplyConfiguration(settings);
             }
             catch (Exception ex)
             {
@@ -138,7 +89,7 @@ namespace VPetLLM.Handlers.UI
                 if (_sidebar is not null)
                 {
                     _sidebar.Show();
-                    RefreshButtons();
+                    ApplyConfiguration(GetFloatingSidebarSettings());
                     Logger.Log("Floating sidebar shown");
                 }
             }
@@ -199,10 +150,6 @@ namespace VPetLLM.Handlers.UI
 
                 // 初始化并插入到 VPet UIGrid
                 _sidebar.Initialize(_vpetLLM);
-
-                // 记录当前显示位置并启动位置监控
-                _currentDisplayPosition = settings.Position;
-                StartPositionMonitoring();
 
                 // 订阅事件
                 _sidebar.ButtonClicked += OnButtonClicked;
@@ -279,8 +226,9 @@ namespace VPetLLM.Handlers.UI
         /// </summary>
         private void StartPositionMonitoring()
         {
-            StopPositionMonitoring();
+            if (_positionMonitorTimer is not null) return;
 
+            // 旅行和家园会改变桌宠在窗口内的偏移，不一定触发 LocationChanged。
             _positionMonitorTimer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromMilliseconds(200)
@@ -313,7 +261,9 @@ namespace VPetLLM.Handlers.UI
         /// </summary>
         private void StopPositionMonitoring()
         {
-            _positionMonitorTimer?.Stop();
+            if (_positionMonitorTimer is null) return;
+            _positionMonitorTimer.Stop();
+            _positionMonitorTimer.Tick -= PositionMonitor_Tick;
             _positionMonitorTimer = null;
 
             try
@@ -351,42 +301,25 @@ namespace VPetLLM.Handlers.UI
 
             try
             {
-                var settings = GetFloatingSidebarSettings();
+                var settings = _vpetLLM.Settings?.FloatingSidebar;
+                if (settings is null || settings.Position == SidebarPosition.Custom) return;
                 var controller = _vpetLLM.MW?.Core?.Controller;
                 if (controller is null) return;
 
-                var distLeft = controller.GetWindowsDistanceLeft();
-                var distRight = controller.GetWindowsDistanceRight();
-                var distUp = controller.GetWindowsDistanceUp();
-                var distDown = controller.GetWindowsDistanceDown();
-
+                // 两个宿主的每次距离查询都经过 Dispatcher。只在配置的一侧越界时才查另一侧。
                 var configPos = settings.Position;
-
-                // 自定义位置不做动态调整
-                if (configPos == SidebarPosition.Custom) return;
-
-                var targetPos = configPos;
-
-                // 当窗口边缘超出屏幕时（距离 < 0），将侧边栏移动到可见的一侧
-                switch (configPos)
+                var targetPos = configPos switch
                 {
-                    case SidebarPosition.Right:
-                        if (distRight < 0)
-                            targetPos = distLeft >= 0 ? SidebarPosition.Left : SidebarPosition.Top;
-                        break;
-                    case SidebarPosition.Left:
-                        if (distLeft < 0)
-                            targetPos = distRight >= 0 ? SidebarPosition.Right : SidebarPosition.Top;
-                        break;
-                    case SidebarPosition.Top:
-                        if (distUp < 0)
-                            targetPos = distDown >= 0 ? SidebarPosition.Bottom : SidebarPosition.Right;
-                        break;
-                    case SidebarPosition.Bottom:
-                        if (distDown < 0)
-                            targetPos = distUp >= 0 ? SidebarPosition.Top : SidebarPosition.Right;
-                        break;
-                }
+                    SidebarPosition.Right when controller.GetWindowsDistanceRight() < 0 =>
+                        controller.GetWindowsDistanceLeft() >= 0 ? SidebarPosition.Left : SidebarPosition.Top,
+                    SidebarPosition.Left when controller.GetWindowsDistanceLeft() < 0 =>
+                        controller.GetWindowsDistanceRight() >= 0 ? SidebarPosition.Right : SidebarPosition.Top,
+                    SidebarPosition.Top when controller.GetWindowsDistanceUp() < 0 =>
+                        controller.GetWindowsDistanceDown() >= 0 ? SidebarPosition.Bottom : SidebarPosition.Right,
+                    SidebarPosition.Bottom when controller.GetWindowsDistanceDown() < 0 =>
+                        controller.GetWindowsDistanceUp() >= 0 ? SidebarPosition.Top : SidebarPosition.Right,
+                    _ => configPos
+                };
 
                 // 仅当位置发生变化时才更新
                 if (targetPos != _currentDisplayPosition)
@@ -714,6 +647,12 @@ namespace VPetLLM.Handlers.UI
                 _sidebar.AutoBackDelay = settings.AutoHideDelay * 1000;
 
                 ApplyPositionSettings(settings);
+                if (IsVisible && settings.Position != SidebarPosition.Custom)
+                {
+                    StartPositionMonitoring();
+                    CheckAndAdjustSidebarPosition();
+                }
+                else StopPositionMonitoring();
                 RefreshButtons();
 
                 // 如果禁用了自动隐藏，确保控件在前层并且可点击
@@ -816,6 +755,7 @@ namespace VPetLLM.Handlers.UI
 
         private void OnSidebarClosed(object? sender, EventArgs e)
         {
+            StopPositionMonitoring();
             try
             {
                 var settings = GetFloatingSidebarSettings();
@@ -843,9 +783,6 @@ namespace VPetLLM.Handlers.UI
             {
                 if (disposing)
                 {
-                    StopPositionMonitoring();
-                    _settingsCheckTimer?.Stop();
-                    _settingsCheckTimer = null;
                     CleanupSidebar();
                 }
 

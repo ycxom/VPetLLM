@@ -226,6 +226,7 @@ namespace VPetLLM
         private readonly string _path;
         private static ISettingStorage? _storage;
         private readonly string? _instanceId;
+        private readonly bool _isTransient;
 
         /// <summary>本次加载没读到任何已存设置。只在构造期间有意义。</summary>
         private bool _freshInstall;
@@ -242,6 +243,16 @@ namespace VPetLLM
             Embedding ??= new EmbeddingSetting();
             Embedding.Enable = true;
             Embedding.Source = EmbeddingSourceMode.Free;
+        }
+
+        // 语音提供商只需要当前的 TTS 和代理。普通构造会打开用户库、迁移配置，
+        // 还会替换所有实例共用的 _storage，不能用临时目录来创建语音配置。
+        internal Setting(TTSSetting tts, ProxySetting? proxy)
+        {
+            _isTransient = true;
+            _path = string.Empty;
+            TTS = tts;
+            if (proxy is not null) Proxy = proxy;
         }
 
         public Setting(string path, string? instanceId = null)
@@ -825,6 +836,9 @@ namespace VPetLLM
 
         public void Save()
         {
+            if (_isTransient)
+                throw new InvalidOperationException("临时语音配置不能写入用户设置。");
+
             try
             {
                 if (_storage != null)

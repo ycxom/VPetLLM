@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.RegularExpressions;
 using VPetLLM.Handlers.Infrastructure;
 
@@ -9,10 +10,13 @@ namespace VPetLLM.Handlers.Core
     /// </summary>
     public class StreamingCommandProcessor : IAsyncDisposable
     {
-        private readonly StringBuilder _buffer = new StringBuilder();
+        // 保留 GetFullText 所需的原文。扫描时在锁内直接读连续的字符区，不为每个 delta 复制整条回复。
+        private readonly ArrayBufferWriter<char> _buffer = new();
         private readonly Action<string>? _onCompleteCommand;
         private readonly Func<string, Task>? _onCompleteCommandAsync;
-        private int _lastProcessedIndex = 0;
+        private int _commandScanFrom;
+        private int _commandStart = -1;
+        private string? _closingTag;
         private readonly Queue<string> _commandQueue = new Queue<string>();
         private readonly Queue<string> _incomingChunks = new Queue<string>();
         private bool _isProcessing = false;
@@ -34,13 +38,8 @@ namespace VPetLLM.Handlers.Core
         private bool _oldFormatWarned;
         private bool _useBatching = false;
         private int _batchWindowMs = 100;
+        // 唯一可能延伸到下一片的接管请求从最后一个 '<' 开始。
         private int _pluginScanFrom;
-        // 已确认"插件名完整但查无此插件"的位置，回扫不再越过它，
-        // 免得一个不存在的插件名把后续每一片都拖成全量正则扫描
-        private int _pluginScanFloor;
-        // 缓冲区里还有没扫完的命令开头：命令以 "|>" 收尾，收尾那个 chunk 往往不含 '<'，
-        // 只看单个 chunk 会错过命令刚补全的那一刻
-        private bool _hasPendingOpen;
 
         private static readonly Regex PluginBeginRegex = new(
             @"<\|\s*plugin\s*_begin\s*\|>\s*(\w+)",
@@ -218,76 +217,82 @@ namespace VPetLLM.Handlers.Core
                 return;
             }
 
-            bool maybeCommand;
+            (int Start, int End, string Name)? takeover;
             lock (_lock)
             {
                 if (_aborted) return;
-                _buffer.Append(chunk);
-                // 命令跨 chunk 到达：'<' 在前面的 chunk 里，收尾的 "|>" 在后面的 chunk 里。
-                // 所以判据是"缓冲区里还有没扫完的 '<'"，只看本次 chunk 会把刚补全的命令漏到
-                // 下一个 '<' 才发出去，最后一条更是永远发不出去。
-                maybeCommand = _hasPendingOpen || chunk.IndexOf('<') >= 0 || chunk.Contains("[:");
-                _hasPendingOpen = maybeCommand;
+                _buffer.Write(chunk.AsSpan());
+                takeover = FindPluginLocked(chunk);
+
+                // 纯正文无需第二次进锁。扫描范围包含上次留下的 '<' 或 '['，不能只看本片。
+                if (takeover is null && _commandStart < 0 && _buffer.WrittenSpan[_commandScanFrom..].IndexOfAny('<', '[') < 0)
+                {
+                    _commandScanFrom = _buffer.WrittenCount;
+                    return;
+                }
             }
 
-            if (await TryBeginPluginTakeoverAsync().ConfigureAwait(false))
+            if (takeover is { } plugin && await TryBeginPluginTakeoverAsync(plugin).ConfigureAwait(false))
                 return;
 
-            if (maybeCommand)
-                ProcessCompleteCommands();
+            ProcessCompleteCommands();
         }
 
-        private async Task<bool> TryBeginPluginTakeoverAsync()
+        private (int Start, int End, string Name)? FindPluginLocked(string chunk)
         {
-            string currentBuffer;
-            Match match;
-            lock (_lock)
+            if (_plugin is null) return null;
+
+            var text = _buffer.WrittenSpan;
+            var from = _pluginScanFrom;
+            int previousLength = text.Length - chunk.Length;
+            int lastOpen = chunk.LastIndexOf('<');
+            if (lastOpen >= 0)
+                _pluginScanFrom = previousLength + lastOpen;
+            else if (from == previousLength)
             {
-                var scanFrom = Math.Max(0, Math.Min(_pluginScanFrom, _buffer.Length));
-                if (scanFrom >= _buffer.Length)
-                    return false;
-
-                currentBuffer = _buffer.ToString();
-
-                // Regex.Match(input, startat) 要求匹配的"起点"不早于 startat。而
-                // <|plugin_begin|>Name 几乎必然被切在两个 chunk 中间（TalkBox 逐字符投喂，
-                // Provider 是 token 级 delta），起点一旦落在上轮扫描位置之前就永远匹配不上。
-                // 回退到缓冲区里最后一个 '<'：任何尚未闭合的标记都从那里开始。
-                // 但不越过 _pluginScanFloor —— 那之前的标记已经判定过"查无此插件"。
-                var lastOpen = currentBuffer.LastIndexOf('<', Math.Max(0, scanFrom - 1));
-                if (lastOpen >= 0 && lastOpen < scanFrom)
-                    scanFrom = Math.Max(lastOpen, _pluginScanFloor);
-
-                match = PluginBeginRegex.Match(currentBuffer, scanFrom);
-                _pluginScanFrom = currentBuffer.Length;
+                _pluginScanFrom = text.Length;
+                return null;
             }
 
-            if (!match.Success)
-                return false;
+            var matches = PluginBeginRegex.EnumerateMatches(text[from..]);
+            if (!matches.MoveNext())
+            {
+                // 排除裸 '<' 和普通标记。若 '>' 后已有非空白字符却仍未匹配，后续正文也无法补全它。
+                var tail = text[_pluginScanFrom..];
+                int endTag = tail.IndexOf('>');
+                if ((tail.Length >= 2 && (tail[1] != '|' || tail[2..].TrimStart() is [not 'p', ..])) ||
+                    (endTag >= 0 && !tail[(endTag + 1)..].TrimStart().IsEmpty))
+                    _pluginScanFrom = text.Length;
+                return null;
+            }
 
-            var pluginName = match.Groups[1].Value;
+            int start = from + matches.Current.Index;
+            int end = start + matches.Current.Length;
+            var match = text[start..end];
+            return (start, end, match[(match.IndexOf('>') + 1)..].TrimStart().ToString());
+        }
+
+        private async Task<bool> TryBeginPluginTakeoverAsync((int Start, int End, string Name) match)
+        {
+            var pluginName = match.Name;
             var plugin = _plugin?.Plugins.Find(p =>
                 p.Name.Replace(" ", "_").Equals(pluginName, StringComparison.OrdinalIgnoreCase) &&
                 p is IPluginTakeover takeover && takeover.SupportsTakeover);
 
-            if (plugin is not IPluginTakeover)
+            string pluginContent;
+            lock (_lock)
             {
-                // 匹配尾部还贴着缓冲区末尾时，\w+ 可能只吃到插件名的前半截（逐字符投喂下必然如此），
-                // 名字还会变长，不能就此判死。只有名字已被非单词字符终结、仍然查不到，
-                // 才把地板推过去，让后续片不再重复扫描这个死标记。
-                var matchEnd = match.Index + match.Length;
-                if (matchEnd < currentBuffer.Length)
+                if (_aborted || match.End > _buffer.WrittenCount) return false;
+                if (plugin is not IPluginTakeover)
                 {
-                    lock (_lock)
-                    {
-                        _pluginScanFloor = Math.Max(_pluginScanFloor, matchEnd);
-                    }
+                    // 名字贴着片尾时可能还没传完。仅越过已终结的未知名字，保留之后的 '<'。
+                    if (match.End < _buffer.WrittenCount && _pluginScanFrom < match.End)
+                        _pluginScanFrom = _buffer.WrittenCount;
+                    return false;
                 }
-                return false;
+                pluginContent = _buffer.WrittenSpan[match.Start..].ToString();
             }
 
-            var pluginStartIndex = match.Index;
-            var pluginContent = currentBuffer.Substring(pluginStartIndex);
             Logger.Log($"StreamingCommandProcessor: 检测到支持接管的插件 {pluginName}，准备启动接管");
 
             await _takeoverManager.ProcessChunkAsync(pluginContent).ConfigureAwait(false);
@@ -296,14 +301,14 @@ namespace VPetLLM.Handlers.Core
 
             lock (_lock)
             {
-                if (_aborted) return true;
-                var kept = currentBuffer.Substring(0, pluginStartIndex);
-                _buffer.Clear();
-                _buffer.Append(kept);
-                _lastProcessedIndex = Math.Min(_lastProcessedIndex, kept.Length);
-                _pluginScanFrom = _buffer.Length;
-                _pluginScanFloor = 0;
-                _hasPendingOpen = HasPendingCommandStart(kept, 0);
+                if (_aborted || match.End > _buffer.WrittenCount) return true;
+                // ResetWrittenCount 不清零，直接保留插件之前的字符。跨片接管可能截断待解析的标签。
+                _buffer.ResetWrittenCount();
+                _buffer.Advance(match.Start);
+                int lastOpen = _buffer.WrittenSpan.LastIndexOf('<');
+                _pluginScanFrom = lastOpen < 0 ? match.Start : lastOpen;
+                int pending = _commandStart < 0 ? _commandScanFrom : _commandStart;
+                ResetCommandScan(Math.Min(match.Start, pending));
             }
 
             Logger.Log($"StreamingCommandProcessor: 插件 {_takeoverManager.CurrentTakeoverPlugin} 开始接管");
@@ -317,7 +322,7 @@ namespace VPetLLM.Handlers.Core
         {
             lock (_lock)
             {
-                return _buffer.ToString();
+                return _buffer.WrittenSpan.ToString();
             }
         }
 
@@ -327,116 +332,84 @@ namespace VPetLLM.Handlers.Core
         /// </summary>
         private void ProcessCompleteCommands()
         {
-            var found = new List<(string FullCommand, string CommandType)>();
+            List<string>? found = null;
 
             lock (_lock)
             {
-                var text = _buffer.ToString();
-                int index = _lastProcessedIndex;
+                var text = _buffer.WrittenSpan;
 
-                if (!_oldFormatWarned && text.Contains("[:"))
+                if (!_oldFormatWarned && text[Math.Max(0, _commandScanFrom - 1)..].Contains("[:", StringComparison.Ordinal))
                 {
                     _oldFormatWarned = true;
                     Logger.Log("StreamingCommandProcessor: 警告 - 检测到旧格式命令 [:，已弃用。请使用新格式: <|command_type_begin|> ... <|command_type_end|>");
                 }
 
-                while (index < text.Length)
+                while (_commandScanFrom < text.Length)
                 {
-                    int startIndex = text.IndexOf("<|", index);
-                    if (startIndex == -1)
-                        break;
-
-                    if (startIndex < _lastProcessedIndex)
+                    if (_commandStart < 0)
                     {
-                        index = startIndex + 2;
-                        continue;
+                        if (!TryConsumeMarker(text, "<|")) break;
+                        _commandStart = _commandScanFrom - 2;
                     }
 
-                    var command = ParseNewFormatCommand(text, startIndex);
-                    if (command is null)
-                        break;
+                    if (_closingTag is null)
+                    {
+                        const string begin = "_begin|>";
+                        if (!TryConsumeMarker(text, begin)) break;
+                        var type = text[(_commandStart + 2)..(_commandScanFrom - begin.Length)].Trim();
+                        _closingTag = string.Concat("<|", type, "_end|>");
+                    }
 
-                    _lastProcessedIndex = command.EndIndex + 1;
-                    found.Add((command.FullMatch, command.CommandType));
-                    index = _lastProcessedIndex;
+                    if (!TryConsumeMarker(text, _closingTag)) break;
+                    var command = text[_commandStart.._commandScanFrom].ToString();
+                    (found ??= new()).Add(command);
+                    ResetCommandScan(_commandScanFrom);
                 }
-
-                var tail = Math.Min(Math.Max(_lastProcessedIndex, 0), text.Length);
-                _hasPendingOpen = HasPendingCommandStart(text, tail);
             }
 
-            if (found.Count == 0)
-                return;
+            if (found is null) return;
 
-            foreach (var (fullCommand, commandType) in found)
+            if (Logger.VerboseEnabled)
             {
-                Logger.LogVerbose($"StreamingCommandProcessor: 检测到完整命令类型: {commandType}, 格式: 新格式, 命令: {fullCommand.Substring(0, Math.Min(fullCommand.Length, 100))}...");
+                foreach (var command in found)
+                {
+                    var type = command.AsSpan(2, command.IndexOf("_begin|>", 2, StringComparison.Ordinal) - 2).Trim();
+                    Logger.LogVerbose($"StreamingCommandProcessor: 检测到完整命令类型: {type}, 格式: 新格式, 命令: {command[..Math.Min(command.Length, 100)]}...");
+                }
             }
 
             if (_useBatching && _commandBatcher is not null)
             {
-                foreach (var (fullCommand, _) in found)
+                foreach (var fullCommand in found)
                 {
                     _commandBatcher.AddCommand(fullCommand);
                 }
                 return;
             }
 
-            OnBatchReady(found.Select(command => command.FullCommand).ToList());
+            OnBatchReady(found);
         }
 
         /// <summary>
-        /// 判断 <paramref name="from"/> 之后是否还有可能长成命令的开头。
-        /// 只认 "&lt;|"，或缓冲区正好以 '&lt;' 结尾（'|' 可能在下一片里）——
-        /// 正文里的裸 '&lt;'（"a &lt; b"）不该让后续每一片都触发全量扫描。
+        /// 未找到完整标记时，下一片最多回看标记长度减一的重叠部分，避免从命令开头重扫正文。
         /// </summary>
-        private static bool HasPendingCommandStart(string text, int from)
+        private bool TryConsumeMarker(ReadOnlySpan<char> text, string marker)
         {
-            if (from >= text.Length)
-                return false;
-
-            return text.IndexOf("<|", from, StringComparison.Ordinal) >= 0
-                || text[text.Length - 1] == '<';
-        }
-
-        /// <summary>
-        /// 解析新格式命令: <|command_type_begin|> ... <|command_type_end|>
-        /// </summary>
-        private CommandMatch ParseNewFormatCommand(string text, int startIndex)
-        {
-            // 提取命令类型
-            int typeStart = startIndex + 2;
-            int typeEnd = text.IndexOf("_begin|>", typeStart);
-
-            if (typeEnd == -1)
-                return null;
-
-            string commandType = text.Substring(typeStart, typeEnd - typeStart).Trim();
-
-            // 查找结束标签
-            string closingTag = $"<|{commandType}_end|>";
-            int closingIndex = text.IndexOf(closingTag, typeEnd + 8);
-
-            if (closingIndex == -1)
-                return null;
-
-            // 提取参数
-            int paramsStart = typeEnd + 8;
-            string parameters = text.Substring(paramsStart, closingIndex - paramsStart).Trim();
-
-            // 提取完整匹配
-            int endIndex = closingIndex + closingTag.Length - 1;
-            string fullMatch = text.Substring(startIndex, endIndex - startIndex + 1);
-
-            return new CommandMatch
+            int offset = text[_commandScanFrom..].IndexOf(marker, StringComparison.Ordinal);
+            if (offset < 0)
             {
-                CommandType = commandType,
-                Parameters = parameters,
-                FullMatch = fullMatch,
-                StartIndex = startIndex,
-                EndIndex = endIndex,
-                Format = CommandFormat.New
-            };
+                _commandScanFrom = Math.Max(_commandScanFrom, text.Length - marker.Length + 1);
+                return false;
+            }
+            _commandScanFrom += offset + marker.Length;
+            return true;
+        }
+
+        private void ResetCommandScan(int from)
+        {
+            _commandScanFrom = from;
+            _commandStart = -1;
+            _closingTag = null;
         }
 
         /// <summary>
@@ -471,83 +444,9 @@ namespace VPetLLM.Handlers.Core
                     {
                         if (_commandQueue.Count == 0)
                         {
+                            // 队列空只代表当前分片已派发。消息和语音各自结束会话，调度器等待整轮输出后收尾。
+                            // 在这里延迟重置侧栏会跨过下一次请求，误清它的忙碌状态。
                             _isProcessing = false;
-
-                            // 队列为空，使用智能等待策略检查是否需要设置Idle状态
-                            _ = Task.Run(async () =>
-                            {
-                                await InterruptManager.Delay(500).ConfigureAwait(false);
-
-                                int maxWaitMs = 5000;
-                                int elapsedMs = 500;
-
-                                while (elapsedMs < maxWaitMs && !InterruptManager.IsInterrupted)
-                                {
-                                    bool hasActivity;
-                                    lock (_lock)
-                                    {
-                                        hasActivity = _commandQueue.Count > 0 || _isProcessing;
-                                    }
-
-                                    if (hasActivity)
-                                    {
-                                        Logger.LogVerbose("StreamingCommandProcessor: 检测到新活动，退出Idle等待");
-                                        return;
-                                    }
-
-                                    var activeSessionCount = pluginInstance?.FloatingSidebarManager?.ActiveSessionCount ?? 0;
-                                    if (activeSessionCount > 0)
-                                    {
-                                        Logger.LogVerbose($"StreamingCommandProcessor: 检测到活动会话({activeSessionCount})，继续等待");
-                                        await InterruptManager.Delay(500).ConfigureAwait(false);
-                                        elapsedMs += 500;
-                                        continue;
-                                    }
-
-                                    var processor = pluginInstance?.TalkBox?.MessageProcessor;
-                                    if (processor is not null && processor.IsProcessing)
-                                    {
-                                        await InterruptManager.Delay(500).ConfigureAwait(false);
-                                        elapsedMs += 500;
-                                        continue;
-                                    }
-
-                                    break;
-                                }
-
-                                // 最终检查
-                                bool shouldSetIdle;
-                                lock (_lock)
-                                {
-                                    shouldSetIdle = _commandQueue.Count == 0 && !_isProcessing;
-                                }
-
-                                var finalActiveSessionCount = pluginInstance?.FloatingSidebarManager?.ActiveSessionCount ?? 0;
-                                if (finalActiveSessionCount > 0)
-                                {
-                                    Logger.LogVerbose($"StreamingCommandProcessor: 最终检查发现活动会话({finalActiveSessionCount})，跳过设置Idle");
-                                    return;
-                                }
-
-                                if (shouldSetIdle)
-                                {
-                                    var processor = pluginInstance?.TalkBox?.MessageProcessor;
-                                    if (processor is null || !processor.IsProcessing)
-                                    {
-                                        Logger.LogVerbose("StreamingCommandProcessor: 所有命令处理完成，设置状态灯为Idle");
-                                        pluginInstance?.FloatingSidebarManager?.SetIdleStatus();
-                                    }
-                                    else
-                                    {
-                                        Logger.LogVerbose("StreamingCommandProcessor: SmartMessageProcessor仍在处理中，跳过设置Idle");
-                                    }
-                                }
-                                else
-                                {
-                                    Logger.LogVerbose("StreamingCommandProcessor: 检测到新命令或正在处理，跳过设置Idle");
-                                }
-                            });
-
                             break;
                         }
                         command = _commandQueue.Dequeue();
@@ -713,10 +612,8 @@ namespace VPetLLM.Handlers.Core
             {
                 dropped = _commandQueue.Count;
                 _buffer.Clear();
-                _lastProcessedIndex = 0;
+                ResetCommandScan(0);
                 _pluginScanFrom = 0;
-                _pluginScanFloor = 0;
-                _hasPendingOpen = false;
                 _incomingChunks.Clear();
                 _commandQueue.Clear();
                 _aborted = true;
@@ -753,10 +650,8 @@ namespace VPetLLM.Handlers.Core
             lock (_lock)
             {
                 _buffer.Clear();
-                _lastProcessedIndex = 0;
+                ResetCommandScan(0);
                 _pluginScanFrom = 0;
-                _pluginScanFloor = 0;
-                _hasPendingOpen = false;
                 _incomingChunks.Clear();
                 _commandQueue.Clear();
                 _aborted = false;
@@ -806,6 +701,24 @@ namespace VPetLLM.Handlers.Core
         /// 是否启用批处理
         /// </summary>
         public bool IsBatchingEnabled => _useBatching;
+
+        /// <summary>将已经收齐的多命令回复交给与流式输入相同的队列。</summary>
+        public void AddCompleteMessage(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (!PluginBeginRegex.IsMatch(text))
+            {
+                AddChunk(text);
+                return;
+            }
+
+            // 接管插件按分片判断何时结束。保持原来的边界，避免把后续命令当成插件的初始参数。
+            foreach (char c in text)
+            {
+                if (InterruptManager.IsInterrupted) break;
+                AddChunk(c.ToString());
+            }
+        }
 
         /// <summary>
         /// 添加文本片段（用于统一流式处理）

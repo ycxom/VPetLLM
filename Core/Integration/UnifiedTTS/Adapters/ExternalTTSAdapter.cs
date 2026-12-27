@@ -293,7 +293,7 @@ namespace VPetLLM.Core.Integration.UnifiedTTS.Adapters
             try
             {
                 // 创建 Setting 对象（需要适配现有的 Setting 结构）
-                var setting = CreateSettingFromExternalSettings(settings);
+                var setting = CreateSettingFromExternalSettings(settings, VPetLLM.Instance?.Settings);
 
                 return settings.TTSCoreType?.ToUpper() switch
                 {
@@ -316,14 +316,16 @@ namespace VPetLLM.Core.Integration.UnifiedTTS.Adapters
         /// 从外部设置创建 Setting 对象
         /// </summary>
         /// <param name="externalSettings">外部设置</param>
+        /// <param name="parent">当前宿主设置，独立使用时可为空</param>
         /// <returns>Setting 对象</returns>
-        private Setting CreateSettingFromExternalSettings(ExternalTTSSettings externalSettings)
+        private static Setting CreateSettingFromExternalSettings(ExternalTTSSettings externalSettings, Setting? parent)
         {
             try
             {
-                // 创建一个临时的配置文件路径（不会实际使用）
-                var tempPath = Path.GetTempPath();
-                var setting = new Setting(tempPath);
+                // 外部提供商单独配置，沿用宿主的代理和超时，不改写用户选择的语音服务。
+                var setting = new Setting(new Setting.TTSSetting(), parent?.Proxy);
+                if (parent?.TTS is { } tts)
+                    setting.TTS.RequestTimeoutSeconds = tts.RequestTimeoutSeconds;
 
                 // 根据 TTS Core 类型设置相应的配置
                 switch (externalSettings.TTSCoreType?.ToUpper())

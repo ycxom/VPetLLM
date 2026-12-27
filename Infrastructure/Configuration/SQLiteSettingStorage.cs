@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -17,8 +16,6 @@ public class SQLiteSettingStorage : ISettingStorage
     private readonly SchemaManager _schemaManager;
     private readonly BackupManager _backupManager;
     private readonly object _lock = new object();
-    private readonly ConcurrentQueue<Action> _pendingWrites = new ConcurrentQueue<Action>();
-    private readonly System.Threading.Timer? _flushTimer;
     private bool _recovering;
 
     // Instance-specific setting keys
@@ -46,14 +43,6 @@ public class SQLiteSettingStorage : ISettingStorage
         _databasePath = GetDatabasePath(baseDirectory);
         _schemaManager = new SchemaManager();
         _backupManager = new BackupManager(_databasePath);
-        
-        // Setup flush timer for batched writes (flush every 5 seconds)
-        _flushTimer = new System.Threading.Timer(
-            callback: _ => FlushPendingWrites(),
-            state: null,
-            dueTime: TimeSpan.FromSeconds(5),
-            period: TimeSpan.FromSeconds(5)
-        );
     }
 
     /// <summary>
@@ -741,33 +730,8 @@ public class SQLiteSettingStorage : ISettingStorage
 
     public void Dispose()
     {
-        // Flush any pending writes before disposing
-        FlushPendingWrites();
-        
-        _flushTimer?.Dispose();
         _connection?.Dispose();
         _connection = null;
-    }
-
-    private void FlushPendingWrites()
-    {
-        if (_pendingWrites.IsEmpty)
-            return;
-
-        lock (_lock)
-        {
-            try
-            {
-                while (_pendingWrites.TryDequeue(out var writeAction))
-                {
-                    writeAction?.Invoke();
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"Error flushing pending writes: {ex.Message}");
-            }
-        }
     }
 
     /// <summary>

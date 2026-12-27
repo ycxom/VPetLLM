@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using TTSServiceType = VPetLLM.Utils.Audio.TTSService;
 
 namespace VPetLLM.Handlers.Core
@@ -12,14 +11,15 @@ namespace VPetLLM.Handlers.Core
     /// 3. 音频缓存管理（避免重复下载，自动清理）
     /// 
     /// 使用流程：
-    /// StreamingCommandProcessor → StartBatchDownload() → 启动第一个下载
+    /// 可选批次模式：StartBatchDownload() → 启动第一个下载
     /// SmartMessageProcessor → GetAudioAsync() → 获取音频（等待下载完成）
     /// SmartMessageProcessor → OnAudioPlayStart() → 触发下一个预下载
     /// </summary>
     public class UnifiedTTSProcessor
     {
         private readonly TTSServiceType _ttsService;
-        private readonly ConcurrentDictionary<string, AudioCacheEntry> _audioCache;
+        private readonly Dictionary<string, AudioCacheEntry> _audioCache = new();
+        private readonly Dictionary<string, Task<string?>> _downloads = new();
         private readonly object _lock = new object();
         
         private List<string>? _currentBatchTexts = null;
@@ -31,14 +31,13 @@ namespace VPetLLM.Handlers.Core
         public UnifiedTTSProcessor(TTSServiceType ttsService)
         {
             _ttsService = ttsService ?? throw new ArgumentNullException(nameof(ttsService));
-            _audioCache = new ConcurrentDictionary<string, AudioCacheEntry>();
             Logger.Log("UnifiedTTSProcessor: 初始化完成");
         }
 
         #region 公共接口
 
         /// <summary>
-        /// 开始批次下载（由 StreamingCommandProcessor 调用）
+        /// 开始批次下载
         /// 立即启动第一个音频的下载
         /// </summary>
         public Task<string?> StartBatchDownload(List<string> texts)
@@ -50,76 +49,25 @@ namespace VPetLLM.Handlers.Core
             {
                 _currentBatchTexts = texts;
                 _currentPlayingIndex = -1;
-                
-                Logger.Log($"UnifiedTTSProcessor: 开始批次下载，共 {texts.Count} 个文本");
-                
-                if (texts.Count > 0 && !string.IsNullOrWhiteSpace(texts[0]))
-                {
-                    var firstText = texts[0];
-                    
-                    // 检查缓存
-                    if (TryGetFromCache(firstText, out var cachedPath))
-                    {
-                        Logger.Log("UnifiedTTSProcessor: 第一个音频已在缓存中");
-                        return Task.FromResult<string?>(cachedPath);
-                    }
-                    
-                    // 启动下载
-                    Logger.Log($"UnifiedTTSProcessor: 启动第一个音频下载: {Truncate(firstText, 20)}");
-                    return StartDownloadAsync(firstText, 0);
-                }
             }
-            
-            return Task.FromResult<string?>(null);
+
+            Logger.Log($"UnifiedTTSProcessor: 开始批次下载，共 {texts.Count} 个文本");
+            return GetOrDownloadAsync(texts[0], 0);
         }
 
         /// <summary>
         /// 获取音频文件（由 SmartMessageProcessor 调用）
         /// 等待下载完成或立即启动下载
         /// </summary>
-        public async Task<string?> GetAudioAsync(string text, int index)
-        {
-            var cacheKey = GetCacheKey(text);
-            
-            // 检查缓存
-            if (_audioCache.TryGetValue(cacheKey, out var entry))
-            {
-                // 等待下载完成
-                if (entry.DownloadTask is not null && !entry.DownloadTask.IsCompleted)
-                {
-                    Logger.Log($"UnifiedTTSProcessor: 等待音频下载完成 #{index}");
-                    
-                    try
-                    {
-                        using var cts = new CancellationTokenSource(DOWNLOAD_TIMEOUT_MS);
-                        await entry.DownloadTask.WaitAsync(cts.Token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        Logger.Log($"UnifiedTTSProcessor: 音频下载超时 #{index}");
-                        return null;
-                    }
-                }
-                
-                // 返回缓存的音频
-                if (!string.IsNullOrEmpty(entry.AudioFilePath) && File.Exists(entry.AudioFilePath))
-                {
-                    Logger.Log($"UnifiedTTSProcessor: 从缓存获取音频 #{index}");
-                    entry.LastAccessTime = DateTime.Now;
-                    return entry.AudioFilePath;
-                }
-            }
-            
-            // 缓存未命中，立即下载
-            Logger.Log($"UnifiedTTSProcessor: 缓存未命中，立即下载 #{index}");
-            return await StartDownloadAsync(text, index);
-        }
+        public Task<string?> GetAudioAsync(string text, int index) =>
+            GetOrDownloadAsync(text, index, limitWaitForExisting: true);
 
         /// <summary>
         /// 通知开始播放（触发下一个音频预下载）
         /// </summary>
         public void OnAudioPlayStart(int index)
         {
+            string nextText;
             lock (_lock)
             {
                 _currentPlayingIndex = index;
@@ -128,26 +76,10 @@ namespace VPetLLM.Handlers.Core
                 if (_currentBatchTexts is null || index + 1 >= _currentBatchTexts.Count)
                     return;
                 
-                var nextText = _currentBatchTexts[index + 1];
-                if (string.IsNullOrWhiteSpace(nextText))
-                    return;
-                
-                var cacheKey = GetCacheKey(nextText);
-                
-                // 检查是否已在下载或已完成
-                if (_audioCache.TryGetValue(cacheKey, out var entry))
-                {
-                    if (entry.IsDownloaded || (entry.DownloadTask is not null && !entry.DownloadTask.IsCompleted))
-                    {
-                        Logger.Log($"UnifiedTTSProcessor: 音频 #{index + 1} 已在下载或已完成");
-                        return;
-                    }
-                }
-                
-                // 启动预下载
-                Logger.Log($"UnifiedTTSProcessor: 播放驱动 - 启动音频 #{index + 1} 预下载");
-                _ = StartDownloadAsync(nextText, index + 1);
+                nextText = _currentBatchTexts[index + 1];
             }
+
+            _ = GetOrDownloadAsync(nextText, index + 1);
         }
 
         /// <summary>
@@ -184,6 +116,7 @@ namespace VPetLLM.Handlers.Core
                 }
                 
                 _audioCache.Clear();
+                _downloads.Clear();
                 Logger.Log("UnifiedTTSProcessor: 缓存已清理");
             }
         }
@@ -193,113 +126,108 @@ namespace VPetLLM.Handlers.Core
         #region 内部实现
 
         /// <summary>
-        /// 启动音频下载
+        /// 按需获取和批次预下载共享同一份缓存。播放后临时文件会被删除，命中前需确认路径仍有效。
         /// </summary>
-        private async Task<string?> StartDownloadAsync(string text, int index)
+        private Task<string?> GetOrDownloadAsync(string text, int index, bool limitWaitForExisting = false)
         {
-            var cacheKey = GetCacheKey(text);
-            
-            // 创建或获取缓存条目
-            var entry = _audioCache.GetOrAdd(cacheKey, _ => new AudioCacheEntry
+            if (string.IsNullOrWhiteSpace(text)) return Task.FromResult<string?>(null);
+
+            // 两个字典仅属于当前处理器，服务实例固定，直接用原文作键即可。
+            TaskCompletionSource<string?> completion;
+            lock (_lock)
             {
-                Text = text,
-                CacheKey = cacheKey,
-                CreatedTime = DateTime.Now,
-                LastAccessTime = DateTime.Now
-            });
-            
-            // 如果已有下载任务，直接返回
-            if (entry.DownloadTask is not null)
-                return await entry.DownloadTask;
-            
-            // 创建下载任务
-            var downloadTask = DownloadAudioAsync(text, index);
-            entry.DownloadTask = downloadTask;
-            
-            // 清理旧缓存
-            CleanupOldCache();
-            
-            return await downloadTask;
+                if (_audioCache.TryGetValue(text, out var cached))
+                {
+                    if (File.Exists(cached.AudioFilePath))
+                    {
+                        cached.LastAccessTime = DateTime.Now;
+                        return Task.FromResult(cached.AudioFilePath);
+                    }
+                    _audioCache.Remove(text);
+                }
+
+                if (_downloads.TryGetValue(text, out var pending))
+                    return limitWaitForExisting ? WaitForDownloadAsync(pending, index) : pending;
+
+                // 必须先登记再调用提供商。即使提供商同步返回或重入，也只有一个请求负责下载。
+                completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _downloads.Add(text, completion.Task);
+            }
+
+            return DownloadAudioAsync(text, index, completion);
         }
 
-        /// <summary>
-        /// 下载音频文件
-        /// </summary>
-        private async Task<string?> DownloadAudioAsync(string text, int index)
+        private static async Task<string?> WaitForDownloadAsync(Task<string?> pending, int index)
         {
             try
             {
-                Logger.Log($"UnifiedTTSProcessor: 开始下载音频 #{index}: {Truncate(text, 30)}");
-                
-                var audioFile = await _ttsService.DownloadTTSAudioAsync(text);
-                
-                if (!string.IsNullOrEmpty(audioFile) && File.Exists(audioFile))
-                {
-                    Logger.Log($"UnifiedTTSProcessor: 音频下载成功 #{index}: {audioFile}");
-                    
-                    // 更新缓存
-                    var cacheKey = GetCacheKey(text);
-                    if (_audioCache.TryGetValue(cacheKey, out var entry))
-                    {
-                        entry.AudioFilePath = audioFile;
-                        entry.IsDownloaded = true;
-                        entry.LastAccessTime = DateTime.Now;
-                    }
-                    
-                    return audioFile;
-                }
-                
-                Logger.Log($"UnifiedTTSProcessor: 音频下载失败 #{index}");
+                // 等待者只接收这一次的结果，失败留给下一次独立请求重试。
+                var path = await pending.WaitAsync(TimeSpan.FromMilliseconds(DOWNLOAD_TIMEOUT_MS)).ConfigureAwait(false);
+                return File.Exists(path) ? path : null;
+            }
+            catch (TimeoutException)
+            {
+                Logger.Log($"UnifiedTTSProcessor: 音频下载超时 #{index}");
                 return null;
+            }
+        }
+
+        private async Task<string?> DownloadAudioAsync(string text, int index, TaskCompletionSource<string?> completion)
+        {
+            string? path = null;
+            try
+            {
+                Logger.Log($"UnifiedTTSProcessor: 开始下载音频 #{index}: {Truncate(text, 30)}");
+                var audioFile = await _ttsService.DownloadTTSAudioAsync(text).ConfigureAwait(false);
+                if (File.Exists(audioFile)) path = audioFile;
+                else Logger.Log($"UnifiedTTSProcessor: 音频下载失败 #{index}");
             }
             catch (Exception ex)
             {
                 Logger.Log($"UnifiedTTSProcessor: 音频下载异常 #{index}: {ex.Message}");
-                return null;
             }
+            finally
+            {
+                CompleteDownload(text, path, completion);
+            }
+
+            return path;
         }
 
-        /// <summary>
-        /// 清理旧缓存（保持缓存大小在限制内）
-        /// </summary>
-        private void CleanupOldCache()
+        private void CompleteDownload(string text, string? path, TaskCompletionSource<string?> completion)
         {
-            if (_audioCache.Count <= MAX_CACHE_SIZE)
-                return;
-            
-            var entriesToRemove = _audioCache.Values
-                .OrderBy(e => e.LastAccessTime)
-                .Take(_audioCache.Count - MAX_CACHE_SIZE)
-                .ToList();
-            
-            foreach (var entry in entriesToRemove)
+            string? evicted = null;
+            lock (_lock)
             {
-                if (_audioCache.TryRemove(entry.CacheKey, out var removed))
+                // ClearCache 期间旧下载仍可完成，但不得覆盖同一句话的新请求。
+                if (_downloads.TryGetValue(text, out var current) && current == completion.Task)
                 {
-                    DeleteAudioFile(removed.AudioFilePath);
-                }
-            }
-            
-            Logger.Log($"UnifiedTTSProcessor: 清理了 {entriesToRemove.Count} 个旧缓存");
-        }
+                    _downloads.Remove(text);
+                    if (path is not null)
+                    {
+                        if (_audioCache.Count >= MAX_CACHE_SIZE)
+                        {
+                            var oldest = _audioCache.Values.MinBy(e => e.LastAccessTime)!;
+                            _audioCache.Remove(oldest.CacheKey);
+                            evicted = oldest.AudioFilePath;
+                        }
 
-        /// <summary>
-        /// 尝试从缓存获取音频
-        /// </summary>
-        private bool TryGetFromCache(string text, out string? audioPath)
-        {
-            var cacheKey = GetCacheKey(text);
-            
-            if (_audioCache.TryGetValue(cacheKey, out var entry) && 
-                !string.IsNullOrEmpty(entry.AudioFilePath) && 
-                File.Exists(entry.AudioFilePath))
-            {
-                audioPath = entry.AudioFilePath;
-                return true;
+                        var now = DateTime.Now;
+                        _audioCache.Add(text, new AudioCacheEntry
+                        {
+                            Text = text,
+                            CacheKey = text,
+                            AudioFilePath = path,
+                            IsDownloaded = true,
+                            CreatedTime = now,
+                            LastAccessTime = now
+                        });
+                    }
+                }
+                completion.SetResult(path);
             }
-            
-            audioPath = null;
-            return false;
+
+            DeleteAudioFile(evicted);
         }
 
         /// <summary>
@@ -315,14 +243,6 @@ namespace VPetLLM.Handlers.Core
                 File.Delete(filePath);
             }
             catch { }
-        }
-
-        /// <summary>
-        /// 生成缓存键
-        /// </summary>
-        private string GetCacheKey(string text)
-        {
-            return $"{text}_{_ttsService.GetHashCode()}";
         }
 
         /// <summary>

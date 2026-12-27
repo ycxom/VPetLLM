@@ -13,8 +13,6 @@ namespace VPetLLM.Infrastructure.Configuration
         private readonly ConcurrentDictionary<Type, FileSystemWatcher> _fileWatchers = new();
         private readonly ConcurrentDictionary<Type, DateTime> _lastFileWriteTimes = new();
         private readonly ReaderWriterLockSlim _lock = new();
-        private readonly Timer _saveTimer;
-        private readonly ConcurrentQueue<Type> _pendingSaves = new();
         private bool _disposed = false;
 
         public event EventHandler<InfraConfigChangedEventArgs> ConfigurationChanged;
@@ -28,9 +26,6 @@ namespace VPetLLM.Infrastructure.Configuration
 
             // 确保配置目录存在
             Directory.CreateDirectory(_basePath);
-
-            // 启动定时保存器（每5秒检查一次待保存的配置）
-            _saveTimer = new Timer(ProcessPendingSaves, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
 
             _logger?.LogInformation("ConfigurationManager initialized", new { BasePath = _basePath });
         }
@@ -151,26 +146,16 @@ namespace VPetLLM.Infrastructure.Configuration
         {
             ThrowIfDisposed();
 
-            var tasks = new List<Task>();
-
+            // 文件写入有时会同步完成，随后 SaveConfigurationAsync 会申请写锁更新缓存。
+            // 读锁下只收集要保存的配置，释放后再启动写入，避免同线程读锁升级失败。
+            List<KeyValuePair<Type, IConfiguration>>? modified = null;
             _lock.EnterReadLock();
             try
             {
                 foreach (var kvp in _configurations)
                 {
-                    var configurationType = kvp.Key;
-                    var configuration = kvp.Value;
-
-                    if (configuration.IsModified)
-                    {
-                        // 使用反射调用泛型方法
-                        var method = typeof(ConfigurationManager).GetMethod(nameof(SaveConfigurationAsync))?.MakeGenericMethod(configurationType);
-                        if (method is not null)
-                        {
-                            var task = (Task)method.Invoke(this, new object[] { configuration });
-                            tasks.Add(task);
-                        }
-                    }
+                    if (kvp.Value.IsModified)
+                        (modified ??= new()).Add(kvp);
                 }
             }
             finally
@@ -178,12 +163,18 @@ namespace VPetLLM.Infrastructure.Configuration
                 _lock.ExitReadLock();
             }
 
-            // 等待所有保存操作完成
-            if (tasks.Count > 0)
+            if (modified is null)
+                return;
+
+            var method = typeof(ConfigurationManager).GetMethod(nameof(SaveConfigurationAsync))!;
+            var tasks = new List<Task>(modified.Count);
+            foreach (var (type, configuration) in modified)
             {
-                await Task.WhenAll(tasks);
-                _logger?.LogInformation("All configurations saved successfully", new { ConfigurationCount = tasks.Count });
+                tasks.Add((Task)method.MakeGenericMethod(type).Invoke(this, new object[] { configuration })!);
             }
+
+            await Task.WhenAll(tasks);
+            _logger?.LogInformation("All configurations saved successfully", new { ConfigurationCount = tasks.Count });
         }
 
         public async Task ReloadConfigurationAsync<T>() where T : class, IConfiguration, new()
@@ -376,50 +367,6 @@ namespace VPetLLM.Infrastructure.Configuration
             return Path.Combine(_basePath, $"{typeName}.json");
         }
 
-        private void ProcessPendingSaves(object state)
-        {
-            if (_disposed)
-                return;
-
-            var typesToSave = new List<Type>();
-            while (_pendingSaves.TryDequeue(out var type))
-            {
-                typesToSave.Add(type);
-            }
-
-            foreach (var type in typesToSave.Distinct())
-            {
-                try
-                {
-                    _lock.EnterReadLock();
-                    IConfiguration configuration;
-                    try
-                    {
-                        if (!_configurations.TryGetValue(type, out configuration) || !configuration.IsModified)
-                        {
-                            continue;
-                        }
-                    }
-                    finally
-                    {
-                        _lock.ExitReadLock();
-                    }
-
-                    // 使用反射调用泛型方法
-                    var method = typeof(ConfigurationManager).GetMethod(nameof(SaveConfigurationAsync))?.MakeGenericMethod(type);
-                    if (method is not null)
-                    {
-                        var task = (Task)method.Invoke(this, new object[] { configuration });
-                        task.Wait(TimeSpan.FromSeconds(30)); // 等待最多30秒
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger?.LogError(ex, "Error during automatic save", new { ConfigurationType = type.Name });
-                }
-            }
-        }
-
         private void OnConfigurationChanged(InfraConfigChangedEventArgs e)
         {
             ConfigurationChanged?.Invoke(this, e);
@@ -450,9 +397,6 @@ namespace VPetLLM.Infrastructure.Configuration
 
             _disposed = true;
 
-            // 保存所有修改的配置
-            ProcessPendingSaves(null);
-
             // 停止文件监视器
             foreach (var watcher in _fileWatchers.Values)
             {
@@ -462,7 +406,6 @@ namespace VPetLLM.Infrastructure.Configuration
             _fileWatchers.Clear();
 
             // 释放其他资源
-            _saveTimer?.Dispose();
             _lock?.Dispose();
 
             _logger?.LogInformation("ConfigurationManager disposed");

@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Linq;
 using System.Collections.Generic;
 using System.Net.Http;
 using VPet_Simulator.Windows.Interface;
@@ -223,7 +223,7 @@ namespace VPetLLM.Core.Providers.Chat
                 // 构建历史记录
                 // 提示词要说"本节点是否开启工具"，判断必须跟着这一轮的节点走
                 ContextLimitKey = MakeContextLimitKey();
-                CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, Node.EnableToolCall);
+                var toolSession = PrepareToolSession(Node.EnableToolCall);
                 List<Message> history = await GetCoreHistoryAsync(userQuery: prompt);
                 // 如果有临时用户消息，添加到历史末尾用于API请求
                 if (tempUserMessage is not null)
@@ -265,20 +265,10 @@ namespace VPetLLM.Core.Providers.Chat
                 };
                 // 多模态同样挂工具。Ollama 认 OpenAI 那套 tools 声明，但响应是自己的格式
                 // （message.tool_calls，无 id），所以解析走 RunOllamaAsync。
-                var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(
-                    Settings, Node.EnableToolCall);
 
-                var toolPayload = JObject.FromObject(data);
-                Utils.Common.ReasoningEffortHelper.Apply(toolPayload, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.Ollama);
-                if (toolSession is not null)
-                {
-                    toolSession.AttachOpenAiTools(toolPayload);
-                    // 工具循环强制非流式，见 NativeToolLoop 的说明
-                    toolPayload["stream"] = false;
-                }
-
-                var content = new StringContent(toolPayload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-            global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
+                var body = new ChatRequest(data, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.Ollama);
+                using var content = toolSession is null ? body.ToContent() : null;
+                global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
 
                 string message;
                 using (var client = GetClient())
@@ -288,12 +278,12 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunOllamaAsync(
-                            toolPayload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
+                                using var roundContent = new StringContent(
                                     body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync("/api/chat", roundContent, InterruptManager.Token);
+                                using var roundResponse = await client.PostAsync("/api/chat", roundContent, InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpErrorAsync(roundResponse, "Ollama");
@@ -318,11 +308,11 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         // 流式传输模式
                         Logger.Log("Ollama ChatWithImage: 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
+                        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
                         {
                             Content = content
                         };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
                         if (!response.IsSuccessStatusCode)
                         {
                             // EnsureSuccessStatusCode 会把响应体连同错误一起丢掉，
@@ -334,7 +324,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             // 当检测到完整命令时，立即处理（流式模式下逐个命令处理）
@@ -343,39 +332,9 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         });
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line))
-                                    continue;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(line);
-                                    var delta = chunk["message"]?["content"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        // 将新片段传递给流式处理器，检测完整命令
-                                        streamProcessor.AddChunk(delta);
-                                        // 通知流式文本更新（用于显示）
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-
-                                    // 检查是否完成
-                                    if (chunk["done"]?.Value<bool>() == true)
-                                        break;
-                                }
-                                catch
-                                {
-                                    // 忽略解析错误，继续处理下一行
-                                }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler, ChatStreamFormat.Ollama);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                         Logger.Log($"Ollama流式: 流式传输完成，总消息长度: {message.Length}");
                         // 注意：流式模式下不再调用 ResponseHandler，因为已经通过 streamProcessor 逐个处理了
                     }
@@ -383,7 +342,7 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         // 非流式传输模式
                         Logger.Log("Ollama ChatWithImage: 使用非流式传输模式");
-                        var response = await client.PostAsync("/api/chat", content, InterruptManager.Token);
+                        using var response = await client.PostAsync("/api/chat", content, InterruptManager.Token);
                         if (!response.IsSuccessStatusCode)
                         {
                             var errorMessage = await HandleHttpErrorAsync(response, "Ollama");
@@ -401,21 +360,7 @@ namespace VPetLLM.Core.Providers.Chat
                     }
                 }
 
-                // API调用成功后，才将用户消息和助手回复保存到历史记录
-                if (KeepContextEnabled)
-                {
-                    // 先保存用户消息（包含图像数据）
-                    if (tempUserMessage is not null)
-                    {
-                        await HistoryManager.AddMessage(tempUserMessage);
-                    }
-                    // 再保存助手回复
-                    await PersistToolCallTraceAsync(toolLoop);
-                    await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                    // 保存历史记录
-                    SaveHistory();
-                    TriggerOverflowCheckAfterSuccess();
-                }
+                await PersistTurnAsync(tempUserMessage, message, toolLoop);
                 return "";
             }
             catch (TaskCanceledException tcEx)
@@ -470,7 +415,7 @@ namespace VPetLLM.Core.Providers.Chat
 
                 // 提示词要说"本节点是否开启工具"，判断必须跟着这一轮的节点走
                 ContextLimitKey = MakeContextLimitKey();
-                CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, Node.EnableToolCall);
+                var toolSession = PrepareToolSession(Node.EnableToolCall);
                 List<Message> history = await GetCoreHistoryAsync(userQuery: isRetry ? null : prompt);
                 // 如果有临时用户消息，添加到历史末尾用于API请求
                 if (tempUserMessage is not null)
@@ -483,24 +428,14 @@ namespace VPetLLM.Core.Providers.Chat
                 var data = new
                 {
                     model = Node.Model,
-                    messages = history.Select(m => new { role = m.Role, content = m.DisplayContent }),
+                    messages = new TextMessages(history),
                     stream = Node.EnableStreaming,
                     options = BuildOptions()
                 };
-                var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(
-                    Settings, Node.EnableToolCall);
 
-                var payload = JObject.FromObject(data);
-                Utils.Common.ReasoningEffortHelper.Apply(payload, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.Ollama);
-                if (toolSession is not null)
-                {
-                    toolSession.AttachOpenAiTools(payload);
-                    // Ollama 也认 OpenAI 那套 tools 声明，但结果格式是自己的一套（见 ParseOllamaToolCalls）
-                    payload["stream"] = false;
-                }
-
-                var content = new StringContent(payload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-            global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
+                var body = new ChatRequest(data, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.Ollama);
+                using var content = toolSession is null ? body.ToContent() : null;
+                global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
 
                 string message;
                 using (var client = GetClient())
@@ -510,12 +445,12 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunOllamaAsync(
-                            payload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
+                                using var roundContent = new StringContent(
                                     body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync("/api/chat", roundContent, InterruptManager.Token);
+                                using var roundResponse = await client.PostAsync("/api/chat", roundContent, InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpErrorAsync(roundResponse, "Ollama");
@@ -541,11 +476,11 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         // 流式传输模式
                         Logger.Log("Ollama: 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
+                        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
                         {
                             Content = content
                         };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
                         if (!response.IsSuccessStatusCode)
                         {
                             // EnsureSuccessStatusCode 会把响应体连同错误一起丢掉，
@@ -556,7 +491,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             // 当检测到完整命令时，立即处理（流式模式下逐个命令处理）
@@ -565,39 +499,9 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         });
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line))
-                                    continue;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(line);
-                                    var delta = chunk["message"]?["content"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        // 将新片段传递给流式处理器，检测完整命令
-                                        streamProcessor.AddChunk(delta);
-                                        // 通知流式文本更新（用于显示）
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-
-                                    // 检查是否完成
-                                    if (chunk["done"]?.Value<bool>() == true)
-                                        break;
-                                }
-                                catch
-                                {
-                                    // 忽略解析错误，继续处理下一行
-                                }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler, ChatStreamFormat.Ollama);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                         Logger.Log($"Ollama流式: 流式传输完成，总消息长度: {message.Length}");
                         // 注意：流式模式下不再调用 ResponseHandler，因为已经通过 streamProcessor 逐个处理了
                     }
@@ -605,7 +509,7 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         // 非流式传输模式
                         Logger.Log("Ollama: 使用非流式传输模式");
-                        var response = await client.PostAsync("/api/chat", content, InterruptManager.Token);
+                        using var response = await client.PostAsync("/api/chat", content, InterruptManager.Token);
                         if (!response.IsSuccessStatusCode)
                         {
                             var errorMessage = await HandleHttpErrorAsync(response, "Ollama");
@@ -622,21 +526,7 @@ namespace VPetLLM.Core.Providers.Chat
                     }
                 }
 
-                // API调用成功后，才将用户消息和助手回复保存到历史记录
-                if (KeepContextEnabled)
-                {
-                    // 先保存用户消息
-                    if (tempUserMessage is not null)
-                    {
-                        await HistoryManager.AddMessage(tempUserMessage);
-                    }
-                    // 再保存助手回复
-                    await PersistToolCallTraceAsync(toolLoop);
-                    await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                    // 保存历史记录
-                    SaveHistory();
-                    TriggerOverflowCheckAfterSuccess();
-                }
+                await PersistTurnAsync(tempUserMessage, message, toolLoop);
                 return "";
             }
             catch (TaskCanceledException tcEx)
@@ -696,7 +586,7 @@ namespace VPetLLM.Core.Providers.Chat
                 using (var client = GetClient())
                 {
                     client.BaseAddress = new System.Uri(Node.Url);
-                    var response = await client.PostAsync("/api/generate", content);
+                    using var response = await client.PostAsync("/api/generate", content);
 
                     if (!response.IsSuccessStatusCode)
                     {

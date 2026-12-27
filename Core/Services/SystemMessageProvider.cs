@@ -291,11 +291,12 @@ namespace VPetLLM.Core.Services
                 var instructions = new List<string>();
                 foreach (var handler in _actionProcessor.Handlers)
                 {
+                    var keyword = handler.Keyword.ToLowerInvariant();
                     bool isEnabled = handler.ActionType switch
                     {
                         ActionType.State => _settings.EnableState,
-                        ActionType.Body => (handler.Keyword.ToLower() == "action" && _settings.EnableActionExecution) ||
-                                          (handler.Keyword.ToLower() == "move" && _settings.EnableMove),
+                        ActionType.Body => (keyword == "action" && _settings.EnableActionExecution) ||
+                                           (keyword == "move" && _settings.EnableMove),
                         ActionType.Talk => true,
                         ActionType.Plugin => _settings.EnablePlugin,
                         ActionType.Tool => true, // Tool handlers are enabled by default
@@ -303,28 +304,27 @@ namespace VPetLLM.Core.Services
                     };
 
                     // 特殊处理buy指令
-                    if (handler.Keyword.ToLower() == "buy")
+                    if (keyword == "buy")
                     {
                         isEnabled = _settings.EnableBuy;
                     }
 
                     // 特殊处理record指令 - 检查Records系统是否启用
-                    if (handler.Keyword.ToLower() == "record" || handler.Keyword.ToLower() == "record_modify")
+                    if (keyword is "record" or "record_modify")
                     {
                         isEnabled = _settings.Records?.EnableRecords ?? true;
                     }
 
                     // 特殊处理play指令 - 检查MediaPlayback是否启用
-                    if (handler.Keyword.ToLower() == "play")
+                    if (keyword == "play")
                     {
                         isEnabled = _settings.EnableMediaPlayback;
                     }
 
                     // 描述为空表示该 handler 自认不可用（如未配置的能力），不要塞空行进提示词
-                    if (isEnabled && !string.IsNullOrWhiteSpace(handler.Description))
-                    {
-                        instructions.Add(handler.Description);
-                    }
+                    if (!isEnabled) continue;
+                    var description = handler.Description;
+                    if (!string.IsNullOrWhiteSpace(description)) instructions.Add(description);
                 }
 
                 if (instructions.Any())

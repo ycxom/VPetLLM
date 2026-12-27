@@ -1,5 +1,8 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using VPetLLM.Handlers.Core;
+using VPetLLM.Handlers.UI;
+using IMainWindow = VPet_Simulator.Windows.Interface.IMainWindow;
 using VPetLLM.UI.Windows;
 using VPetLLM.Utils.Common;
 
@@ -148,6 +151,34 @@ Reset();
     Check(result == "", "空灌入应直接返回空串。");
 }
 
+// 独占请求是不可越过的合并边界。即使窗口很长也要立即放行它和它前面的整批。
+Reset();
+{
+    var host = (VPetLLM.VPetLLM)RuntimeHelpers.GetUninitializedObject(typeof(VPetLLM.VPetLLM));
+    host.Settings = (VPetLLM.Setting)RuntimeHelpers.GetUninitializedObject(typeof(VPetLLM.Setting));
+    host.Settings.EnableChatCoalescing = true;
+    host.Settings.ChatCoalesceWindowMs = 5000;
+    var instance = typeof(VPetLLM.VPetLLM).GetProperty("Instance")!;
+    instance.SetValue(null, host);
+    try
+    {
+        var a = ChatDispatcher.SubmitAsync("late", ChatPriority.Plugin);
+        await Task.Delay(60);
+        var b = ChatDispatcher.SubmitAsync("first", ChatPriority.User);
+        Check(!a.IsCompleted && !b.IsCompleted, "普通输入应遵守合并窗口。");
+        var boundary = ChatDispatcher.SubmitAsync("only", ChatPriority.Plugin, exclusive: true);
+        await Task.WhenAll(a, b, boundary).WaitAsync(TimeSpan.FromSeconds(2));
+        Check(Snapshot().SequenceEqual(["first\nlate", "only"]), "独占项应封住当前批次并保留优先级。");
+        var tasks = Enumerable.Range(0, 500).Select(i => ChatDispatcher.SubmitAsync(i.ToString(),
+            ChatPriority.Plugin, exclusive: true)).ToArray();
+        var results = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(4));
+        Check(results.SequenceEqual(Enumerable.Range(0, 500).Select(i => "ok:" + i)) &&
+            Snapshot().Skip(2).SequenceEqual(Enumerable.Range(0, 500).Select(i => i.ToString())) &&
+            ChatDispatcher.PendingCount == 0, "连续独占请求不应合并、丢失或乱序。");
+    }
+    finally { instance.SetValue(null, null); }
+}
+
 // 关闭合并，模型先返回但气泡/语音还在播放。后续请求必须在原位等输出完成。
 {
     var host = (VPetLLM.VPetLLM)RuntimeHelpers.GetUninitializedObject(typeof(VPetLLM.VPetLLM));
@@ -170,8 +201,41 @@ Reset();
     stubField.SetValue(null, send);
     try
     {
+        var sidebar = (FloatingSidebarManager)RuntimeHelpers.GetUninitializedObject(typeof(FloatingSidebarManager));
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(FloatingSidebarManager).GetField("_sessionLock", fields)!.SetValue(sidebar, new object());
+        typeof(VPetLLM.VPetLLM).GetField("_floatingSidebarManager", fields)!.SetValue(host, sidebar);
+        // 上一轮的队列排空后立即进入下一轮。过去留在后台的 500ms 回调会把新一轮强制改回 Idle。
+        int delivered = 0;
+        await using (var previous = new StreamingCommandProcessor(_ => { delivered++; return Task.CompletedTask; }, host))
+            previous.AddChunk("<|say_begin|>previous<|say_end|>");
+        Check(delivered == 1, "上一轮必须完整交付一次。");
+        sidebar.SetProcessingStatus();
         var first = ChatDispatcher.SubmitAsync("text", ChatPriority.User, newRound: true);
         await modelReturned.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await Task.Delay(650);
+        Check(sidebar.IsBusy, "有待播放输出时不能提前变为空闲。");
+        var window = DispatchProxy.Create<IMainWindow, WindowStub>();
+        var other = DispatchProxy.Create<IMainWindow, WindowStub>();
+        var handler = typeof(TouchInteractionHandler);
+        const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
+        bool Filter(IMainWindow target, TouchType type) => (bool)handler.GetMethod("IsSyntheticTouch", methods)!.Invoke(null, [target, type])!;
+        foreach (var type in new[] { TouchType.Head, TouchType.Body, TouchType.Pinch })
+        {
+            Check(!Filter(window, type), $"输出等待期间不应屏蔽用户 {type}。");
+            try
+            {
+                handler.GetMethod("DisplayTouch", methods)!.Invoke(null, [window, type, (Action)(() =>
+                {
+                    Check(Filter(window, type), "AI 自触发事件应过滤。");
+                    var different = type == TouchType.Pinch ? TouchType.Body : TouchType.Pinch;
+                    Check(!Filter(other, type) && !Filter(window, different), "过滤不能跨窗口或动作。");
+                    throw new InvalidOperationException("fixture");
+                })]);
+            }
+            catch (TargetInvocationException e) when (e.InnerException?.Message == "fixture") { }
+            Check(!Filter(window, type), "动画异常后应立即接受真实触摸。");
+        }
         var second = ChatDispatcher.SubmitAsync("image", ChatPriority.User, images: new[] { new byte[] { 42 } }, newRound: true);
         var submitFeedback = typeof(ChatDispatcher).GetMethod("SubmitFeedbackAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
         var oldReceipt = (Task<string>)submitFeedback.Invoke(null, new object?[] { "stale receipt", null, InterruptManager.Token })!;
@@ -184,6 +248,28 @@ Reset();
         await Task.WhenAll(first, second, oldReceipt, third).WaitAsync(TimeSpan.FromSeconds(3));
         Check(await oldReceipt == "", "下一轮重置令牌后不应重发已中断的旧回执。");
         Check(sent.SequenceEqual(new[] { "text", "image", "plugin" }), "关闭合并后各来源应逐条先进先出。");
+        stubField.SetValue(null, (Func<string, IReadOnlyList<byte[]>?, bool, Task<string>>)((_, _, _) => Task.FromResult("")));
+        sidebar.SetProcessingStatus();
+        await ChatDispatcher.SubmitAsync("empty", ChatPriority.User);
+        Check(!sidebar.IsBusy, "无输出的空回复不能让回灌继续等待。");
+        sidebar.BeginActiveSession("test");
+        sidebar.SetOutputtingStatus();
+        await ChatDispatcher.SubmitAsync("other", ChatPriority.User);
+        Check(sidebar.IsBusy && sidebar.ActiveSessionCount == 1, "不得清空其他活动输出。");
+        var coreField = typeof(VPetLLM.VPetLLM).GetField("ChatCore")!;
+        coreField.SetValue(host, DispatchProxy.Create(coreField.FieldType, typeof(WindowStub)));
+        var aggregator = typeof(ResultAggregator);
+        var buffers = (Dictionary<string, List<string>>)aggregator.GetField("_buffers", methods)!.GetValue(null)!;
+        buffers["session:failure"] = ["receipt"];
+        var attempted = false;
+        stubField.SetValue(null, (Func<string, IReadOnlyList<byte[]>?, bool, Task<string>>)((_, _, _) =>
+        {
+            attempted = true;
+            throw new InvalidOperationException("fixture feedback failure");
+        }));
+        await ((Task)aggregator.GetMethod("FlushAsync", methods)!.Invoke(null, ["session:failure"])!).WaitAsync(TimeSpan.FromSeconds(3));
+        Check(attempted && sidebar.ActiveSessionCount == 1, "回灌失败只能结束它自己的会话。");
+        sidebar.EndActiveSession("test");
     }
     finally
     {
@@ -217,6 +303,8 @@ Reset();
     Check(await Task.WhenAny(again, Task.Delay(3000)) == again, "第二个实例 LoadPlugin 后应放行。");
 }
 
+await TouchChecks.RunAsync(Check);
+
 if (failures.Count > 0)
 {
     Console.Error.WriteLine("ChatDispatcher checks failed:");
@@ -229,3 +317,8 @@ if (failures.Count > 0)
 
 Console.WriteLine("ChatDispatcher checks passed.");
 return 0;
+
+public class WindowStub : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => throw new NotSupportedException();
+}

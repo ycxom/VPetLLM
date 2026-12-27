@@ -158,16 +158,17 @@ namespace VPetLLM.Core.Services
                 //   2. 向量路要召回的正是零词法重叠的文档（"我爱喝拿铁" ↔ "用户偏好咖啡"），
                 //      它们本来就进不了词法命中的子集。
                 var graph = LoadGraphSnapshot();
-                var candidates = CollectCandidates(graph);
-                if (candidates.Count == 0)
+                var candidates = CollectRecordsAndSummaries(graph);
+                var history = _historyManager.GetHistory();
+                if (candidates.Count == 0 && history.Count == 0)
                     return string.Empty;
 
-                var selected = await RankAndSelectAsync(candidates, keywords, userQuery, graph);
+                var selected = await RankAndSelectAsync(candidates, history, keywords, userQuery, graph);
                 if (selected.Count == 0)
                     return string.Empty;
 
                 var hits = contextWindow is int window && window > 0
-                    ? ExpandWithConversationContext(selected, window)
+                    ? ExpandWithConversationContext(selected, window, history)
                     : selected;
 
                 // 去重后按得分降序输出
@@ -213,26 +214,34 @@ namespace VPetLLM.Core.Services
         /// 其余两路照常工作。
         /// </summary>
         private async Task<List<MemoryHit>> RankAndSelectAsync(
-            List<MemoryHit> candidates, List<string> keywords, string userQuery, MemoryGraph.MemoryGraphData? graph)
+            List<MemoryHit> candidates, List<Message> history, List<string> keywords, string userQuery, MemoryGraph.MemoryGraphData? graph)
         {
-            var docs = candidates.Select(c => c.RawContent).ToList();
+            // 三条文本排序路线只需要原文。保留索引，等融合后再为入选的聊天消息创建对象和转换时间戳。
+            // 图谱只引用前面的记录和摘要，它们的下标不变。
+            var docs = new List<string>(candidates.Count + history.Count);
+            foreach (var item in candidates) docs.Add(item.RawContent);
+            var historyIndices = new int[history.Count];
+            for (int i = 0; i < history.Count; i++)
+            {
+                var text = history[i].Content;
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                historyIndices[docs.Count - candidates.Count] = i;
+                docs.Add(text);
+            }
+            if (docs.Count == 0) return [];
 
-            // 路 1：BM25（IDF 在全语料上统计）
-            var bm25Scores = Bm25.Score(docs, keywords);
-            var bm25Ranking = Enumerable.Range(0, candidates.Count)
+            // 路 1 和 2 复用中文二元词的命中情况，仍分别排序。
+            var (bm25Scores, coverage) = ScoreLexical(docs, keywords);
+            var bm25Ranking = Enumerable.Range(0, docs.Count)
                 .Where(i => bm25Scores[i] > 0)
                 .OrderByDescending(i => bm25Scores[i])
                 .Take(LexicalRouteTopK)
                 .ToList();
 
             // 路 2：覆盖率（命中了查询里多少个不同的词）
-            var coverage = CountCoverage(docs, keywords);
-            for (int i = 0; i < candidates.Count; i++)
-                candidates[i].MatchedTerms = coverage[i];
-
-            var coverageRanking = Enumerable.Range(0, candidates.Count)
-                .Where(i => candidates[i].MatchedTerms > 0)
-                .OrderByDescending(i => candidates[i].MatchedTerms)
+            var coverageRanking = Enumerable.Range(0, docs.Count)
+                .Where(i => coverage[i] > 0)
+                .OrderByDescending(i => coverage[i])
                 .Take(LexicalRouteTopK)
                 .ToList();
 
@@ -255,7 +264,21 @@ namespace VPetLLM.Core.Services
 
             foreach (var (index, rrf) in fused)
             {
-                var hit = candidates[index];
+                MemoryHit hit;
+                if (index < candidates.Count) hit = candidates[index];
+                else
+                {
+                    int position = historyIndices[index - candidates.Count];
+                    var msg = history[position];
+                    hit = new MemoryHit
+                    {
+                        Role = msg.Role,
+                        RawContent = docs[index],
+                        Importance = ImportanceChat,
+                        Timestamp = ToTimestamp(msg.UnixTime),
+                        HistoryIndex = position
+                    };
+                }
 
                 var recency = 1.0;
                 if (hit.Timestamp is DateTimeOffset ts)
@@ -414,9 +437,8 @@ namespace VPetLLM.Core.Services
         /// 为入选的历史消息补上前后各 <paramref name="window"/> 条邻居，让专家模型
         /// 读得懂对话。邻居本身没被检索命中，relevance 记 0，靠 importance/recency 垫底。
         /// </summary>
-        private List<MemoryHit> ExpandWithConversationContext(List<MemoryHit> selected, int window)
+        private static List<MemoryHit> ExpandWithConversationContext(List<MemoryHit> selected, int window, List<Message> fullHistory)
         {
-            var fullHistory = _historyManager.GetHistory();
             var selectedIndices = selected
                 .Where(h => h.HistoryIndex.HasValue)
                 .Select(h => h.HistoryIndex!.Value)
@@ -464,10 +486,9 @@ namespace VPetLLM.Core.Services
         }
 
         /// <summary>
-        /// 收集全部候选：重要记录 + 滚动总结 + 全部聊天历史。不做任何过滤 ——
-        /// 过滤是排序阶段的事。
+        /// 收集重要记录和滚动总结，聊天历史在排序时接到这些候选之后。
         /// </summary>
-        private List<MemoryHit> CollectCandidates(MemoryGraph.MemoryGraphData? graph)
+        private List<MemoryHit> CollectRecordsAndSummaries(MemoryGraph.MemoryGraphData? graph)
         {
             var candidates = new List<MemoryHit>();
 
@@ -540,24 +561,6 @@ namespace VPetLLM.Core.Services
                 }
             }
 
-            // 3. 聊天历史
-            var fullHistory = _historyManager.GetHistory();
-            for (int i = 0; i < fullHistory.Count; i++)
-            {
-                var msg = fullHistory[i];
-                if (string.IsNullOrWhiteSpace(msg.Content))
-                    continue;
-
-                candidates.Add(new MemoryHit
-                {
-                    Role = msg.Role,
-                    RawContent = msg.Content,
-                    Importance = ImportanceChat,
-                    Timestamp = ToTimestamp(msg.UnixTime),
-                    HistoryIndex = i
-                });
-            }
-
             return candidates;
         }
 
@@ -571,14 +574,36 @@ namespace VPetLLM.Core.Services
             catch (ArgumentOutOfRangeException) { return null; }
         }
 
+        // 连续的两个汉字一定会被切成一个 bigram，非停用词的 tf > 0 和子串命中完全等价。
+        // 单字和拉丁词还可能出现在更长的词内，保留原来的子串匹配。
+        private static (double[] Scores, int[] Coverage) ScoreLexical(IReadOnlyList<string> docs, List<string> keywords)
+        {
+            var other = keywords.FindAll(term => !MemoryTokenizer.IsIndexedBigram(term));
+            var coverage = CountCoverage(docs, other);
+            var scores = other.Count == keywords.Count ? Bm25.Score(docs, keywords)
+                : Bm25.ScoreWithBigramCoverage(docs, keywords, coverage);
+            return (scores, coverage);
+        }
+
         /// <summary>
         /// 逐篇统计 <see cref="CountMatches"/>。绝大多数文档一个词都不含，
         /// 先用一次多串搜索筛掉，只给剩下的逐词计数。
         /// </summary>
         private static int[] CountCoverage(IReadOnlyList<string> docs, List<string> keywords)
         {
-            var anyKeyword = SearchValues.Create(keywords.ToArray(), StringComparison.OrdinalIgnoreCase);
             var coverage = new int[docs.Count];
+            if (keywords.Count == 0) return coverage;
+            if (keywords.Count == 1)
+            {
+                var word = keywords[0];
+                var comparison = MemoryTokenizer.CjkCode(word) != 0 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+                CorpusParallel.For(docs.Count, i =>
+                {
+                    if (!string.IsNullOrEmpty(docs[i]) && docs[i].Contains(word, comparison)) coverage[i] = 1;
+                });
+                return coverage;
+            }
+            var anyKeyword = SearchValues.Create(keywords.ToArray(), StringComparison.OrdinalIgnoreCase);
             CorpusParallel.For(docs.Count, i =>
             {
                 if (docs[i].AsSpan().ContainsAny(anyKeyword))
@@ -675,9 +700,6 @@ namespace VPetLLM.Core.Services
             /// 在同源文档里普遍存在，混进去只会污染词表。
             /// </summary>
             public string RawContent { get; set; } = string.Empty;
-
-            /// <summary>命中了多少个不同的检索词。</summary>
-            public int MatchedTerms { get; set; }
 
             /// <summary>来自记忆图谱的总结原子时为原子 id。</summary>
             public long? AtomId { get; init; }

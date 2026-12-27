@@ -152,6 +152,25 @@ namespace VPetLLM.Core.Abstractions.Base
         internal void ForwardChunk(string text) => StreamingChunkHandler?.Invoke(text);
         internal void ForwardFailure(string text) => ReportFailure(text);
 
+        // 简单问答一次提交。旧式压缩需要在每条消息前判定阈值，工具轨迹、图片仍按原顺序保存。
+        private protected async Task PersistTurnAsync(Message? user, string reply, Core.Tools.NativeToolLoopResult? loop = null)
+        {
+            if (!KeepContextEnabled) return;
+            Message Assistant() => new() { Role = "assistant", Content = PrepareAssistantHistoryContent(reply) };
+            if (user is not null && !user.HasImage && !HistoryManager.CompressionEnabled && loop?.Transcript.Count is null or 0)
+            {
+                HistoryManager.AddTextTurn(user, Assistant());
+            }
+            else
+            {
+                if (user is not null) await HistoryManager.AddMessage(user);
+                await PersistToolCallTraceAsync(loop);
+                await HistoryManager.AddMessage(Assistant());
+            }
+            SaveHistory();
+            TriggerOverflowCheckAfterSuccess();
+        }
+
         /// <summary>
         /// 把原生工具循环里发生的调用与结果补进历史 —— 已还原成标记协议，
         /// 和标记模式产出的历史完全同形。
@@ -271,6 +290,14 @@ namespace VPetLLM.Core.Abstractions.Base
         /// 的节点走，不能按 provider 一刀切 —— 详见 SystemMessageProvider.GetSystemMessage。
         /// </summary>
         protected bool? CurrentNodeToolsEnabled { get; set; }
+
+        // 本轮提示词和请求体共用一份工具声明，重试/切换节点时重新读取。
+        private protected Core.Tools.NativeToolSession? PrepareToolSession(bool enabled)
+        {
+            var session = Core.Tools.NativeToolSession.TryCreate(Settings, enabled);
+            CurrentNodeToolsEnabled = session is not null;
+            return session;
+        }
 
         protected string GetSystemMessage()
         {
@@ -393,18 +420,8 @@ namespace VPetLLM.Core.Abstractions.Base
         /// 已经收到（并且已经念出去）的半截回复就丢了。这里把中断引起的异常吃掉并返回 null，
         /// 让读取循环正常收尾，调用方照常走保存流程，半截回复带着中断标记入库。
         /// </summary>
-        protected static async Task<string?> ReadStreamLineAsync(System.IO.StreamReader reader)
-        {
-            try
-            {
-                return await reader.ReadLineAsync();
-            }
-            catch (Exception ex) when (Utils.Common.InterruptManager.IsInterrupted)
-            {
-                Logger.Log($"流式读取被中断结束: {ex.GetType().Name}");
-                return null;
-            }
-        }
+        protected static Task<string?> ReadStreamLineAsync(System.IO.StreamReader reader) =>
+            ChatStream.ReadLineAsync(reader, InterruptManager.Token).AsTask();
 
         /// <summary>
         /// 组装好的 prompt 达到预算的这个占比时开始裁剪，留出输出 token 的余量。
@@ -669,18 +686,8 @@ namespace VPetLLM.Core.Abstractions.Base
             if (history is null || history.Count == 0)
                 return history;
 
-            var result = EnforceTokenBudget(EnforceMessageCountLimit(history));
-
-            // 记下本轮我们自己的估算值。撞上"上下文超长"时，服务端会在错误里
-            // 报出它对同一份内容数出来的真实 token 数，两者一比就得到校准系数。
-            _lastPromptEstimate = TokenCounter.EstimateMessagesTokenCount(result);
-
-            // 顺手记下 system 前缀的大小：它不参与裁剪，所以"它自己就超了"意味着
-            // 这次超长根本没法靠裁历史解决（见 LearnContextLimitFromError）。
-            _lastSystemPrefixEstimate = TokenCounter.EstimateMessagesTokenCount(
-                result.Take(CountLeadingSystemMessages(result)));
-
-            return result;
+            // 裁剪和服务端窗口校准使用同一次计数。未知预算时仍需记录估算值。
+            return EnforceTokenBudget(EnforceMessageCountLimit(history));
         }
 
         /// <summary>本轮组装好的 prompt 按我们自己的估算器算出来是多少 token。</summary>
@@ -700,78 +707,74 @@ namespace VPetLLM.Core.Abstractions.Base
 
             // system 前缀本身就撑满配额时无解，至少给窗口留一条消息（当前这轮提问）
             var keep = Math.Max(1, max - systemCount);
-            var window = history.Skip(history.Count - keep).ToList();
-
-            // 与 token 裁剪同样的轮边界规则：窗口必须以 user 开头；
-            // 整段没有 user 说明这一截里没有提问，丢掉即可。
-            var alignedStart = FindRoundStart(window, 0);
-            window = alignedStart < window.Count
-                ? window.Skip(alignedStart).ToList()
-                : new List<Message>();
-
-            var result = history.Take(systemCount).Concat(window).ToList();
+            var start = FindRoundStart(history, history.Count - keep);
+            var result = CopyWindow(history, systemCount, start);
             Logger.Log($"EnforceContextBudget: messages 条数 {history.Count} 超出上限 {max}，" +
                        $"已裁剪至 {result.Count} 条（system 前缀 {systemCount} 条）");
             return result;
         }
 
-        /// <summary>
-        /// 超出 token 预算时反复丢弃窗口（非 system 部分）中最旧的一半消息，
-        /// 并把新窗口对齐到轮边界。
-        /// </summary>
+        private static List<Message> CopyWindow(List<Message> history, int systemCount, int start)
+        {
+            if (start == systemCount) return history;
+            var result = new List<Message>(systemCount + history.Count - start + 1);
+            for (int i = 0; i < systemCount; i++) result.Add(history[i]);
+            for (int i = start; i < history.Count; i++) result.Add(history[i]);
+            return result;
+        }
+
+        // 每次丢弃最旧的一半，再对齐到 user。只保存最多 8 个候选切点及其后缀计数，
+        // 无需为每轮重建列表、重新格式化历史，或租用与全量历史等长的数组。
         private List<Message> EnforceTokenBudget(List<Message> history)
         {
             var budget = ResolveContextBudget();
-            if (budget <= 0 || history.Count == 0)
-                return history;
-
-            var limit = (int)(budget * ContextBudgetTriggerRatio);
-            var tokensBefore = TokenCounter.EstimateMessagesTokenCount(history);
-            if (tokensBefore <= limit)
-                return history;
-
             var systemCount = CountLeadingSystemMessages(history);
-            var result = history;
-            var tokens = tokensBefore;
+            int systemTokens = 0;
+            for (int i = 0; i < systemCount; i++)
+                systemTokens += TokenCounter.EstimateMessageTokenCount(history[i]);
 
-            for (int pass = 0; pass < MaxBudgetTrimPasses; pass++)
+            int start = systemCount, cuts = 0;
+            Span<int> starts = stackalloc int[MaxBudgetTrimPasses];
+            if (budget > 0)
             {
-                var windowSize = result.Count - systemCount;
-                if (windowSize == 0)
-                    break;
-
-                // 窗口只剩一条 user 消息时停手：再裁就把当前这轮提问本身丢了，
-                // 单条消息过长不是丢消息能解决的问题。
-                if (windowSize == 1 &&
-                    string.Equals(result[systemCount].NormalizedRole, "user", StringComparison.OrdinalIgnoreCase))
-                    break;
-
-                // 丢弃窗口中最旧的一半，保留较新的一半
-                var dropCount = Math.Max(1, windowSize / 2);
-                var window = result.Skip(systemCount + dropCount).ToList();
-
-                // 对齐到轮边界：窗口必须以 user 消息开头（部分 API 拒绝 system 后紧跟 assistant）。
-                // 剩下的全是 assistant 说明这半截里没有任何提问，整段丢弃即可 —— 此规则
-                // 永远不会丢掉 user 消息，因为 user 消息一定会被 FindRoundStart 找到。
-                var alignedStart = FindRoundStart(window, 0);
-                window = alignedStart < window.Count
-                    ? window.Skip(alignedStart).ToList()
-                    : new List<Message>();
-
-                result = result.Take(systemCount).Concat(window).ToList();
-
-                tokens = TokenCounter.EstimateMessagesTokenCount(result);
-                if (tokens <= limit)
-                    break;
+                while (cuts < starts.Length && start < history.Count)
+                {
+                    int size = history.Count - start;
+                    if (size == 1 && FindRoundStart(history, start) == start) break;
+                    start = FindRoundStart(history, start + Math.Max(1, size / 2));
+                    starts[cuts++] = start;
+                }
             }
 
+            int tokens = systemTokens, end = history.Count;
+            Span<int> suffix = stackalloc int[MaxBudgetTrimPasses];
+            for (int cut = cuts - 1; cut >= -1; cut--)
+            {
+                start = cut < 0 ? systemCount : starts[cut];
+                for (int i = start; i < end; i++)
+                    tokens += TokenCounter.EstimateMessageTokenCount(history[i]);
+                if (cut >= 0) suffix[cut] = tokens;
+                end = start;
+            }
+
+            int limit = (int)(budget * ContextBudgetTriggerRatio), tokensBefore = tokens;
+            for (int i = 0; i < cuts && tokens > limit; i++)
+            {
+                start = starts[i];
+                tokens = suffix[i];
+            }
+            _lastPromptEstimate = tokens;
+            _lastSystemPrefixEstimate = systemTokens;
+            if (budget <= 0 || tokensBefore <= limit) return history;
+
+            var result = CopyWindow(history, systemCount, start);
             if (ReferenceEquals(result, history))
                 Logger.Log($"EnforceContextBudget: prompt {tokensBefore} tokens 超出触发线 {limit}，但窗口已无可裁剪的消息。" +
-                           DescribeBudgetPressure(result, systemCount));
+                           DescribeBudgetPressure(result.Count, systemCount, systemTokens, tokens - systemTokens));
             else if (tokens > limit)
                 Logger.Log($"EnforceContextBudget: 裁剪 {history.Count}→{result.Count} 条消息后仍超标 " +
                            $"（{tokensBefore}→{tokens} tokens，触发线 {limit}）。" +
-                           DescribeBudgetPressure(result, systemCount));
+                           DescribeBudgetPressure(result.Count, systemCount, systemTokens, tokens - systemTokens));
             else
                 Logger.Log($"EnforceContextBudget: prompt 超出预算，已裁剪 {history.Count}→{result.Count} 条消息，" +
                            $"{tokensBefore}→{tokens} tokens（预算 {budget}，触发线 {limit}）");
@@ -817,18 +820,15 @@ namespace VPetLLM.Core.Abstractions.Base
         /// （角色设定 + 样貌 + 插件/工具说明 + 技能 + 滚动总结）就把预算吃满时，
         /// 再怎么删历史都没用 —— 用户需要知道该去关插件、缩短角色设定，还是调大服务端的窗口。
         /// </summary>
-        private static string DescribeBudgetPressure(List<Message> messages, int systemCount)
+        private static string DescribeBudgetPressure(int count, int systemCount, int systemTokens, int windowTokens)
         {
-            var systemTokens = TokenCounter.EstimateMessagesTokenCount(messages.Take(systemCount));
-            var windowTokens = TokenCounter.EstimateMessagesTokenCount(messages.Skip(systemCount));
-
             var hint = systemTokens > windowTokens
                 ? "系统提示词本身就占了大头（角色设定/插件说明/工具定义/滚动总结），删历史救不了；" +
                   "可以关掉部分插件、缩短角色设定，或把服务端的上下文窗口调大"
                 : "历史仍然偏长，若持续出现可调大服务端的上下文窗口";
 
             return $"构成：system {systemTokens} tokens（{systemCount} 条，不参与裁剪）+ " +
-                   $"窗口 {windowTokens} tokens（{messages.Count - systemCount} 条）。{hint}";
+                   $"窗口 {windowTokens} tokens（{count - systemCount} 条）。{hint}";
         }
 
         /// <summary>
@@ -1073,8 +1073,8 @@ namespace VPetLLM.Core.Abstractions.Base
         }
 
         private HttpClient NewEmbeddingHttpClient(int timeoutSeconds)
-            => Utils.Network.HttpHandlerPool.CreateClient(
-				CreateHttpClientHandler,
+            => Utils.Network.HttpHandlerPool.CreateForProxy(
+                GetProxy(),
                 TimeSpan.FromSeconds(Math.Max(1, timeoutSeconds)));
 
         private IEmbeddingProvider? CreateCustomEmbeddingProvider(Setting.EmbeddingSetting config)
@@ -1250,26 +1250,22 @@ namespace VPetLLM.Core.Abstractions.Base
                     if (alignedStart < fullHistory.Count)
                         windowStart = alignedStart;
 
-                    history.AddRange(fullHistory.Skip(windowStart));
+                    history.EnsureCapacity(fullHistory.Count - windowStart + 2);
+                    for (int i = Math.Max(0, windowStart); i < fullHistory.Count; i++) history.Add(fullHistory[i]);
 
-                    // 记录快照拷贝用于后续溢出检查（由各 Provider 在 API 成功后显式触发）；
-                    // 拷贝使火抛的检查任务不受活列表后续变更影响
-                    var snapshot = fullHistory.ToList();
-                    result.OverflowCheckHistory = snapshot;
-                    result.OverflowCheckSnapshotCount = snapshot.Count;
+                    // GetHistory 已在锁内复制列表。请求在另一份 history 上规范化和裁剪。
+                    result.OverflowCheckHistory = fullHistory;
+                    result.OverflowCheckSnapshotCount = fullHistory.Count;
                 }
                 else
                 {
                     // Compression/legacy mode: use naive truncation
                     var threshold = Settings?.HistoryCompressionThreshold ?? 20;
-                    var fullHistory = HistoryManager.GetHistory();
-                    var windowStart = Math.Max(0, fullHistory.Count - threshold);
-
-                    var alignedStart = FindRoundStart(fullHistory, windowStart);
-                    if (alignedStart < fullHistory.Count)
-                        windowStart = alignedStart;
-
-                    history.AddRange(fullHistory.Skip(windowStart));
+                    var window = HistoryManager.GetRecentHistory(threshold);
+                    var start = FindRoundStart(window, 0);
+                    if (start == window.Count) start = 0;
+                    history.EnsureCapacity(window.Count - start + 2);
+                    for (int i = start; i < window.Count; i++) history.Add(window[i]);
                 }
             }
 
@@ -1627,7 +1623,7 @@ namespace VPetLLM.Core.Abstractions.Base
             if (timeoutSeconds <= 0) timeoutSeconds = 120;
             // handler（连接池）按代理配置共享，返回的 HttpClient 仍是独立实例，
             // 调用方 Dispose 掉的只是这层壳子。
-            return Utils.Network.HttpHandlerPool.CreateClient(CreateHttpClientHandler, TimeSpan.FromSeconds(timeoutSeconds));
+            return Utils.Network.HttpHandlerPool.CreateForProxy(GetProxy(), TimeSpan.FromSeconds(timeoutSeconds));
         }
 
         // 统一将内部 Message 映射为 OpenAI 风格的 { role, content }，避免额外字段
@@ -1690,35 +1686,56 @@ namespace VPetLLM.Core.Abstractions.Base
             return copy;
         }
 
-        [JsonIgnore]
-        public string DisplayContent
+        // 一条历史会被裁剪、记录注入和溢出检查反复计数。只保留计数及输入引用，
+        // 不为每条历史常驻一份展开后的 JSON。编辑、打断、浅拷贝及本地时间格式变化都会失效。
+        private sealed record TokenEstimate(string? Text, string? Role, long? Time, string? Status, string? Type,
+            string? Note, System.Globalization.DateTimeFormatInfo? Format, TimeZoneInfo? Zone, int Tokens);
+        private TokenEstimate? _estimate;
+
+        internal int EstimateDisplayTokens()
         {
-            get
-            {
-                var display = BuildDisplayContent();
-                return string.IsNullOrEmpty(RequestNote) ? display : $"{display}\n[System: {RequestNote}]";
-            }
+            var text = Content;
+            var role = Role;
+            var time = UnixTime;
+            var status = StatusInfo;
+            var type = MessageType;
+            var note = RequestNote;
+            if (role == "assistant" || (!time.HasValue && string.IsNullOrEmpty(status)))
+                return TokenCounter.EstimateTokenCount(WithNote(text ?? "", note));
+
+            var format = time.HasValue ? System.Globalization.DateTimeFormatInfo.CurrentInfo : null;
+            var zone = time.HasValue ? TimeZoneInfo.Local : null;
+            var cached = _estimate;
+            if (cached is not null && cached.Text == text && cached.Role == role && cached.Time == time &&
+                cached.Status == status && cached.Type == type && cached.Note == note &&
+                cached.Format == format && cached.Zone == zone && format?.IsReadOnly != false)
+                return cached.Tokens;
+
+            var tokens = TokenCounter.EstimateTokenCount(WithNote(BuildDisplayContent(role, text, time, status, type), note));
+            if (format?.IsReadOnly != false)
+                _estimate = new(text, role, time, status, type, note, format, zone, tokens);
+            return tokens;
         }
 
-        private string BuildDisplayContent()
-        {
-            // 对于 assistant 角色，直接返回原始内容
-            if (Role == "assistant")
-            {
-                return Content ?? "";
-            }
+        [JsonIgnore]
+        public string DisplayContent => WithNote(BuildDisplayContent(Role, Content, UnixTime, StatusInfo, MessageType), RequestNote);
 
-            // 对于 user 角色，构建 JSON 格式
-            var baseText = Content ?? "";
+        private static string WithNote(string display, string? note) =>
+            string.IsNullOrEmpty(note) ? display : $"{display}\n[System: {note}]";
+
+        private static string BuildDisplayContent(string? role, string? content, long? unixTime, string? statusInfo, string? messageType)
+        {
+            var baseText = content ?? "";
+            if (role == "assistant" || (!unixTime.HasValue && string.IsNullOrEmpty(statusInfo))) return baseText;
 
             // 构建时间字符串（ISO 8601 格式，使用本地时区）
             string nowTime = "";
-            if (UnixTime.HasValue)
+            if (unixTime.HasValue)
             {
                 try
                 {
                     // 从Unix时间戳转换为DateTimeOffset，然后转换为本地时间
-                    var utcTime = DateTimeOffset.FromUnixTimeSeconds(UnixTime.Value);
+                    var utcTime = DateTimeOffset.FromUnixTimeSeconds(unixTime.Value);
                     var localTime = utcTime.ToLocalTime();
                     // 使用带时区偏移的格式，如 "2025-12-07T15:30:00+08:00"
                     nowTime = localTime.ToString("yyyy-MM-ddTHH:mm:sszzz");
@@ -1731,9 +1748,9 @@ namespace VPetLLM.Core.Abstractions.Base
 
             // 提取状态信息（兼容旧版本，去掉可能存在的前缀）
             string vpetStatus = "";
-            if (!string.IsNullOrEmpty(StatusInfo))
+            if (!string.IsNullOrEmpty(statusInfo))
             {
-                vpetStatus = StatusInfo
+                vpetStatus = statusInfo
                     .Replace("[桌宠状态] ", "")
                     .Replace("[Pet Status] ", "")
                     .TrimStart();
@@ -1745,52 +1762,22 @@ namespace VPetLLM.Core.Abstractions.Base
                 return baseText;
             }
 
-            // 构建 JSON 格式输出
-            var parts = new List<string>();
-
-            if (!string.IsNullOrEmpty(nowTime))
-            {
-                parts.Add($"\"NowTime\": \"{nowTime}\"");
-            }
-
-            if (!string.IsNullOrEmpty(vpetStatus))
-            {
-                // 键名必须自带主语。这段状态是桌宠**自己**的身体数值，但它渲染在
-                // user 角色的消息里，紧挨着用户说的话和插件结果 —— 模型没有别的
-                // 依据判断它属于谁。旧键名 "VPetStatus" 不带人称，实测会被读成
-                // 用户的状态（"主人你已经饿了3小时了"，实际饿的是桌宠自己）。
-                // 完整提示词路径里的 Status_Prefix 本来就写着「你（桌宠）的当前状态」，
-                // 这条省 token 的路径当初漏抄了那个主语，这里用键名补回来。
-                parts.Add($"\"YourStatus\": \"{vpetStatus}\"");
-            }
-
-            // 检测是否为插件消息（格式：[Plugin Result: XXX] 内容）
-            var pluginMatch = System.Text.RegularExpressions.Regex.Match(baseText, @"^\[Plugin Result:\s*([^\]]+)\]\s*(.*)$", System.Text.RegularExpressions.RegexOptions.Singleline);
-            if (pluginMatch.Success)
+            var key = messageType is "System" or "Plugin" ? messageType : "UserSay";
+            string value;
+            if (baseText.StartsWith("[Plugin Result:", StringComparison.Ordinal) &&
+                System.Text.RegularExpressions.Regex.Match(baseText, @"^\[Plugin Result:\s*([^\]]+)\]\s*(.*)$", System.Text.RegularExpressions.RegexOptions.Singleline) is { Success: true } pluginMatch)
             {
                 var pluginName = pluginMatch.Groups[1].Value.Trim();
                 var pluginContent = pluginMatch.Groups[2].Value.Trim();
-                parts.Add($"\"Plugin\": \"[{EscapeJsonString(pluginName)}] {EscapeJsonString(pluginContent)}\"");
+                key = "Plugin";
+                value = $"[{EscapeJsonString(pluginName)}] {EscapeJsonString(pluginContent)}";
             }
-            else
-            {
-                // 根据消息类型选择对应的字段名
-                var msgType = MessageType ?? "User";
-                switch (msgType)
-                {
-                    case "System":
-                        parts.Add($"\"System\": \"{EscapeJsonString(baseText)}\"");
-                        break;
-                    case "Plugin":
-                        parts.Add($"\"Plugin\": \"{EscapeJsonString(baseText)}\"");
-                        break;
-                    default: // User
-                        parts.Add($"\"UserSay\": \"{EscapeJsonString(baseText)}\"");
-                        break;
-                }
-            }
+            else value = EscapeJsonString(baseText);
 
-            return "{" + string.Join(", ", parts) + "}";
+            // YourStatus 始终指桌宠自身，保持历史的字段顺序及空格不变。
+            if (vpetStatus.Length == 0) return $"{{\"NowTime\": \"{nowTime}\", \"{key}\": \"{value}\"}}";
+            if (nowTime.Length == 0) return $"{{\"YourStatus\": \"{vpetStatus}\", \"{key}\": \"{value}\"}}";
+            return $"{{\"NowTime\": \"{nowTime}\", \"YourStatus\": \"{vpetStatus}\", \"{key}\": \"{value}\"}}";
         }
 
         /// <summary>
@@ -1798,7 +1785,7 @@ namespace VPetLLM.Core.Abstractions.Base
         /// </summary>
         private static string EscapeJsonString(string str)
         {
-            if (string.IsNullOrEmpty(str)) return "";
+            if (str.AsSpan().IndexOfAny("\\\"\n\r\t") < 0) return str;
             return str
                 .Replace("\\", "\\\\")
                 .Replace("\"", "\\\"")

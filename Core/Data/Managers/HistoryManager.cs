@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 using VPetLLM.Infrastructure.Exceptions;
 
 namespace VPetLLM.Core.Data.Managers
@@ -50,6 +50,15 @@ namespace VPetLLM.Core.Data.Managers
             lock (_historyLock)
             {
                 return _history.ToList();
+            }
+        }
+
+        internal List<Message> GetRecentHistory(int count)
+        {
+            lock (_historyLock)
+            {
+                count = Math.Clamp(count, 0, _history.Count);
+                return _history.GetRange(_history.Count - count, count);
             }
         }
 
@@ -140,17 +149,39 @@ namespace VPetLLM.Core.Data.Managers
             return true;
         }
 
+        internal bool CompressionEnabled => _settings.OverflowMode != Setting.ContextOverflowMode.Overflow &&
+            _settings.EnableHistoryCompression;
+
         public async Task AddMessage(Message message)
         {
-            // 本轮的临时附注（格式纠正）只属于那一次请求，不能跟着消息进历史
-            message.RequestNote = null;
-
-            // Only use compression path in Compression mode; in Overflow mode we never compress
-            if (_settings.OverflowMode != Setting.ContextOverflowMode.Overflow
-                && _settings.EnableHistoryCompression && ShouldCompress())
+            if (CompressionEnabled && ShouldCompress())
             {
                 await CompressHistory();
             }
+
+            PrepareForHistory(message);
+            lock (_historyLock) _history.Add(message);
+            try { _database.AddMessage(_providerName, message); }
+            catch (Exception ex) { Logger.Log($"保存消息到数据库失败: {ex.Message}"); }
+        }
+
+        // 同一轮已成功的纯文字问答一起提交，避免打开两次连接、提交两次 WAL。
+        internal void AddTextTurn(Message user, Message assistant)
+        {
+            PrepareForHistory(user);
+            lock (_historyLock)
+            {
+                _history.Add(user);
+                _history.Add(assistant);
+            }
+            try { _database.AddTextTurn(_providerName, user, assistant); }
+            catch (Exception ex) { Logger.Log($"保存对话到数据库失败: {ex.Message}"); }
+        }
+
+        private void PrepareForHistory(Message message)
+        {
+            // 本轮的临时附注（格式纠正）只属于那一次请求，不能跟着消息进历史
+            message.RequestNote = null;
 
             // 如果允许获取当前时间，仅写入Unix时间戳，显示时再根据UnixTime动态补全时间前缀
             // 只在UnixTime未设置时才设置（避免覆盖CreateUserMessage中已设置的值）
@@ -171,20 +202,6 @@ namespace VPetLLM.Core.Data.Managers
                 }
             }
 
-            lock (_historyLock)
-            {
-                _history.Add(message);
-            }
-
-            // 实时保存到数据库
-            try
-            {
-                _database.AddMessage(_providerName, message);
-            }
-            catch (Exception ex)
-            {
-                Logger.Log($"保存消息到数据库失败: {ex.Message}");
-            }
         }
 
         private bool ShouldCompress()

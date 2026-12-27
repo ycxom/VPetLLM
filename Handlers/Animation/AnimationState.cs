@@ -26,8 +26,14 @@ namespace VPetLLM.Handlers.Animation
         /// <summary>上次动画请求来源</summary>
         public string LastAnimationSource { get; set; }
 
+        // 宿主交互计时器写入，动画队列和 UI 线程读取。
+        private volatile bool _isUserInteracting;
         /// <summary>用户是否正在交互 (触摸、拖拽等)</summary>
-        public bool IsUserInteracting { get; set; }
+        public bool IsUserInteracting
+        {
+            get => _isUserInteracting;
+            set => _isUserInteracting = value;
+        }
 
         /// <summary>当前动画是否为循环动画</summary>
         public bool IsLooping { get; set; }

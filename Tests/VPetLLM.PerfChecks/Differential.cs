@@ -15,6 +15,7 @@ internal static class Differential
     private static readonly Func<string, List<string>> Tokenize;
     private static readonly Func<IReadOnlyList<string>, IReadOnlyList<string>, double[]> Score;
     private static readonly Func<IReadOnlyList<string>, List<string>, int[]> CountCoverage;
+    private static readonly Func<IReadOnlyList<string>, List<string>, (double[], int[])> ScoreLexical;
 
     private static int _failures;
 
@@ -29,6 +30,8 @@ internal static class Differential
             .CreateDelegate<Func<IReadOnlyList<string>, IReadOnlyList<string>, double[]>>();
         CountCoverage = assembly.GetType("VPetLLM.Core.Services.MemoryRetrievalService")!.GetMethod("CountCoverage", flags)!
             .CreateDelegate<Func<IReadOnlyList<string>, List<string>, int[]>>();
+        ScoreLexical = assembly.GetType("VPetLLM.Core.Services.MemoryRetrievalService")!.GetMethod("ScoreLexical", flags)!
+            .CreateDelegate<Func<IReadOnlyList<string>, List<string>, (double[], int[])>>();
     }
 
     /// <summary>分词规则和大小写语义的边界都在这里，随机输入也从这些片段里拼。</summary>
@@ -98,6 +101,7 @@ internal static class Differential
         // 查询词比分词结果短/含非词字符：BM25 不命中，覆盖率按子串命中
         CheckCorpus(docs, new List<string> { "c", "咖", " ", "8s" }, "substring");
         CheckCorpus(docs, new List<string> { "k8s", "K8S" }, "kelvin");
+        CheckCorpus(["咖咖咖啡", "咖啡abc", "咖，啡", "什么", ""], ["咖啡", "咖啡", "咖咖", "咖", "什么", "ab"], "mixed-bigrams");
     }
 
     private static void CheckTokenizer(IEnumerable<string> inputs)
@@ -117,11 +121,13 @@ internal static class Differential
 
         var expected = LegacyRanking.Score(tokens, query);
         var actual = Score(docs, query);
+        var (jointScores, jointCoverage) = ScoreLexical(docs, query);
         for (int i = 0; i < docs.Count; i++)
         {
-            if (BitConverter.DoubleToInt64Bits(expected[i]) != BitConverter.DoubleToInt64Bits(actual[i]))
+            if (BitConverter.DoubleToInt64Bits(expected[i]) != BitConverter.DoubleToInt64Bits(actual[i]) ||
+                BitConverter.DoubleToInt64Bits(expected[i]) != BitConverter.DoubleToInt64Bits(jointScores[i]))
             {
-                Fail($"{name}: doc {i} score {expected[i]:R} vs {actual[i]:R}");
+                Fail($"{name}: doc {i} score {expected[i]:R} vs {actual[i]:R}, joint {jointScores[i]:R}");
                 break;
             }
         }
@@ -130,9 +136,9 @@ internal static class Differential
         for (int i = 0; i < docs.Count; i++)
         {
             var expectedCount = LegacyRanking.CountMatches(docs[i], query);
-            if (expectedCount != coverage[i])
+            if (expectedCount != coverage[i] || expectedCount != jointCoverage[i])
             {
-                Fail($"{name}: doc {i} coverage {expectedCount} vs {coverage[i]}");
+                Fail($"{name}: doc {i} coverage {expectedCount} vs {coverage[i]}, joint {jointCoverage[i]}");
                 break;
             }
         }

@@ -18,31 +18,33 @@ namespace VPetLLM.Handlers.Animation
         /// <summary>单例实例</summary>
         public static AnimationCoordinator Instance => _instance.Value;
 
-        private readonly AnimationQueue _queue;
-        private readonly AnimationSynchronizer _synchronizer;
-        private readonly FlickerDetector _flickerDetector;
-        private readonly TransitionController _transitionController;
-
-        // Initialize / Shutdown 会被不同线程调用（插件加载在 UI 线程，卸载可能不在），
-        // 而它们要一起改 _initialized / _mainWindow / _processingCts 三个字段。
         private readonly object _lifecycleLock = new object();
+        private volatile Session? _session;
 
-        private IMainWindow _mainWindow;
-        private CancellationTokenSource _processingCts;
-        private Task _processingTask;
-        // GetState() 会从别的线程读它，用 volatile 保证读到的不是寄存器里的旧值。
-        private volatile bool _isProcessing = false;
-        private bool _initialized = false;
-
-        private AnimationCoordinator()
+        // 关停不能在 UI 线程同步等待后台循环（后者可能正在 Dispatcher.Invoke）。
+        // 每次加载单独持有窗口、队列和状态，旧循环的 finally 不会清掉新循环的状态。
+        private sealed class Session
         {
-            _queue = new AnimationQueue();
-            _synchronizer = new AnimationSynchronizer();
-            _flickerDetector = new FlickerDetector();
-            _transitionController = new TransitionController(_synchronizer);
+            internal readonly IMainWindow MainWindow;
+            internal readonly AnimationQueue Queue = new();
+            internal readonly AnimationSynchronizer Synchronizer = new();
+            internal readonly FlickerDetector FlickerDetector = new();
+            internal readonly TransitionController Transitions;
+            internal readonly CancellationTokenSource Stop = new();
+            internal readonly CancellationToken Token;
+            internal volatile bool IsProcessing;
 
-            Logger.Log("AnimationCoordinator: Instance created");
+            internal Session(IMainWindow mainWindow)
+            {
+                MainWindow = mainWindow;
+                Token = Stop.Token;
+                Transitions = new TransitionController(Synchronizer, Token);
+            }
         }
+
+        private AnimationCoordinator() { }
+
+        internal int FlickerRiskLevel => _session?.FlickerDetector.GetFlickerRiskLevel() ?? 0;
 
         /// <summary>
         /// 初始化协调器
@@ -53,25 +55,11 @@ namespace VPetLLM.Handlers.Animation
 
             lock (_lifecycleLock)
             {
-                if (_initialized)
-                {
-                    // 插件重载时主窗口可能换了一个。以前这里直接 return，
-                    // 于是协调器一直攥着上一次那个已经死掉的窗口，动画再也发不出去。
-                    if (ReferenceEquals(_mainWindow, mainWindow))
-                    {
-                        Logger.Log("AnimationCoordinator: Already initialized");
-                        return;
-                    }
-
-                    Logger.Log("AnimationCoordinator: 主窗口已更换，先关掉旧的处理循环再重新初始化");
-                    ShutdownCore();
-                }
-
-                _mainWindow = mainWindow;
-                _initialized = true;
-
-                // 启动队列处理
-                StartProcessing();
+                if (ReferenceEquals(_session?.MainWindow, mainWindow)) return;
+                ShutdownCore();
+                var session = new Session(mainWindow);
+                _session = session;
+                _ = Task.Run(() => ProcessQueueAsync(session));
             }
 
             Logger.Log("AnimationCoordinator: Initialized successfully");
@@ -82,7 +70,8 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         public async Task<bool> RequestAnimationAsync(AnimationRequest request)
         {
-            if (!_initialized)
+            var session = _session;
+            if (session is null)
             {
                 Logger.Log("AnimationCoordinator: Not initialized, rejecting request");
                 return false;
@@ -97,36 +86,28 @@ namespace VPetLLM.Handlers.Animation
             Logger.Log($"AnimationCoordinator: Received request {request}");
 
             // 检查闪烁风险
-            if (_flickerDetector.IsFlickerRisk() && !request.Force)
+            if (!request.Force && session.FlickerDetector.IsFlickerRisk())
             {
-                var delay = _flickerDetector.GetRecommendedDelay();
+                var delay = session.FlickerDetector.GetRecommendedDelay();
                 Logger.Log($"AnimationCoordinator: Flicker risk detected, delaying {delay}ms");
-                await Task.Delay(delay);
+                try { await Task.Delay(delay, session.Token); }
+                catch (OperationCanceledException) { return false; }
             }
 
-            // 检查是否可以执行
-            if (!request.Force && !_synchronizer.CanExecuteAnimation(_mainWindow))
+            var reason = request.Force ? null : session.Synchronizer.GetBlockingReason(session.MainWindow);
+            if (reason is not null)
             {
-                var reason = _synchronizer.GetBlockingReason(_mainWindow);
                 Logger.Log($"AnimationCoordinator: Request blocked - {reason}");
-
-                // 对于高优先级请求，仍然入队等待
-                if (request.Priority >= AnimationPriority.High)
-                {
-                    _queue.Enqueue(request);
-                    return true;
-                }
-                return false;
+                if (request.Priority < AnimationPriority.High) return false;
             }
 
-            // 入队请求
-            var enqueued = _queue.Enqueue(request);
-            if (!enqueued)
+            lock (_lifecycleLock)
             {
-                Logger.Log("AnimationCoordinator: Request was coalesced or dropped");
+                if (!ReferenceEquals(session, _session)) return false;
+                var enqueued = session.Queue.Enqueue(request);
+                // 阻塞中的高优先级请求即使合并也视为已接受。
+                return enqueued || reason is not null;
             }
-
-            return enqueued;
         }
 
         /// <summary>
@@ -134,7 +115,7 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         public void CancelPendingRequests(string source)
         {
-            var cancelled = _queue.CancelBySource(source);
+            var cancelled = _session?.Queue.CancelBySource(source) ?? 0;
             Logger.Log($"AnimationCoordinator: Cancelled {cancelled} requests from {source}");
         }
 
@@ -143,15 +124,17 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         public AnimationCoordinatorState GetState()
         {
+            var session = _session;
+            if (session is null) return new AnimationCoordinatorState { CurrentAnimation = new AnimationState() };
             return new AnimationCoordinatorState
             {
-                QueueDepth = _queue.Count,
-                IsProcessing = _isProcessing,
-                CurrentAnimation = _synchronizer.CurrentState,
-                FlickerRiskLevel = _flickerDetector.GetFlickerRiskLevel(),
-                PendingRequestSources = _queue.GetPendingSources(),
-                RecentRequestCount = _flickerDetector.GetRecentSwitchCount(),
-                IsInitialized = _initialized
+                QueueDepth = session.Queue.Count,
+                IsProcessing = session.IsProcessing,
+                CurrentAnimation = session.Synchronizer.CurrentState,
+                FlickerRiskLevel = session.FlickerDetector.GetFlickerRiskLevel(),
+                PendingRequestSources = session.Queue.GetPendingSources(),
+                RecentRequestCount = session.FlickerDetector.GetRecentSwitchCount(),
+                IsInitialized = true
             };
         }
 
@@ -160,97 +143,42 @@ namespace VPetLLM.Handlers.Animation
         /// </summary>
         public void SetUserInteracting(bool isInteracting)
         {
-            _synchronizer.SetUserInteracting(isInteracting);
+            _session?.Synchronizer.SetUserInteracting(isInteracting);
 
             if (isInteracting)
             {
-                // 用户开始交互时，清空低优先级请求
                 Logger.Log("AnimationCoordinator: User interaction started, yielding control");
             }
         }
 
         /// <summary>
-        /// 启动队列处理
-        /// </summary>
-        private void StartProcessing()
-        {
-            if (_processingTask is not null && !_processingTask.IsCompleted)
-            {
-                return;
-            }
-
-            // 令牌源整个交给循环自己持有并收尾。
-            // 以前是 Shutdown 里 Cancel 完立刻 Dispose，而循环可能正卡在
-            // Task.Delay(50, token) 上 —— 令牌源被抽走就是 ObjectDisposedException。
-            var cts = new CancellationTokenSource();
-            _processingCts = cts;
-            _processingTask = Task.Run(() => ProcessQueueAsync(cts));
-            Logger.Log("AnimationCoordinator: Queue processing started");
-        }
-
-        /// <summary>
         /// 队列处理循环
         /// </summary>
-        private async Task ProcessQueueAsync(CancellationTokenSource ownCts)
+        private static async Task ProcessQueueAsync(Session session)
         {
-            var cancellationToken = ownCts.Token;
+            var cancellationToken = session.Token;
             try
             {
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     try
                     {
-                        // 检查是否可以出队
-                        if (!_queue.CanDequeueNow())
-                        {
-                            var waitTime = _queue.GetMillisecondsUntilNextDequeue();
-                            if (waitTime > 0)
-                            {
-                                await Task.Delay(Math.Min(waitTime, 50), cancellationToken);
-                            }
-                            else
-                            {
-                                await Task.Delay(50, cancellationToken);
-                            }
-                            continue;
-                        }
-
-                        // A request may have been queued before VPet entered a host-controlled
-                        // animation. Re-check the queue head so delayed high-priority requests
-                        // cannot interrupt native movement or dragging.
-                        var nextRequest = _queue.Peek();
-                        var currentDisplay = _mainWindow?.Main?.DisplayType;
-                        if (nextRequest is not null && !nextRequest.Force
-                            && currentDisplay is not null
-                            && global::VPetLLM.Core.Services.VPetMovementPolicy.IsAnimationProtected(currentDisplay.Type))
+                        var nextRequest = await session.Queue.PeekWhenReadyAsync(cancellationToken);
+                        // 只在确实有动作等待宿主放行时复查，避免空闲时反复访问 VPet。
+                        if (!session.Synchronizer.CanDispatch(session.MainWindow, nextRequest))
                         {
                             await Task.Delay(100, cancellationToken);
                             continue;
                         }
 
-                        // 检查用户交互
-                        if (_synchronizer.CurrentState.IsUserInteracting)
-                        {
-                            await Task.Delay(100, cancellationToken);
-                            continue;
-                        }
-
-                        // 出队并处理
-                        var request = _queue.Dequeue();
-                        if (request is not null)
-                        {
-                            // 必须 try/finally：以前这里出任何岔子 _isProcessing 就永远卡在 true，
-                            // GetState() 从此一直报「正在处理」。
-                            _isProcessing = true;
-                            try { await ProcessRequestAsync(request); }
-                            finally { _isProcessing = false; }
-                        }
-                        else
-                        {
-                            await Task.Delay(50, cancellationToken);
-                        }
+                        var request = session.Queue.Dequeue(nextRequest);
+                        if (request is null) continue;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        session.IsProcessing = true;
+                        try { await ProcessRequestAsync(session, request); }
+                        finally { session.IsProcessing = false; }
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
                         break;
                     }
@@ -264,9 +192,8 @@ namespace VPetLLM.Handlers.Animation
             }
             finally
             {
-                // 循环自己收尾令牌源：Shutdown 那边只负责 Cancel，不碰它。
-                _isProcessing = false;
-                ownCts.Dispose();
+                session.Synchronizer.Dispose();
+                session.Stop.Dispose();
                 Logger.Log("AnimationCoordinator: 处理循环已退出");
             }
         }
@@ -274,7 +201,7 @@ namespace VPetLLM.Handlers.Animation
         /// <summary>
         /// 处理单个请求
         /// </summary>
-        private async Task ProcessRequestAsync(AnimationRequest request)
+        private static async Task ProcessRequestAsync(Session session, AnimationRequest request)
         {
             Logger.Log($"AnimationCoordinator: Processing request {request}");
 
@@ -282,7 +209,7 @@ namespace VPetLLM.Handlers.Animation
             // 放在入队之后、执行之前判：请求可能是在进入旅行之前排进来的。
             // 直接返回而不是走失败分支，免得兜底回收再白白重绘一次。
             if (request.Type == AnimationRequestType.StateChange
-                && global::VPetLLM.Utils.UI.AnimationStateChecker.IsTraveling(_mainWindow))
+                && global::VPetLLM.Utils.UI.AnimationStateChecker.IsTraveling(session.MainWindow))
             {
                 Logger.Log($"AnimationCoordinator: VPet正在旅行，放弃状态切换到 {request.TargetState} (source: {request.Source})");
                 return;
@@ -291,31 +218,32 @@ namespace VPetLLM.Handlers.Animation
             try
             {
                 // 记录动画切换
-                _flickerDetector.RecordSwitch();
+                session.FlickerDetector.RecordSwitch();
 
                 // 检查动画是否就绪
-                if (!await WaitForAnimationReadyAsync(request))
+                if (!await WaitForAnimationReadyAsync(session, request))
                 {
                     Logger.Log($"AnimationCoordinator: Animation not ready, falling back to default");
-                    await ExecuteFallbackAsync();
+                    ExecuteFallback(session, request);
                     return;
                 }
 
+                session.Token.ThrowIfCancellationRequested();
                 bool success;
                 switch (request.Type)
                 {
                     case AnimationRequestType.StateChange:
-                        success = await _transitionController.ExecuteStateChangeAsync(_mainWindow, request);
+                        success = await session.Transitions.ExecuteStateChangeAsync(session.MainWindow, request);
                         break;
 
                     case AnimationRequestType.Stop:
-                        success = await ExecuteStopAsync(request);
+                        success = ExecuteStop(session, request);
                         break;
 
                     case AnimationRequestType.Display:
                     case AnimationRequestType.Transition:
                     default:
-                        success = await _transitionController.ExecuteTransitionAsync(_mainWindow, request);
+                        success = await session.Transitions.ExecuteTransitionAsync(session.MainWindow, request);
                         break;
                 }
 
@@ -339,20 +267,20 @@ namespace VPetLLM.Handlers.Animation
                     && request.AnimatType == VPet_Simulator.Core.GraphInfo.AnimatType.Single)
                 {
                     Logger.Log($"AnimationCoordinator: Single 动画未能收尾，执行兜底回收");
-                    await ExecuteFallbackAsync();
+                    ExecuteFallback(session, request);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!session.Token.IsCancellationRequested)
             {
                 Logger.Log($"AnimationCoordinator: Error processing request: {ex.Message}");
-                await ExecuteFallbackAsync();
+                ExecuteFallback(session, request);
             }
         }
 
         /// <summary>
         /// 等待动画就绪
         /// </summary>
-        private async Task<bool> WaitForAnimationReadyAsync(AnimationRequest request)
+        private static async Task<bool> WaitForAnimationReadyAsync(Session session, AnimationRequest request)
         {
             // 如果没有指定动画名称，直接返回 true
             if (string.IsNullOrEmpty(request.AnimationName) && !request.TargetGraphType.HasValue)
@@ -361,10 +289,10 @@ namespace VPetLLM.Handlers.Animation
             }
 
             // 尝试获取动画并检查就绪状态
-            var graph = _mainWindow?.Main?.Core?.Graph;
+            var graph = session.MainWindow.Main?.Core?.Graph;
             if (graph is null) return false;
 
-            var mode = _mainWindow.Main.Core.Save.Mode;
+            var mode = session.MainWindow.Main.Core.Save.Mode;
             IGraph targetGraph = null;
 
             if (!string.IsNullOrEmpty(request.AnimationName))
@@ -401,7 +329,7 @@ namespace VPetLLM.Handlers.Animation
                     return false;
                 }
 
-                await Task.Delay(50);
+                await Task.Delay(50, session.Token);
             }
 
             return true;
@@ -410,77 +338,69 @@ namespace VPetLLM.Handlers.Animation
         /// <summary>
         /// 执行停止请求
         /// </summary>
-        private async Task<bool> ExecuteStopAsync(AnimationRequest request)
+        private static bool ExecuteStop(Session session, AnimationRequest request)
         {
-            var tcs = new TaskCompletionSource<bool>();
-
-            // 推进代际：这一下就接管了显示权，之前那些动画迟到的回收动作从此自动失效。
-            _synchronizer.BeginDisplay();
-
-            _synchronizer.ExecuteOnUIThread(() =>
+            return session.Synchronizer.ExecuteOnUIThread(() =>
             {
+                if (session.Token.IsCancellationRequested || !session.Synchronizer.CanDispatch(session.MainWindow, request))
+                    return false;
                 try
                 {
-                    _mainWindow.Main.DisplayToNomal();
-                    _synchronizer.MarkAnimationCompleted();
-                    tcs.TrySetResult(true);
+                    session.Synchronizer.BeginDisplay();
+                    session.MainWindow.Main.DisplayToNomal();
+                    session.Synchronizer.MarkAnimationCompleted();
+                    return true;
                 }
                 catch (Exception ex)
                 {
                     Logger.Log($"AnimationCoordinator: Error executing stop: {ex.Message}");
-                    tcs.TrySetResult(false);
+                    return false;
                 }
             });
-
-            return await tcs.Task;
         }
 
         /// <summary>
         /// 执行回退动画（仅在非触摸/提起动画状态下才调用，避免打断用户交互和扰乱随机移动调度）
         /// </summary>
-        private async Task ExecuteFallbackAsync()
+        private static void ExecuteFallback(Session session, AnimationRequest request)
         {
-            var tcs = new TaskCompletionSource<bool>();
-
-            _synchronizer.ExecuteOnUIThread(() =>
+            if (session.Token.IsCancellationRequested) return;
+            session.Synchronizer.ExecuteOnUIThread(() =>
             {
+                if (session.Token.IsCancellationRequested || session.Synchronizer.CurrentState.IsUserInteracting) return;
                 try
                 {
+                    if (request.Type == AnimationRequestType.StateChange &&
+                        global::VPetLLM.Utils.UI.AnimationStateChecker.IsTraveling(session.MainWindow)) return;
                     // 这里原来是一份手写的保护清单，只认 Touch_Head / Touch_Body /
                     // Raised_Dynamic / Raised_Static / Move 五种，漏掉了全部 Switch_*、
                     // StartUP / Shutdown，也不管 Say+语音 和宿主瞬时动画。
                     // 于是动画一出错回退，就可能在 VPet 自己的过渡/启动/关机动画中间
                     // 强行 DisplayToNomal() 把它掐掉。现在统一问策略。
                     var blockReason = global::VPetLLM.Core.Services.VPetMovementPolicy
-                        .GetAnimationOverrideBlockReason(_mainWindow);
+                        .GetAnimationOverrideBlockReason(session.MainWindow);
 
                     if (blockReason is null)
                     {
                         // 同样要推进代际：我们正在接管显示权。
-                        _synchronizer.BeginDisplay();
-                        _mainWindow?.Main?.DisplayToNomal();
+                        session.Synchronizer.BeginDisplay();
+                        session.MainWindow.Main.DisplayToNomal();
                     }
                     else
                     {
                         Logger.Log($"AnimationCoordinator: Fallback skipped - {blockReason}");
                     }
-                    tcs.TrySetResult(true);
                 }
                 catch (Exception ex)
                 {
                     Logger.Log($"AnimationCoordinator: Error executing fallback: {ex.Message}");
-                    tcs.TrySetResult(false);
                 }
             });
-
-            await tcs.Task;
         }
 
         /// <summary>
         /// 关停协调器：停处理循环、清空待处理请求、松开对主窗口的引用。
-        /// 关停之后还能再 <see cref="Initialize"/> 起来（插件重载要用），
-        /// 所以这里不会去 Dispose 掉 _synchronizer 里的信号量 —— 那是一次性的，
-        /// 销毁了下次就再也拿不到锁。
+        /// 关停之后还能再 <see cref="Initialize"/> 起来（插件重载要用）。
         /// </summary>
         public void Shutdown()
         {
@@ -493,23 +413,13 @@ namespace VPetLLM.Handlers.Animation
         /// <summary>关停的实际执行体，调用方必须已经持有 _lifecycleLock。</summary>
         private void ShutdownCore()
         {
-            if (!_initialized && _processingTask is null) return;
-
-            _initialized = false;
-
-            // 只 Cancel，不 Dispose —— 令牌源由处理循环在自己的 finally 里收尾。
-            try { _processingCts?.Cancel(); }
-            catch (ObjectDisposedException) { }
-            _processingCts = null;
-            _processingTask = null;
+            var session = _session;
+            if (session is null) return;
+            _session = null;
+            session.Stop.Cancel();
 
             // 待处理请求全部丢弃：它们捕获的 EndAction 可能指向已经卸载的插件代码。
-            _queue.Clear();
-            _flickerDetector.Reset();
-            _synchronizer.ResetTransientState();
-
-            _mainWindow = null;
-            _isProcessing = false;
+            session.Queue.Clear();
 
             Logger.Log("AnimationCoordinator: Shutdown 完成");
         }

@@ -230,17 +230,17 @@ namespace VPetLLM.Utils.Common
                     VPetLLMUtils.Logger.Log($"ResultAggregator: 向AI回灌聚合内容: {aggregated}");
 
                     // 开始活动会话，防止状态灯过早切换为Idle
-                    VPetLLM.Instance.FloatingSidebarManager?.BeginActiveSession("ResultAggregator");
-                    VPetLLMUtils.Logger.Log("ResultAggregator: 开始回灌会话");
-
+                    var sidebar = VPetLLM.Instance.FloatingSidebarManager;
+                    sidebar?.BeginActiveSession("ResultAggregator");
                     try
                     {
+                        VPetLLMUtils.Logger.Log("ResultAggregator: 开始回灌会话");
                         await ChatDispatcher.SubmitFeedbackAsync(aggregated, images, originToken);
                     }
                     finally
                     {
                         // 回灌完成后结束会话
-                        VPetLLM.Instance.FloatingSidebarManager?.EndActiveSession("ResultAggregator");
+                        sidebar?.EndActiveSession("ResultAggregator");
                         VPetLLMUtils.Logger.Log("ResultAggregator: 回灌会话结束");
                     }
                 }
@@ -248,8 +248,6 @@ namespace VPetLLM.Utils.Common
             catch (Exception ex)
             {
                 VPetLLMUtils.Logger.Log($"ResultAggregator.FlushAsync 异常: {ex.Message}, key={key}, aggregated={aggregated}");
-                // 确保异常时也结束会话
-                VPetLLM.Instance?.FloatingSidebarManager?.EndActiveSession("ResultAggregator");
             }
         }
 

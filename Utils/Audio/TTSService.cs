@@ -6,8 +6,10 @@ namespace VPetLLM.Utils.Audio
     public class TTSService : ITTSService
     {
         private IMediaPlayer? _mediaPlayer;
-        private Setting.TTSSetting _ttsSettings;
-        private Setting.ProxySetting? _proxySettings;
+        // 只在创建服务或更换设置时组合这两个引用。同一轮的提供商和代理取自同一个对象，
+        // 设置页原地修改的音量、语音和请求参数仍能在下一次合成时生效。
+        private volatile Setting _coreSettings;
+        private Setting.TTSSetting TtsSettings => _coreSettings.TTS;
         private readonly object _playbackLock = new object();
         private Task _playbackTail = Task.CompletedTask;
         private int _playbackGeneration;
@@ -47,8 +49,7 @@ namespace VPetLLM.Utils.Audio
 
         public TTSService(Setting.TTSSetting settings, Setting.ProxySetting? proxySettings = null)
         {
-            _ttsSettings = settings;
-            _proxySettings = proxySettings;
+            _coreSettings = new Setting(settings, proxySettings);
             _useUnifiedSystem = false;
 
             // 初始化传统播放器
@@ -63,8 +64,7 @@ namespace VPetLLM.Utils.Audio
         /// <param name="unifiedTTSDispatcher">统一TTS调度器（可选）</param>
         public TTSService(Setting.TTSSetting settings, Setting.ProxySetting? proxySettings, ITTSDispatcher? unifiedTTSDispatcher)
         {
-            _ttsSettings = settings;
-            _proxySettings = proxySettings;
+            _coreSettings = new Setting(settings, proxySettings);
             _unifiedTTSDispatcher = unifiedTTSDispatcher;
             _useUnifiedSystem = _unifiedTTSDispatcher is not null;
 
@@ -116,7 +116,7 @@ namespace VPetLLM.Utils.Audio
         private void InitializePlayer()
         {
             // 用户显式选择宿主播放器：走 Main.PlayVoice，宿主自动保持说话动画到语音结束
-            if (_ttsSettings.UseHostPlayer && TryCreateHostPlayer("设置启用"))
+            if (TtsSettings.UseHostPlayer && TryCreateHostPlayer("设置启用"))
             {
                 return;
             }
@@ -187,21 +187,15 @@ namespace VPetLLM.Utils.Audio
         /// </summary>
         private TTSCoreBase GetTTSCore()
         {
-            // 创建临时 Setting 对象用于传递给 Core
-            var tempSettings = new Setting(Path.GetTempPath())
+            // 每次仍按最新的提供商创建 Core，Free 等提供商可读取更新后的服务配置。
+            var settings = _coreSettings;
+            return settings.TTS.Provider switch
             {
-                TTS = _ttsSettings,
-                Proxy = _proxySettings
-            };
-
-            return _ttsSettings.Provider switch
-            {
-                "OpenAI" => new OpenAITTSCore(tempSettings),
-                "DIY" => new DIYTTSCore(tempSettings),
-                "GPT-SoVITS" => new GPTSoVITSTTSCore(tempSettings),
-                "Free" => new FreeTTSCore(tempSettings),
-                "URL" => new URLTTSCore(tempSettings),
-                _ => new URLTTSCore(tempSettings)
+                "OpenAI" => new OpenAITTSCore(settings),
+                "DIY" => new DIYTTSCore(settings),
+                "GPT-SoVITS" => new GPTSoVITSTTSCore(settings),
+                "Free" => new FreeTTSCore(settings),
+                _ => new URLTTSCore(settings)
             };
         }
 
@@ -219,7 +213,7 @@ namespace VPetLLM.Utils.Audio
                 return null;
             }
 
-            if (!_ttsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
             {
                 return null;
             }
@@ -338,7 +332,7 @@ namespace VPetLLM.Utils.Audio
                 return false;
             }
 
-            if (!_ttsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
             {
                 return false;
             }
@@ -426,7 +420,7 @@ namespace VPetLLM.Utils.Audio
                 return Task.CompletedTask;
             }
 
-            if (!_ttsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
             {
                 return Task.CompletedTask;
             }
@@ -514,7 +508,7 @@ namespace VPetLLM.Utils.Audio
                 return false;
             }
 
-            if (!_ttsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
             {
                 return false;
             }
@@ -615,8 +609,9 @@ namespace VPetLLM.Utils.Audio
                 if (player is null) return;
 
                 // 设置音量和增益（直接传递给 mpv）
-                player.SetVolume(_ttsSettings.Volume);
-                player.SetGain(_ttsSettings.VolumeGain);
+                var tts = TtsSettings;
+                player.SetVolume(tts.Volume);
+                player.SetGain(tts.VolumeGain);
 
                 VPetLLMUtils.Logger.Log($"TTS: 开始播放音频: {filePath}");
 
@@ -714,12 +709,12 @@ namespace VPetLLM.Utils.Audio
         /// <summary>
         /// 服务提供商名称
         /// </summary>
-        public string ProviderName => _ttsSettings?.Provider ?? "Unknown";
+        public string ProviderName => TtsSettings?.Provider ?? "Unknown";
 
         /// <summary>
         /// 服务是否启用
         /// </summary>
-        public bool IsEnabled => _ttsSettings?.IsEnabled ?? false;
+        public bool IsEnabled => TtsSettings?.IsEnabled ?? false;
 
         /// <summary>
         /// 更新TTS设置
@@ -728,11 +723,11 @@ namespace VPetLLM.Utils.Audio
         /// <param name="proxySettings">代理设置</param>
         public void UpdateSettings(Setting.TTSSetting settings, Setting.ProxySetting? proxySettings = null)
         {
-            var oldVolume = _ttsSettings?.Volume ?? 1.0;
-            var oldVolumeGain = _ttsSettings?.VolumeGain ?? 0.0;
+            var previous = TtsSettings;
+            var oldVolume = previous?.Volume ?? 1.0;
+            var oldVolumeGain = previous?.VolumeGain ?? 0.0;
 
-            _ttsSettings = settings;
-            _proxySettings = proxySettings;
+            _coreSettings = new Setting(settings, proxySettings);
 
             // 播放器选择变化：重建播放器（宿主播放器 ↔ mpv）。
             // 注意不能比较新旧设置对象——设置是就地修改的（同一引用），
@@ -770,8 +765,9 @@ namespace VPetLLM.Utils.Audio
                 try
                 {
                     // 直接设置音量和增益（由 mpv 处理）
-                    _mediaPlayer.SetVolume(_ttsSettings.Volume);
-                    _mediaPlayer.SetGain(_ttsSettings.VolumeGain);
+                    var tts = TtsSettings;
+                    _mediaPlayer.SetVolume(tts.Volume);
+                    _mediaPlayer.SetGain(tts.VolumeGain);
                 }
                 catch (Exception ex)
                 {
@@ -787,8 +783,9 @@ namespace VPetLLM.Utils.Audio
         /// <param name="volumeGain">音量增益 (dB)</param>
         public void UpdateVolumeSettings(double volume, double volumeGain)
         {
-            _ttsSettings.Volume = volume;
-            _ttsSettings.VolumeGain = volumeGain;
+            var tts = TtsSettings;
+            tts.Volume = volume;
+            tts.VolumeGain = volumeGain;
             UpdateCurrentPlayerVolume();
         }
 
@@ -827,7 +824,7 @@ namespace VPetLLM.Utils.Audio
                 return null;
             }
 
-            if (!_ttsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
             {
                 return null;
             }
@@ -893,7 +890,7 @@ namespace VPetLLM.Utils.Audio
         /// </summary>
         public void SetVolume(double volume)
         {
-            _ttsSettings.Volume = volume;
+            TtsSettings.Volume = volume;
             UpdateCurrentPlayerVolume();
         }
 
@@ -902,7 +899,7 @@ namespace VPetLLM.Utils.Audio
         /// </summary>
         public void SetSpeed(double speed)
         {
-            _ttsSettings.Speed = speed;
+            TtsSettings.Speed = speed;
         }
 
         /// <summary>

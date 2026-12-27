@@ -15,10 +15,14 @@ namespace VPetLLM.Handlers.Animation
     public class TransitionController
     {
         private readonly AnimationSynchronizer _synchronizer;
+        private readonly CancellationToken _cancellationToken;
 
-        public TransitionController(AnimationSynchronizer synchronizer)
+        public TransitionController(AnimationSynchronizer synchronizer) : this(synchronizer, CancellationToken.None) { }
+
+        internal TransitionController(AnimationSynchronizer synchronizer, CancellationToken cancellationToken)
         {
             _synchronizer = synchronizer ?? throw new ArgumentNullException(nameof(synchronizer));
+            _cancellationToken = cancellationToken;
         }
 
         /// <summary>
@@ -72,6 +76,7 @@ namespace VPetLLM.Handlers.Animation
             IMainWindow mainWindow,
             AnimationRequest request)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             if (mainWindow?.Main is null)
             {
                 Logger.Log("TransitionController: mainWindow is null");
@@ -92,7 +97,7 @@ namespace VPetLLM.Handlers.Animation
                 // 如果是循环动画，尝试继续
                 if (request.AnimatType == AnimatType.B_Loop)
                 {
-                    if (_synchronizer.TryContinueCurrentAnimation(mainWindow))
+                    if (_synchronizer.TryContinueCurrentAnimation(mainWindow, request, _cancellationToken))
                     {
                         Logger.Log("TransitionController: Successfully continued loop animation");
                         return true;
@@ -124,6 +129,11 @@ namespace VPetLLM.Handlers.Animation
                     {
                         try
                         {
+                            if (_cancellationToken.IsCancellationRequested || !_synchronizer.CanDispatch(mainWindow, request))
+                            {
+                                endCompletion.HandOff();
+                                return;
+                            }
                             mainWindow.Main.Display(transitionGraph, endCompletion.Complete);
                         }
                         catch (Exception ex)
@@ -137,7 +147,7 @@ namespace VPetLLM.Handlers.Animation
                     // 仍然武装着直到到期，动画高频时会一直堆积。WaitAsync 自己管定时器生命周期。
                     try
                     {
-                        await endCompletion.Task.WaitAsync(TimeSpan.FromMilliseconds(request.TimeoutMs));
+                        await endCompletion.Task.WaitAsync(TimeSpan.FromMilliseconds(request.TimeoutMs), _cancellationToken);
                     }
                     catch (TimeoutException)
                     {
@@ -148,11 +158,12 @@ namespace VPetLLM.Handlers.Animation
                 {
                     // 没有 C_End 动画，等待当前动画自然完成
                     Logger.Log("TransitionController: Waiting for current animation to complete naturally");
-                    await _synchronizer.WaitForAnimationCompleteAsync(request.TimeoutMs);
+                    await _synchronizer.WaitForAnimationCompleteAsync(request.TimeoutMs, _cancellationToken);
                 }
             }
 
             // 执行目标动画
+            _cancellationToken.ThrowIfCancellationRequested();
             return await ExecuteTargetAnimationAsync(mainWindow, request);
         }
 
@@ -172,7 +183,7 @@ namespace VPetLLM.Handlers.Animation
             using var completion = new AnimationCompletion(
                 reclaim: request.EndAction,
                 bookkeeping: () => _synchronizer.MarkAnimationCompleted(),
-                stillOwnsDisplay: () => _synchronizer.OwnsDisplay(generation),
+                stillOwnsDisplay: () => !_cancellationToken.IsCancellationRequested && _synchronizer.OwnsDisplay(generation),
                 describe: $"{request.Source}:{label}");
 
             try
@@ -181,6 +192,11 @@ namespace VPetLLM.Handlers.Animation
                 {
                     try
                     {
+                        if (_cancellationToken.IsCancellationRequested || !_synchronizer.CanDispatch(mainWindow, request))
+                        {
+                            completion.HandOff();
+                            return;
+                        }
                         if (request.TargetGraphType.HasValue)
                         {
                             mainWindow.Main.Display(request.TargetGraphType.Value, request.AnimatType, completion.Complete);
@@ -207,14 +223,14 @@ namespace VPetLLM.Handlers.Animation
                 });
 
                 // 超时用 WaitAsync：不像 Task.WhenAny(t, Task.Delay(..)) 那样留下武装着的定时器。
-                return await completion.Task.WaitAsync(TimeSpan.FromMilliseconds(request.TimeoutMs));
+                return await completion.Task.WaitAsync(TimeSpan.FromMilliseconds(request.TimeoutMs), _cancellationToken);
             }
             catch (TimeoutException)
             {
                 Logger.Log($"TransitionController: Animation timed out after {request.TimeoutMs}ms - {label}");
                 return false;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!_cancellationToken.IsCancellationRequested)
             {
                 Logger.Log($"TransitionController: Exception during animation execution: {ex.Message}");
                 return false;
@@ -326,6 +342,12 @@ namespace VPetLLM.Handlers.Animation
                     {
                         try
                         {
+                            if (_cancellationToken.IsCancellationRequested || !_synchronizer.CanDispatch(mainWindow, request) ||
+                                global::VPetLLM.Utils.UI.AnimationStateChecker.IsTraveling(mainWindow))
+                            {
+                                tcs.TrySetResult(false);
+                                return;
+                            }
                             var targetStateName = request.TargetState.ToString();
                             Logger.Log($"TransitionController: Executing state change to {targetStateName}");
 

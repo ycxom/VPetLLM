@@ -30,6 +30,14 @@ namespace VPetLLM.Utils.Network
         private static readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
         private static readonly object _rotateLock = new();
 
+        // 聊天请求已经知道生效的代理。命中时只创建独立的 HttpClient，保留各自的超时和认证头。
+        public static HttpClient CreateForProxy(IWebProxy? proxy, TimeSpan timeout)
+        {
+            var key = BuildKey(proxy is not null, proxy);
+            var handler = FindCurrent(key) ?? Register(key, new HttpClientHandler { UseProxy = proxy is not null, Proxy = proxy });
+            return new HttpClient(handler, disposeHandler: false) { Timeout = timeout };
+        }
+
         /// <summary>
         /// 用共享 handler 创建一个 HttpClient。
         /// </summary>
@@ -51,30 +59,32 @@ namespace VPetLLM.Utils.Network
         /// </summary>
         public static HttpClientHandler GetHandler(Func<HttpClientHandler> handlerFactory)
         {
-            // 先按工厂的产物算出 key。未发起请求的 handler 不持有连接，
-            // 这里造出来又丢掉的代价可以忽略，换来的是不必在池里重复一遍代理判断逻辑。
+            // 带自定义配置钩子的提供商需要先执行工厂才能知道实际代理。
             var candidate = handlerFactory();
-            var key = BuildKey(candidate);
-            var now = DateTime.UtcNow;
+            var key = BuildKey(candidate.UseProxy, candidate.Proxy);
+            var current = FindCurrent(key);
+            if (current is null) return Register(key, candidate);
+            candidate.Dispose();
+            return current;
+        }
 
-            if (_entries.TryGetValue(key, out var existing) && now - existing.CreatedUtc < HandlerLifetime)
-            {
-                // 没发过请求、不持有连接，可以放心释放
-                candidate.Dispose();
-                return existing.Handler;
-            }
+        private static HttpClientHandler? FindCurrent(string key) =>
+            _entries.TryGetValue(key, out var entry) && DateTime.UtcNow - entry.CreatedUtc < HandlerLifetime
+                ? entry.Handler : null;
 
+        private static HttpClientHandler Register(string key, HttpClientHandler candidate)
+        {
             lock (_rotateLock)
             {
                 // 双重检查：可能已被其它线程轮换过。
-                if (_entries.TryGetValue(key, out var current) && now - current.CreatedUtc < HandlerLifetime)
+                if (FindCurrent(key) is { } current)
                 {
                     candidate.Dispose();
-                    return current.Handler;
+                    return current;
                 }
 
                 // 过期的那个直接换掉，不 Dispose：可能还有长期持有它的客户端（见类注释）
-                _entries[key] = new Entry { Handler = candidate, CreatedUtc = now };
+                _entries[key] = new Entry { Handler = candidate, CreatedUtc = DateTime.UtcNow };
             }
 
             return candidate;
@@ -94,24 +104,24 @@ namespace VPetLLM.Utils.Network
         /// <summary>
         /// 把 key 建立在"实际生效的代理"上，配置等价的 handler 就能共用一套连接池。
         /// </summary>
-        private static string BuildKey(HttpClientHandler handler)
+        private static string BuildKey(bool useProxy, IWebProxy? proxy)
         {
             // 注意：UseProxy=true 且 Proxy=null 表示"跟随系统代理"，
             // 与 UseProxy=false 的直连是两种不同行为，绝不能共用同一个 handler。
-            if (!handler.UseProxy)
+            if (!useProxy)
             {
-				return "noproxy";
+                return "noproxy";
             }
 
-            if (handler.Proxy is null)
+            if (proxy is null)
             {
-				return "sysproxy:default";
+                return "sysproxy:default";
             }
 
             // WebProxy 能读出地址；其它代理实现读不到，按类型归为一类，靠 HandlerLifetime 轮换跟进变化。
-			return handler.Proxy is WebProxy web && web.Address is not null
+            return proxy is WebProxy web && web.Address is not null
                 ? "proxy:" + web.Address.AbsoluteUri
-				: "sysproxy:" + handler.Proxy.GetType().FullName;
+                : "sysproxy:" + proxy.GetType().FullName;
         }
     }
 }

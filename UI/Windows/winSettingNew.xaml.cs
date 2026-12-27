@@ -158,6 +158,7 @@ namespace VPetLLM.UI.Windows
         // 永久留在内存里。必须存成字段才能取消订阅——匿名 lambda 是摘不掉的。
         private global::System.ComponentModel.PropertyChangedEventHandler? _localizationChangedHandler;
         private global::System.Collections.Specialized.NotifyCollectionChangedEventHandler? _logsChangedHandler;
+        private bool _logCountPending;
         // Gemini 列表刷新去抖计时器（避免每次键入都刷新列表导致重绘卡顿）
         private bool _hasUnsavedChanges = false;
         private bool _aboutTabLoaded = false;
@@ -1969,13 +1970,16 @@ namespace VPetLLM.UI.Windows
                 UpdateLogCount();
             }, DispatcherPriority.Background);
 
-            if (_logsChangedHandler is null)
+            if (_logsChangedHandler is null && ReferenceEquals(_plugin.SettingWindow, this))
             {
                 _logsChangedHandler = (s, args) =>
                 {
+                    if (_logCountPending) return;
+                    _logCountPending = true;
                     Dispatcher.InvokeAsync(new Action(() =>
                     {
-                        UpdateLogCount();
+                        _logCountPending = false;
+                        if (_logsChangedHandler is not null) UpdateLogCount();
                     }), DispatcherPriority.Background);
                 };
                 Logger.Logs.CollectionChanged += _logsChangedHandler;
@@ -2743,6 +2747,7 @@ namespace VPetLLM.UI.Windows
             _ttsService = null;
 
             _plugin.SettingWindow = null;
+            _plugin.FloatingSidebarManager?.OnSettingsWindowClosed();
         }
 
         #region 自动保存逻辑

@@ -110,7 +110,7 @@ namespace VPetLLM.Core.Data.Database
                     Directory.CreateDirectory(directory);
                 }
 
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 var createTableCommand = connection.CreateCommand();
                 createTableCommand.CommandText = @"
@@ -169,7 +169,7 @@ namespace VPetLLM.Core.Data.Database
                     imageId = EnsureImageSaved(message);
                 }
 
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 var command = connection.CreateCommand();
                 command.CommandText = @"
@@ -205,7 +205,7 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 var command = connection.CreateCommand();
                 command.CommandText = @"
@@ -224,6 +224,29 @@ namespace VPetLLM.Core.Data.Database
             }
         }
 
+        // 一条多行 INSERT 自带原子提交，省去单独的 BEGIN/COMMIT 和第二次执行。
+        // 仅供无图、无工具轨迹的问答使用，其他消息仍走通用路径。
+        internal void AddTextTurn(string provider, Message user, Message assistant)
+        {
+            using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO chat_history (provider, role, content, unix_time, status_info) VALUES
+                    (@provider, @userRole, @prompt, @time, @status),
+                    (@provider, @assistantRole, @reply, @replyTime, @replyStatus)
+                """;
+            command.Parameters.AddWithValue("@provider", provider);
+            command.Parameters.AddWithValue("@userRole", user.Role ?? "user");
+            command.Parameters.AddWithValue("@prompt", user.Content ?? "");
+            command.Parameters.AddWithValue("@time", (object?)user.UnixTime ?? DBNull.Value);
+            command.Parameters.AddWithValue("@status", user.StatusInfo ?? (object)DBNull.Value);
+            command.Parameters.AddWithValue("@assistantRole", assistant.Role ?? "assistant");
+            command.Parameters.AddWithValue("@reply", assistant.Content ?? "");
+            command.Parameters.AddWithValue("@replyTime", (object?)assistant.UnixTime ?? DBNull.Value);
+            command.Parameters.AddWithValue("@replyStatus", assistant.StatusInfo ?? (object)DBNull.Value);
+            command.ExecuteNonQuery();
+        }
+
         /// <summary>
         /// 批量添加消息
         /// </summary>
@@ -231,16 +254,23 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 using var transaction = connection.BeginTransaction();
 
-                var command = connection.CreateCommand();
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
                 command.CommandText = @"
                     INSERT INTO chat_history (provider, role, content, unix_time, status_info, image_id)
                     VALUES (@provider, @role, @content, @unix_time, @status_info, @image_id)
                 ";
 
+                command.Parameters.AddWithValue("@provider", provider);
+                var role = command.Parameters.Add("@role", SqliteType.Text);
+                var content = command.Parameters.Add("@content", SqliteType.Text);
+                var time = command.Parameters.Add("@unix_time", SqliteType.Integer);
+                var status = command.Parameters.Add("@status_info", SqliteType.Text);
+                var image = command.Parameters.Add("@image_id", SqliteType.Text);
                 foreach (var message in messages)
                 {
                     // 如果消息包含图像，先保存图像文件
@@ -250,13 +280,11 @@ namespace VPetLLM.Core.Data.Database
                         imageId = EnsureImageSaved(message);
                     }
 
-                    command.Parameters.Clear();
-                    command.Parameters.AddWithValue("@provider", provider);
-                    command.Parameters.AddWithValue("@role", message.Role ?? "user");
-                    command.Parameters.AddWithValue("@content", message.Content ?? "");
-                    command.Parameters.AddWithValue("@unix_time", message.UnixTime.HasValue ? (object)message.UnixTime.Value : DBNull.Value);
-                    command.Parameters.AddWithValue("@status_info", message.StatusInfo ?? (object)DBNull.Value);
-                    command.Parameters.AddWithValue("@image_id", imageId ?? (object)DBNull.Value);
+                    role.Value = message.Role ?? "user";
+                    content.Value = message.Content ?? "";
+                    time.Value = (object?)message.UnixTime ?? DBNull.Value;
+                    status.Value = message.StatusInfo ?? (object)DBNull.Value;
+                    image.Value = imageId ?? (object)DBNull.Value;
 
                     command.ExecuteNonQuery();
                 }
@@ -279,7 +307,7 @@ namespace VPetLLM.Core.Data.Database
 
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 var command = connection.CreateCommand();
                 command.CommandText = @"
@@ -327,7 +355,7 @@ namespace VPetLLM.Core.Data.Database
 
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 var command = connection.CreateCommand();
                 command.CommandText = @"
@@ -372,7 +400,7 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
                 using var command = connection.CreateCommand();
                 command.CommandText = separateByProvider
                     ? "SELECT COUNT(*) FROM chat_history WHERE provider = @provider AND LOWER(role) <> 'system'"
@@ -403,7 +431,7 @@ namespace VPetLLM.Core.Data.Database
 
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
                 using var command = connection.CreateCommand();
                 command.CommandText = separateByProvider
                     ? @"SELECT role, content, unix_time, status_info, image_id
@@ -450,7 +478,7 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
                 using var command = connection.CreateCommand();
                 command.CommandText = separateByProvider
                     ? @"SELECT role, content, unix_time, status_info, image_id FROM chat_history
@@ -490,7 +518,7 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 // 先获取要删除的图像ID列表
                 var getImagesCommand = connection.CreateCommand();
@@ -539,7 +567,7 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 // 先获取所有图像ID
                 var getImagesCommand = connection.CreateCommand();
@@ -586,7 +614,7 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 // 先获取旧的图像ID列表
                 var getOldImagesCommand = connection.CreateCommand();
@@ -678,7 +706,7 @@ namespace VPetLLM.Core.Data.Database
         {
             try
             {
-                using var connection = SQLiteHelper.OpenConnection(_dbPath);
+                using var connection = SQLiteHelper.OpenConnectionFromString(_connectionString);
 
                 var command = connection.CreateCommand();
                 command.CommandText = "SELECT COUNT(*) FROM chat_history WHERE provider = @provider";

@@ -340,7 +340,7 @@ namespace VPetLLM.Core.Providers.Chat
 
             // 构建历史消息（不包含图像）
             // 提示词要说"本节点是否开启工具"，判断必须跟着这一轮的节点走
-            CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, currentNode.EnableToolCall);
+            var toolSession = PrepareToolSession(currentNode.EnableToolCall);
             List<Message> history = await GetCoreHistoryAsync(userQuery: prompt);
 
             // 构建请求消息列表
@@ -405,21 +405,9 @@ namespace VPetLLM.Core.Providers.Chat
             }
 
             // 多模态请求同样可以带工具：模型看完图之后往往正需要调插件（查天气、开应用、搜网页）。
-            var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(Settings, currentNode.EnableToolCall);
-            var toolPayload = JObject.FromObject(data);
-            Utils.Common.ReasoningEffortHelper.Apply(toolPayload, currentNode.ThinkingEffort,
+            var body = new ChatRequest(data, currentNode.ThinkingEffort,
                 useResponses ? Utils.Common.ReasoningApiStyle.OpenAIResponses : Utils.Common.ReasoningApiStyle.OpenAIChat);
-            if (toolSession is not null)
-            {
-                if (useResponses)
-                    toolSession.AttachOpenAiResponsesTools(toolPayload);
-                else
-                    toolSession.AttachOpenAiTools(toolPayload);
-                // 工具循环强制非流式，见 NativeToolLoop 的说明
-                toolPayload["stream"] = false;
-            }
-
-            var content = new StringContent(toolPayload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
+            using var content = toolSession is null ? body.ToContent() : null;
             global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
             string message;
 
@@ -436,9 +424,9 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         Func<JObject, Task<JObject?>> roundSend = async body =>
                         {
-                            var roundContent = new StringContent(
+                            using var roundContent = new StringContent(
                                 body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                            var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
+                            using var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
                             if (!roundResponse.IsSuccessStatusCode)
                             {
                                 var errorMessage = await HandleHttpError(roundResponse, Settings, "OpenAI");
@@ -448,6 +436,7 @@ namespace VPetLLM.Core.Providers.Chat
                             return JObject.Parse(await roundResponse.Content.ReadAsStringAsync());
                         };
 
+                        var toolPayload = body.WithTools(toolSession);
                         var loop = useResponses
                             ? await global::VPetLLM.Core.Tools.NativeToolLoop.RunOpenAiResponsesAsync(
                                 toolPayload, toolSession, roundSend)
@@ -462,11 +451,11 @@ namespace VPetLLM.Core.Providers.Chat
                     }
                     else if (useStreaming)
                     {
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
+                        using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
                         {
                             Content = content
                         };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -475,58 +464,25 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             ResponseHandler?.Invoke(cmd);
                             return Task.CompletedTask;
                         }, VPetLLM.Instance);
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler,
+                            useResponses ? ChatStreamFormat.Responses : ChatStreamFormat.Completions);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
+                        if (result.Error is not null && message.Length == 0)
                         {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                if (jsonData == "[DONE]")
-                                    break;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    string? delta = null;
-                                    if (useResponses)
-                                    {
-                                        // Responses API: event type "response.output_text.delta", delta in "delta" field
-                                        if (chunk["type"]?.ToString() == "response.output_text.delta")
-                                        {
-                                            delta = chunk["delta"]?.ToString();
-                                        }
-                                    }
-                                    else
-                                    {
-                                        // Chat Completions API: delta in choices[0].delta.content
-                                        delta = chunk["choices"]?[0]?["delta"]?["content"]?.ToString();
-                                    }
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        streamProcessor.AddChunk(delta);
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-                                }
-                                catch { }
-                            }
+                            ReportFailure($"OpenAI Responses 错误: {result.Error}");
+                            return "";
                         }
-                        message = fullMessage.ToString();
                     }
                     else
                     {
-                        var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
+                        using var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -573,12 +529,8 @@ namespace VPetLLM.Core.Providers.Chat
                 {
                     // 保存图像数据到消息对象（用于上下文编辑器显示）
                     userMessage.ImageData = imageData;
-                    await HistoryManager.AddMessage(userMessage);
                 }
-                await PersistToolCallTraceAsync(toolLoop);
-                await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                SaveHistory();
-                TriggerOverflowCheckAfterSuccess();
+                await PersistTurnAsync(userMessage, message, toolLoop);
             }
 
             return "";
@@ -634,7 +586,7 @@ namespace VPetLLM.Core.Providers.Chat
 
             // 构建请求数据，根据启用开关决定是否包含高级参数
             // 提示词要说"本节点是否开启工具"，判断必须跟着这一轮的节点走
-            CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, currentNode.EnableToolCall);
+            var toolSession = PrepareToolSession(currentNode.EnableToolCall);
             List<Message> history = await GetCoreHistoryAsync(userQuery: isRetry ? null : prompt);
             // 如果有临时用户消息，添加到历史末尾用于API请求
             if (tempUserMessage is not null)
@@ -653,7 +605,7 @@ namespace VPetLLM.Core.Providers.Chat
                     data = new
                     {
                         model = currentNode.Model,
-                        input = history.Select(m => new { role = m.Role, content = m.DisplayContent }),
+                        input = new TextMessages(history),
                         temperature = currentNode.Temperature,
                         max_output_tokens = currentNode.MaxTokens,
                         stream = currentNode.EnableStreaming
@@ -664,7 +616,7 @@ namespace VPetLLM.Core.Providers.Chat
                     data = new
                     {
                         model = currentNode.Model,
-                        messages = history.Select(m => new { role = m.Role, content = m.DisplayContent }),
+                        messages = new TextMessages(history),
                         temperature = currentNode.Temperature,
                         max_tokens = currentNode.MaxTokens,
                         stream = currentNode.EnableStreaming
@@ -678,7 +630,7 @@ namespace VPetLLM.Core.Providers.Chat
                     data = new
                     {
                         model = currentNode.Model,
-                        input = history.Select(m => new { role = m.Role, content = m.DisplayContent }),
+                        input = new TextMessages(history),
                         stream = currentNode.EnableStreaming
                     };
                 }
@@ -687,29 +639,17 @@ namespace VPetLLM.Core.Providers.Chat
                     data = new
                     {
                         model = currentNode.Model,
-                        messages = history.Select(m => new { role = m.Role, content = m.DisplayContent }),
+                        messages = new TextMessages(history),
                         stream = currentNode.EnableStreaming
                     };
                 }
             }
             // 原生工具调用。Responses API 和 chat completions 的工具协议完全不同
             // （声明扁平、调用散在 output[] 里、靠 call_id 配对），所以分两条路挂。
-            var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(Settings, currentNode.EnableToolCall);
 
-            var payload = JObject.FromObject(data);
-            Utils.Common.ReasoningEffortHelper.Apply(payload, currentNode.ThinkingEffort,
+            var body = new ChatRequest(data, currentNode.ThinkingEffort,
                 useResponses ? Utils.Common.ReasoningApiStyle.OpenAIResponses : Utils.Common.ReasoningApiStyle.OpenAIChat);
-            if (toolSession is not null)
-            {
-                if (useResponses)
-                    toolSession.AttachOpenAiResponsesTools(payload);
-                else
-                    toolSession.AttachOpenAiTools(payload);
-                // 工具循环强制非流式，见 NativeToolLoop 的说明
-                payload["stream"] = false;
-            }
-
-            var content = new StringContent(payload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
+            using var content = toolSession is null ? body.ToContent() : null;
             global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
 
             string message;
@@ -726,9 +666,9 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         Func<JObject, Task<JObject?>> roundSend = async body =>
                         {
-                            var roundContent = new StringContent(
+                            using var roundContent = new StringContent(
                                 body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                            var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
+                            using var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
                             if (!roundResponse.IsSuccessStatusCode)
                             {
                                 var errorMessage = await HandleHttpError(roundResponse, Settings, "OpenAI");
@@ -738,6 +678,7 @@ namespace VPetLLM.Core.Providers.Chat
                             return JObject.Parse(await roundResponse.Content.ReadAsStringAsync());
                         };
 
+                        var payload = body.WithTools(toolSession);
                         var loop = useResponses
                             ? await global::VPetLLM.Core.Tools.NativeToolLoop.RunOpenAiResponsesAsync(
                                 payload, toolSession, roundSend)
@@ -757,11 +698,11 @@ namespace VPetLLM.Core.Providers.Chat
                     else if (currentNode.EnableStreaming)
                     {
                         // 流式传输模式
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
+                        using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
                         {
                             Content = content
                         };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -772,7 +713,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             // 当检测到完整命令时，立即处理（流式模式下逐个命令处理）
@@ -785,66 +725,16 @@ namespace VPetLLM.Core.Providers.Chat
                         int batchWindow = Settings?.StreamingBatchWindowMs ?? 100;
                         streamProcessor.SetBatchingConfig(useBatch, batchWindow);
 
-                        string? streamError = null;
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                if (jsonData == "[DONE]")
-                                    break;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    string? delta = null;
-                                    if (useResponses)
-                                    {
-                                        // Responses API: event type "response.output_text.delta"
-                                        if (chunk["type"]?.ToString() == "response.output_text.delta")
-                                        {
-                                            delta = chunk["delta"]?.ToString();
-                                        }
-                                        streamError ??= ReadResponsesStreamError(chunk);
-                                    }
-                                    else
-                                    {
-                                        // Chat Completions API: delta in choices[0].delta.content
-                                        delta = chunk["choices"]?[0]?["delta"]?["content"]?.ToString();
-                                    }
-
-                                    // usage 只出现在最后一块（Responses 在 response.completed 里），取到就记
-                                    var usage = ReadTotalTokens(chunk);
-                                    if (usage > 0) LastTokenUsage = usage;
-
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        // 将新片段传递给流式处理器，检测完整命令
-                                        streamProcessor.AddChunk(delta);
-                                        // 通知流式文本更新（用于显示）
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-                                }
-                                catch
-                                {
-                                    // 忽略解析错误，继续处理下一行
-                                }
-                            }
-                        }
-                        message = fullMessage.ToString();
-
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler,
+                            useResponses ? ChatStreamFormat.Responses : ChatStreamFormat.Completions);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
 
                         // Responses 的流以 200 开头，出错是通过事件告知的；一个字都没收到时按失败处理，
                         // 否则会被当成"模型回了空话"，路由也就不会去试下一个渠道
-                        if (streamError is not null && fullMessage.Length == 0)
+                        if (result.Error is not null && message.Length == 0)
                         {
-                            ReportFailure($"OpenAI Responses 错误: {streamError}");
+                            ReportFailure($"OpenAI Responses 错误: {result.Error}");
                             return "";
                         }
 
@@ -853,7 +743,7 @@ namespace VPetLLM.Core.Providers.Chat
                     else
                     {
                         // 非流式传输模式
-                        var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
+                        using var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -913,21 +803,7 @@ namespace VPetLLM.Core.Providers.Chat
                 return "";
             }
 
-            // API调用成功后，才将用户消息和助手回复保存到历史记录
-            if (KeepContextEnabled)
-            {
-                // 先保存用户消息
-                if (tempUserMessage is not null)
-                {
-                    await HistoryManager.AddMessage(tempUserMessage);
-                }
-                // 再保存助手回复
-                await PersistToolCallTraceAsync(toolLoop);
-                await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                // 保存历史记录
-                SaveHistory();
-                TriggerOverflowCheckAfterSuccess();
-            }
+            await PersistTurnAsync(tempUserMessage, message, toolLoop);
 
             return "";
         }
@@ -1015,7 +891,7 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         client.DefaultRequestHeaders.Add("Authorization", $"Bearer {apiKey}");
                     }
-                    var response = await client.PostAsync(apiUrl, content);
+                    using var response = await client.PostAsync(apiUrl, content);
 
                     if (!response.IsSuccessStatusCode)
                     {

@@ -151,8 +151,11 @@ namespace VPetLLM.Utils.Data
         }
 
         public static SqliteConnection OpenConnection(string dbPath)
+            => OpenConnectionFromString(BuildConnectionString(dbPath));
+
+        internal static SqliteConnection OpenConnectionFromString(string connectionString)
         {
-            var connection = new SqliteConnection(BuildConnectionString(dbPath));
+            var connection = new SqliteConnection(connectionString);
             try
             {
                 connection.Open();

@@ -1,11 +1,26 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(UseAvaloniaHost)' != 'true'">net10.0-windows</TargetFramework>
+    <TargetFramework Condition="'$(UseAvaloniaHost)' == 'true'">net10.0</TargetFramework>
+    <OutputPath Condition="'$(UseUnifiedWpfHost)' == 'true'">bin/UnifiedWpf/$(Configuration)/</OutputPath>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\VPetLLM.csproj" AdditionalProperties="SkipPluginCopy=true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseUnifiedWpfHost)' == 'true'">
+    <PackageReference Include="VPet-Simulator.Unified" Version="[1.0.1]" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseAvaloniaHost)' == 'true'">
+    <!-- The MOD omits the Avalonia runtime because the host provides it. Standalone tests need it. -->
+    <PackageReference Include="Avalonia" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.1" />
+    <HostAssembly Include="VPet-Simulator.MutiPlatform;VPet-Simulator.Unified;VPet_Simulator.Core.Base;VPet_Simulator.Core.MutiPlatform;LinePutScript;LinePutScript.Localization;Tmds.DBus.Protocol" />
+    <Reference Include="@(HostAssembly)">
+      <HintPath>$(AvaloniaHostOutputPath)/%(Identity).dll</HintPath>
+    </Reference>
+    <Compile Remove="LogChecks.cs" />
   </ItemGroup>
 </Project>

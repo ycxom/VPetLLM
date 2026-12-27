@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System.Collections.Generic;
 using System.Net.Http;
@@ -138,7 +138,7 @@ namespace VPetLLM.Core.Providers.Chat
                 // 提示词要说"本节点是否开启工具"，判断必须跟着这一轮的节点走
                 ContextLimitKey = Utils.Common.ContextLimitGuard.MakeKey(
                     "LMStudio", Node.Url, Node.Model);
-                CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, Node.EnableToolCall);
+                var toolSession = PrepareToolSession(Node.EnableToolCall);
                 List<Message> history = await GetCoreHistoryAsync(userQuery: isRetry ? null : prompt);
                 if (tempUserMessage is not null)
                 {
@@ -146,7 +146,7 @@ namespace VPetLLM.Core.Providers.Chat
                 }
                 history = InjectRecordsIntoHistory(history);
 
-                var messages = history.Select(m => new { role = m.Role, content = m.DisplayContent }).ToList();
+                var messages = new TextMessages(history);
 
                 var useStreaming = UseStreaming(Node.EnableStreaming);
 
@@ -172,19 +172,10 @@ namespace VPetLLM.Core.Providers.Chat
                     };
                 }
 
-                var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(
-                    Settings, Node.EnableToolCall);
 
-                var payload = JObject.FromObject(data);
-                Utils.Common.ReasoningEffortHelper.Apply(payload, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.OpenAIChat);
-                if (toolSession is not null)
-                {
-                    toolSession.AttachOpenAiTools(payload);
-                    payload["stream"] = false;
-                }
-
-                var content = new StringContent(payload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-            global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
+                var body = new ChatRequest(data, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.OpenAIChat);
+                using var content = toolSession is null ? body.ToContent() : null;
+                global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
                 string message;
 
                 using (var client = GetClient())
@@ -195,12 +186,12 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunOpenAiAsync(
-                            payload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
+                                using var roundContent = new StringContent(
                                     body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
+                                using var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpError(roundResponse, Settings, "LM Studio");
@@ -223,11 +214,11 @@ namespace VPetLLM.Core.Providers.Chat
                     else if (useStreaming)
                     {
                         SystemLogger.Log("LM Studio: 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
+                        using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
                         {
                             Content = content
                         };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -238,7 +229,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             SystemLogger.Log($"LM Studio流式: 检测到完整命令: {cmd}");
@@ -246,40 +236,15 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         }, VPetLLM.Instance);
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                if (jsonData == "[DONE]")
-                                    break;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    var delta = chunk["choices"]?[0]?["delta"]?["content"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        streamProcessor.AddChunk(delta);
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                         SystemLogger.Log($"LM Studio流式: 流式传输完成，总消息长度: {message.Length}");
                     }
                     else
                     {
                         SystemLogger.Log("LM Studio: 使用非流式传输模式");
-                        var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
+                        using var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -298,17 +263,7 @@ namespace VPetLLM.Core.Providers.Chat
                     }
                 }
 
-                if (KeepContextEnabled)
-                {
-                    if (tempUserMessage is not null)
-                    {
-                        await HistoryManager.AddMessage(tempUserMessage);
-                    }
-                    await PersistToolCallTraceAsync(toolLoop);
-                    await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                    SaveHistory();
-                    TriggerOverflowCheckAfterSuccess();
-                }
+                await PersistTurnAsync(tempUserMessage, message, toolLoop);
 
                 return "";
             }
@@ -379,7 +334,7 @@ namespace VPetLLM.Core.Providers.Chat
                 // 提示词要说"本节点是否开启工具"，判断必须跟着这一轮的节点走
                 ContextLimitKey = Utils.Common.ContextLimitGuard.MakeKey(
                     "LMStudio", Node.Url, Node.Model);
-                CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, Node.EnableToolCall);
+                var toolSession = PrepareToolSession(Node.EnableToolCall);
                 List<Message> history = await GetCoreHistoryAsync(userQuery: prompt);
                 var requestMessages = new List<object>();
                 foreach (var msg in history)
@@ -417,20 +372,10 @@ namespace VPetLLM.Core.Providers.Chat
                 }
 
                 // 多模态同样挂工具
-                var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(
-                    Settings, Node.EnableToolCall);
 
-                var toolPayload = JObject.FromObject(data);
-                Utils.Common.ReasoningEffortHelper.Apply(toolPayload, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.OpenAIChat);
-                if (toolSession is not null)
-                {
-                    toolSession.AttachOpenAiTools(toolPayload);
-                    // 工具循环强制非流式，见 NativeToolLoop 的说明
-                    toolPayload["stream"] = false;
-                }
-
-                var content = new StringContent(toolPayload.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-            global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
+                var body = new ChatRequest(data, GetThinkingEffort(), Utils.Common.ReasoningApiStyle.OpenAIChat);
+                using var content = toolSession is null ? body.ToContent() : null;
+                global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
                 string message;
 
                 using (var client = GetClient())
@@ -441,12 +386,12 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunOpenAiAsync(
-                            toolPayload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
-                                var roundContent = new StringContent(
+                                using var roundContent = new StringContent(
                                     body.ToString(Newtonsoft.Json.Formatting.None), Encoding.UTF8, "application/json");
-                                var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
+                                using var roundResponse = await client.PostAsync(apiUrl, roundContent, InterruptManager.Token);
                                 if (!roundResponse.IsSuccessStatusCode)
                                 {
                                     var errorMessage = await HandleHttpError(roundResponse, Settings, "LM Studio");
@@ -465,11 +410,11 @@ namespace VPetLLM.Core.Providers.Chat
                     else if (Node.EnableStreaming)
                     {
                         SystemLogger.Log("LM Studio ChatWithImage: 使用流式传输模式");
-                        var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
+                        using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl)
                         {
                             Content = content
                         };
-                        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -478,7 +423,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             SystemLogger.Log($"LM Studio流式: 检测到完整命令: {cmd}");
@@ -486,40 +430,15 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         }, VPetLLM.Instance);
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                if (jsonData == "[DONE]")
-                                    break;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    var delta = chunk["choices"]?[0]?["delta"]?["content"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        streamProcessor.AddChunk(delta);
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                         SystemLogger.Log($"LM Studio ChatWithImage 流式: 传输完成，长度: {message.Length}");
                     }
                     else
                     {
                         SystemLogger.Log("LM Studio ChatWithImage: 使用非流式传输模式");
-                        var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
+                        using var response = await client.PostAsync(apiUrl, content, InterruptManager.Token);
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -536,17 +455,7 @@ namespace VPetLLM.Core.Providers.Chat
                     }
                 }
 
-                if (KeepContextEnabled)
-                {
-                    if (tempUserMessage is not null)
-                    {
-                        await HistoryManager.AddMessage(tempUserMessage);
-                    }
-                    await PersistToolCallTraceAsync(toolLoop);
-                    await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                    SaveHistory();
-                    TriggerOverflowCheckAfterSuccess();
-                }
+                await PersistTurnAsync(tempUserMessage, message, toolLoop);
 
                 return "";
             }
@@ -611,7 +520,7 @@ namespace VPetLLM.Core.Providers.Chat
                 using (var client = GetClient())
                 {
                     var apiUrl = GetCurrentApiUrl();
-                    var response = await client.PostAsync(apiUrl, content);
+                    using var response = await client.PostAsync(apiUrl, content);
 
                     if (!response.IsSuccessStatusCode)
                     {

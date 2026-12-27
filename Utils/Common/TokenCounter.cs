@@ -56,16 +56,14 @@ namespace VPetLLM.Utils.Common
         {
             int totalTokens = 0;
             foreach (var message in messages)
-            {
-                var wire = message.DisplayContent;
-                if (!string.IsNullOrWhiteSpace(wire))
-                {
-                    totalTokens += EstimateTokenCount(wire);
-                    // 每条消息额外增加4个token（用于角色标识和格式化）
-                    totalTokens += 4;
-                }
-            }
+                totalTokens += EstimateMessageTokenCount(message);
             return totalTokens;
+        }
+
+        internal static int EstimateMessageTokenCount(Message message)
+        {
+            int tokens = message.EstimateDisplayTokens();
+            return tokens == 0 ? 0 : tokens + 4;
         }
     }
 }

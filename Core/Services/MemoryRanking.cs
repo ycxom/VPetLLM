@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace VPetLLM.Core.Services
 {
     /// <summary>
@@ -30,6 +32,7 @@ namespace VPetLLM.Core.Services
     internal interface ITokenSink
     {
         void Accept(ReadOnlySpan<char> token);
+        void AcceptCjk(ReadOnlySpan<char> token, int code);
     }
 
     /// <summary>
@@ -76,15 +79,23 @@ namespace VPetLLM.Core.Services
                 // 孤立单字（被标点隔开）本身就是一个词
                 if (run.Length == 1)
                 {
-                    Emit(run, ref sink);
+                    if (!CjkStops.Contains(run[0])) sink.AcceptCjk(run, run[0]);
                     return;
                 }
 
                 for (int i = 0; i + 1 < run.Length; i++)
-                    Emit(run.Slice(i, 2), ref sink);
+                {
+                    int code = (run[i] << 16) | run[i + 1];
+                    if (!CjkStops.Contains(code)) sink.AcceptCjk(run.Slice(i, 2), code);
+                }
             }
             else if (kind == Run.Latin && run.Length >= 2)
             {
+                if (global::System.Text.Ascii.IsValid(run) && !run.ContainsAnyInRange('A', 'Z'))
+                {
+                    Emit(run, ref sink);
+                    return;
+                }
                 Span<char> lower = run.Length <= StackTokenLength ? stackalloc char[StackTokenLength] : new char[run.Length];
                 lower = lower[..run.Length];
                 for (int i = 0; i < run.Length; i++)
@@ -102,11 +113,20 @@ namespace VPetLLM.Core.Services
 
         private static bool IsCjk(char c) => c >= '一' && c <= '鿿';
 
+        // 中文词恰有一或两个 UTF-16 码元，直接拼成一个整数，保留完整信息且不需要忽略大小写比较。
+        internal static int CjkCode(string term) => term.Length switch
+        {
+            1 when IsCjk(term[0]) => term[0],
+            2 when IsCjk(term[0]) && IsCjk(term[1]) => (term[0] << 16) | term[1],
+            _ => 0
+        };
+
         private readonly struct ListSink(List<string> terms) : ITokenSink
         {
             public List<string> Terms => terms;
 
             public void Accept(ReadOnlySpan<char> token) => terms.Add(token.ToString());
+            public void AcceptCjk(ReadOnlySpan<char> token, int code) => Accept(token);
         }
 
         private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
@@ -133,6 +153,10 @@ namespace VPetLLM.Core.Services
             "因为", "所以", "但是", "然后", "还有", "或者", "如果", "就是", "这样",
             "那样", "一个", "一下", "一些", "现在", "已经", "曾经", "以及", "而且",
         };
+
+        private static readonly HashSet<int> CjkStops = StopWords.Select(CjkCode).Where(code => code != 0).ToHashSet();
+        internal static bool IsIndexedBigram(string term) =>
+            term.Length == 2 && CjkCode(term) is var code && code != 0 && !CjkStops.Contains(code);
 
         private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> StopWordLookup =
             StopWords.GetAlternateLookup<ReadOnlySpan<char>>();
@@ -163,6 +187,10 @@ namespace VPetLLM.Core.Services
         /// <param name="docs">每篇文档的原文。</param>
         /// <param name="queryTerms">去重后的查询词。</param>
         public static double[] Score(IReadOnlyList<string> docs, IReadOnlyList<string> queryTerms)
+            => ScoreWithBigramCoverage(docs, queryTerms, null);
+
+        internal static double[] ScoreWithBigramCoverage(IReadOnlyList<string> docs, IReadOnlyList<string> queryTerms,
+            int[]? coverage)
         {
             var n = docs.Count;
             var scores = new double[n];
@@ -170,38 +198,57 @@ namespace VPetLLM.Core.Services
                 return scores;
 
             var slots = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var cjk = new Dictionary<int, int>();
             var slotOfTerm = new int[queryTerms.Count];
             for (int q = 0; q < queryTerms.Count; q++)
             {
                 if (!slots.TryGetValue(queryTerms[q], out var slot))
+                {
                     slots[queryTerms[q]] = slot = slots.Count;
+                    int code = MemoryTokenizer.CjkCode(queryTerms[q]);
+                    if (code != 0) cjk.Add(code, slot);
+                }
                 slotOfTerm[q] = slot;
             }
 
             // 只记查询词的词频（文档数 × 查询词数的扁平表），其余的词只计入文档长度
             var slotCount = slots.Count;
-            var lookup = slots.GetAlternateLookup<ReadOnlySpan<char>>();
-            var termFreqs = new int[n * slotCount];
-            var lengths = new int[n];
-
-            CorpusParallel.For(n, i =>
+            var size = checked(n * (slotCount + 1));
+            var buffer = ArrayPool<int>.Shared.Rent(size);
+            try
             {
-                var sink = new TermCounter(lookup, termFreqs, i * slotCount);
-                MemoryTokenizer.Scan(docs[i], ref sink);
-                lengths[i] = sink.Length;
-            });
+                // 头部是每篇的长度，其余是词频。长度会被逐个覆盖，只需清空词频区。
+                Array.Clear(buffer, n, size - n);
+                var lookup = slots.GetAlternateLookup<ReadOnlySpan<char>>();
+                bool hasLatin = slots.Count != cjk.Count;
+                CorpusParallel.For(n, i =>
+                {
+                    var sink = new TermCounter(lookup, hasLatin, cjk, buffer, n + i * slotCount);
+                    MemoryTokenizer.Scan(docs[i], ref sink);
+                    buffer[i] = sink.Length;
+                });
+                Accumulate(scores, queryTerms, slotOfTerm, slotCount, buffer.AsSpan(0, n), buffer.AsSpan(n, size - n), coverage);
+                return scores;
+            }
+            finally { ArrayPool<int>.Shared.Return(buffer); }
+        }
 
+        private static void Accumulate(double[] scores, IReadOnlyList<string> queryTerms, int[] slotOfTerm, int slotCount,
+            ReadOnlySpan<int> lengths, ReadOnlySpan<int> termFreqs, int[]? coverage)
+        {
+            int n = scores.Length;
             double totalLength = 0;
             foreach (var length in lengths)
                 totalLength += length;
 
             var avgLength = totalLength / n;
             if (avgLength <= 0)
-                return scores;
+                return;
 
             // 按查询词原顺序累加：浮点加法不满足交换律，换顺序分数就会差在末位
-            foreach (var slot in slotOfTerm)
+            for (int q = 0; q < slotOfTerm.Length; q++)
             {
+                var slot = slotOfTerm[q];
                 // 文档频率：包含该词的文档数
                 var df = 0;
                 for (int i = 0; i < n; i++)
@@ -213,6 +260,7 @@ namespace VPetLLM.Core.Services
 
                 // Robertson-Sparck Jones IDF 的常用平滑形式，恒为正
                 var idf = Math.Log(1.0 + (n - df + 0.5) / (df + 0.5));
+                var countHit = coverage is not null && MemoryTokenizer.IsIndexedBigram(queryTerms[q]);
 
                 for (int i = 0; i < n; i++)
                 {
@@ -220,17 +268,18 @@ namespace VPetLLM.Core.Services
                     if (tf == 0)
                         continue;
 
+                    if (countHit) coverage![i]++;
                     var docLen = lengths[i];
                     var denominator = tf + K1 * (1.0 - B + B * docLen / avgLength);
                     scores[i] += idf * (tf * (K1 + 1.0)) / denominator;
                 }
             }
 
-            return scores;
         }
 
         private struct TermCounter(
             Dictionary<string, int>.AlternateLookup<ReadOnlySpan<char>> lookup,
+            bool hasLatin, Dictionary<int, int> cjk,
             int[] termFreqs,
             int offset) : ITokenSink
         {
@@ -239,7 +288,14 @@ namespace VPetLLM.Core.Services
             public void Accept(ReadOnlySpan<char> token)
             {
                 Length++;
-                if (lookup.TryGetValue(token, out var slot))
+                if (hasLatin && lookup.TryGetValue(token, out var slot))
+                    termFreqs[offset + slot]++;
+            }
+
+            public void AcceptCjk(ReadOnlySpan<char> token, int code)
+            {
+                Length++;
+                if (cjk.TryGetValue(code, out var slot))
                     termFreqs[offset + slot]++;
             }
         }

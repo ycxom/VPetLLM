@@ -138,20 +138,20 @@ namespace VPetLLM.Core.Providers.Chat
 
             // 提示词要说"本节点是否开启工具"，判断必须跟着这一轮的节点走
             ContextLimitKey = Utils.Common.ContextLimitGuard.MakeKey("Gemini", node.Url, node.Model);
-            CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, node.EnableToolCall);
+            var toolSession = PrepareToolSession(node.EnableToolCall);
             List<Message> history = await GetCoreHistoryAsync(userQuery: prompt);
 
             if (node.UseOpenAIAuth)
             {
-                return await ChatWithImageOpenAI(prompt, images, history, node);
+                return await ChatWithImageOpenAI(prompt, images, history, node, toolSession);
             }
             else
             {
-                return await ChatWithImageGemini(prompt, images, history, node);
+                return await ChatWithImageGemini(prompt, images, history, node, toolSession);
             }
         }
 
-        private async Task<string> ChatWithImageOpenAI(string prompt, IReadOnlyList<byte[]> images, List<Message> history, Setting.GeminiNodeSetting node)
+        private async Task<string> ChatWithImageOpenAI(string prompt, IReadOnlyList<byte[]> images, List<Message> history, Setting.GeminiNodeSetting node, Tools.NativeToolSession? toolSession)
         {
             LastCallFailed = false;
             var imageData = images[0];
@@ -191,16 +191,8 @@ namespace VPetLLM.Core.Providers.Chat
 
 
             // 挂原生工具（OpenAI 兼容格式）
-            var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(Settings, node.EnableToolCall);
-            var toolPayload = JObject.FromObject(data);
-            Utils.Common.ReasoningEffortHelper.Apply(toolPayload, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.OpenAIChat);
-            if (toolSession is not null)
-            {
-                toolSession.AttachOpenAiTools(toolPayload);
-                // 工具循环强制非流式，见 NativeToolLoop 的说明
-                toolPayload["stream"] = false;
-            }
-            var json = toolPayload.ToString(Newtonsoft.Json.Formatting.None);
+            var body = new ChatRequest(data, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.OpenAIChat);
+            var json = toolSession is null ? body.Serialize() : string.Empty;
 
             var apiUrl = BuildOpenAIEndpoint(node.Url);
             global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
@@ -215,7 +207,7 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunOpenAiAsync(
-                            toolPayload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
                                 using var roundResponse = await GeminiChatRequest.PostAsync(client, apiUrl,
@@ -251,7 +243,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
                         {
                             Logger.Log($"Gemini流式: 检测到完整命令: {cmd}");
@@ -259,34 +250,9 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         });
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                if (jsonData == "[DONE]")
-                                    break;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    var delta = chunk["choices"]?[0]?["delta"]?["content"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        streamProcessor.AddChunk(delta);
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                     }
                     else
                     {
@@ -328,18 +294,14 @@ namespace VPetLLM.Core.Providers.Chat
                 if (userMessage is not null)
                 {
                     userMessage.ImageData = imageData;
-                    await HistoryManager.AddMessage(userMessage);
                 }
-                await PersistToolCallTraceAsync(toolLoop);
-                await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                SaveHistory();
-                TriggerOverflowCheckAfterSuccess();
+                await PersistTurnAsync(userMessage, message, toolLoop);
             }
 
             return "";
         }
 
-        private async Task<string> ChatWithImageGemini(string prompt, IReadOnlyList<byte[]> images, List<Message> history, Setting.GeminiNodeSetting node)
+        private async Task<string> ChatWithImageGemini(string prompt, IReadOnlyList<byte[]> images, List<Message> history, Setting.GeminiNodeSetting node, Tools.NativeToolSession? toolSession)
         {
             LastCallFailed = false;
             var contents = new List<object>();
@@ -374,12 +336,8 @@ namespace VPetLLM.Core.Providers.Chat
             };
 
             // 挂原生工具（Gemini 原生格式）
-            var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(Settings, node.EnableToolCall);
-            var toolPayload = JObject.FromObject(requestData);
-            Utils.Common.ReasoningEffortHelper.Apply(toolPayload, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.Gemini);
-            toolSession?.AttachGeminiTools(toolPayload);
-
-            var json = toolPayload.ToString(Newtonsoft.Json.Formatting.None);
+            var body = new ChatRequest(requestData, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.Gemini);
+            var json = toolSession is null ? body.Serialize() : string.Empty;
 
             var useStreaming = UseStreaming(node.EnableStreaming);
             // 工具循环强制非流式，端点也要跟着按非流式选，否则会打到 streamGenerateContent
@@ -396,7 +354,7 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunGeminiAsync(
-                            toolPayload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
                                 using var roundResponse = await GeminiChatRequest.PostAsync(client, apiEndpoint,
@@ -432,7 +390,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
                         {
                             Logger.Log($"Gemini流式: 检测到完整命令: {cmd}");
@@ -440,31 +397,9 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         });
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    var delta = chunk["candidates"]?[0]?["content"]?["parts"]?[0]?["text"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        streamProcessor.AddChunk(delta);
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler, ChatStreamFormat.Gemini);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                     }
                     else
                     {
@@ -506,12 +441,8 @@ namespace VPetLLM.Core.Providers.Chat
                 if (userMessage is not null)
                 {
                     userMessage.ImageData = imageData;
-                    await HistoryManager.AddMessage(userMessage);
                 }
-                await PersistToolCallTraceAsync(toolLoop);
-                await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                SaveHistory();
-                TriggerOverflowCheckAfterSuccess();
+                await PersistTurnAsync(userMessage, message, toolLoop);
             }
 
             return "";
@@ -540,7 +471,7 @@ namespace VPetLLM.Core.Providers.Chat
             }
 
             ContextLimitKey = Utils.Common.ContextLimitGuard.MakeKey("Gemini", node.Url, node.Model);
-            CurrentNodeToolsEnabled = global::VPetLLM.Core.Tools.NativeToolSession.WillAttachTools(Settings, node.EnableToolCall);
+            var toolSession = PrepareToolSession(node.EnableToolCall);
             List<Message> history = await GetCoreHistoryAsync(userQuery: isRetry ? null : prompt);
             if (tempUserMessage is not null)
             {
@@ -555,15 +486,15 @@ namespace VPetLLM.Core.Providers.Chat
 
             if (node.UseOpenAIAuth)
             {
-                return await ChatOpenAI(prompt, history, node, tempUserMessage);
+                return await ChatOpenAI(prompt, history, node, tempUserMessage, toolSession);
             }
             else
             {
-                return await ChatGemini(prompt, history, node, tempUserMessage);
+                return await ChatGemini(prompt, history, node, tempUserMessage, toolSession);
             }
         }
 
-        private async Task<string> ChatOpenAI(string prompt, List<Message> history, Setting.GeminiNodeSetting node, Message? tempUserMessage)
+        private async Task<string> ChatOpenAI(string prompt, List<Message> history, Setting.GeminiNodeSetting node, Message? tempUserMessage, Tools.NativeToolSession? toolSession)
         {
             object data;
             if (node.EnableAdvanced)
@@ -571,7 +502,7 @@ namespace VPetLLM.Core.Providers.Chat
                 data = new
                 {
                     model = node.Model,
-                    messages = history.Select(m => new { role = m.Role, content = m.DisplayContent }),
+                    messages = new TextMessages(history),
                     temperature = node.Temperature,
                     max_tokens = node.MaxTokens,
                     stream = node.EnableStreaming
@@ -582,22 +513,14 @@ namespace VPetLLM.Core.Providers.Chat
                 data = new
                 {
                     model = node.Model,
-                    messages = history.Select(m => new { role = m.Role, content = m.DisplayContent }),
+                    messages = new TextMessages(history),
                     stream = node.EnableStreaming
                 };
             }
 
             // 挂原生工具（OpenAI 兼容格式）
-            var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(Settings, node.EnableToolCall);
-            var toolPayload = JObject.FromObject(data);
-            Utils.Common.ReasoningEffortHelper.Apply(toolPayload, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.OpenAIChat);
-            if (toolSession is not null)
-            {
-                toolSession.AttachOpenAiTools(toolPayload);
-                // 工具循环强制非流式，见 NativeToolLoop 的说明
-                toolPayload["stream"] = false;
-            }
-            var json = toolPayload.ToString(Newtonsoft.Json.Formatting.None);
+            var body = new ChatRequest(data, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.OpenAIChat);
+            var json = toolSession is null ? body.Serialize() : string.Empty;
 
             var apiUrl = BuildOpenAIEndpoint(node.Url);
             global::VPetLLM.Core.Tools.NativeToolLoopResult? toolLoop = null;
@@ -612,7 +535,7 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunOpenAiAsync(
-                            toolPayload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
                                 using var roundResponse = await GeminiChatRequest.PostAsync(client, apiUrl,
@@ -650,7 +573,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new StreamingCommandProcessor((cmd) =>
                         {
                             ResponseHandler?.Invoke(cmd);
@@ -661,39 +583,9 @@ namespace VPetLLM.Core.Providers.Chat
                         int batchWindow = Settings?.StreamingBatchWindowMs ?? 100;
                         streamProcessor.SetBatchingConfig(useBatch, batchWindow);
 
-                        var TotalUsage = 0;
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                if (jsonData == "[DONE]")
-                                    break;
-
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    var delta = chunk["choices"]?[0]?["delta"]?["content"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        streamProcessor.AddChunk(delta);
-                                        StreamingChunkHandler?.Invoke(delta);
-                                        var usage = chunk["usage"]?["total_tokens"]?.ToObject<int>() ?? 0;
-                                        TotalUsage += usage;
-                                    }
-                                }
-                                catch
-                                {
-                                }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                     }
                     else
                     {
@@ -731,22 +623,12 @@ namespace VPetLLM.Core.Providers.Chat
                 return "";
             }
 
-            if (KeepContextEnabled)
-            {
-                if (tempUserMessage is not null)
-                {
-                    await HistoryManager.AddMessage(tempUserMessage);
-                }
-                await PersistToolCallTraceAsync(toolLoop);
-                await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                SaveHistory();
-                TriggerOverflowCheckAfterSuccess();
-            }
+            await PersistTurnAsync(tempUserMessage, message, toolLoop);
 
             return "";
         }
 
-        private async Task<string> ChatGemini(string prompt, List<Message> history, Setting.GeminiNodeSetting node, Message? tempUserMessage)
+        private async Task<string> ChatGemini(string prompt, List<Message> history, Setting.GeminiNodeSetting node, Message? tempUserMessage, Tools.NativeToolSession? toolSession)
         {
             var requestData = new
             {
@@ -763,13 +645,9 @@ namespace VPetLLM.Core.Providers.Chat
                 }
             };
 
-            var toolSession = global::VPetLLM.Core.Tools.NativeToolSession.TryCreate(Settings, node.EnableToolCall);
 
-            var payload = JObject.FromObject(requestData);
-            Utils.Common.ReasoningEffortHelper.Apply(payload, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.Gemini);
-            toolSession?.AttachGeminiTools(payload);
-
-            var json = payload.ToString(Newtonsoft.Json.Formatting.None);
+            var body = new ChatRequest(requestData, node.ThinkingEffort, Utils.Common.ReasoningApiStyle.Gemini);
+            var json = toolSession is null ? body.Serialize() : string.Empty;
 
             // 工具循环强制非流式，所以端点也要按非流式来选
             var apiEndpoint = BuildGeminiEndpoint(node.Url, node.Model,
@@ -786,7 +664,7 @@ namespace VPetLLM.Core.Providers.Chat
                     if (toolSession is not null)
                     {
                         var loop = await global::VPetLLM.Core.Tools.NativeToolLoop.RunGeminiAsync(
-                            payload, toolSession,
+                            body.WithTools(toolSession), toolSession,
                             async body =>
                             {
                                 using var roundResponse = await GeminiChatRequest.PostAsync(client, apiEndpoint,
@@ -824,7 +702,6 @@ namespace VPetLLM.Core.Providers.Chat
                             return "";
                         }
 
-                        var fullMessage = new StringBuilder();
                         await using var streamProcessor = new Handlers.Core.StreamingCommandProcessor((cmd) =>
                         {
                             Logger.Log($"Gemini流式: 检测到完整命令: {cmd}");
@@ -832,31 +709,9 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         });
 
-                        using (var stream = await response.Content.ReadAsStreamAsync())
-                        using (var reader = new System.IO.StreamReader(stream))
-                        {
-                            string line;
-                            while ((line = await ReadStreamLineAsync(reader)) is not null && !InterruptManager.IsInterrupted)
-                            {
-                                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: "))
-                                    continue;
-
-                                var jsonData = line.Substring(6).Trim();
-                                try
-                                {
-                                    var chunk = JObject.Parse(jsonData);
-                                    var delta = chunk["candidates"]?[0]?["content"]?["parts"]?[0]?["text"]?.ToString();
-                                    if (!string.IsNullOrEmpty(delta))
-                                    {
-                                        fullMessage.Append(delta);
-                                        streamProcessor.AddChunk(delta);
-                                        StreamingChunkHandler?.Invoke(delta);
-                                    }
-                                }
-                                catch { }
-                            }
-                        }
-                        message = fullMessage.ToString();
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler, ChatStreamFormat.Gemini);
+                        message = result.Text;
+                        LastTokenUsage = result.Usage;
                         Logger.Log($"Gemini流式: 流式传输完成，总消息长度: {message.Length}");
                     }
                     else
@@ -896,17 +751,7 @@ namespace VPetLLM.Core.Providers.Chat
                 return "";
             }
 
-            if (KeepContextEnabled)
-            {
-                if (tempUserMessage is not null)
-                {
-                    await HistoryManager.AddMessage(tempUserMessage);
-                }
-                await PersistToolCallTraceAsync(toolLoop);
-                await HistoryManager.AddMessage(new Message { Role = "assistant", Content = PrepareAssistantHistoryContent(message) });
-                SaveHistory();
-                TriggerOverflowCheckAfterSuccess();
-            }
+            await PersistTurnAsync(tempUserMessage, message, toolLoop);
 
             return "";
         }
@@ -988,7 +833,7 @@ namespace VPetLLM.Core.Providers.Chat
             using (var client = GetClient())
             {
                 AddAuthHeaders(client, node);
-                var response = await client.PostAsync(apiUrl, content);
+                using var response = await client.PostAsync(apiUrl, content);
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -1021,7 +866,7 @@ namespace VPetLLM.Core.Providers.Chat
             using (var client = GetClient())
             {
                 AddAuthHeaders(client, node);
-                var response = await client.PostAsync(apiEndpoint, content);
+                using var response = await client.PostAsync(apiEndpoint, content);
 
                 if (!response.IsSuccessStatusCode)
                 {

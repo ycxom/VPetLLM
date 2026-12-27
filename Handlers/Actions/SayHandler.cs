@@ -13,6 +13,7 @@ using Function = VPet_Simulator.Core.Function;
 using VPet_Simulator.Windows.Interface;
 using VPetLLM.Core.Services;
 using VPetLLM.Handlers.Animation;
+using VPetLLM.Handlers.UI;
 using static VPet_Simulator.Core.GraphInfo;
 
 namespace VPetLLM.Handlers.Actions
@@ -100,12 +101,12 @@ namespace VPetLLM.Handlers.Actions
                     {
                         case "touch_head":
                         case "touchhead":
-                            mainWindow.Main.DisplayTouchHead?.Invoke();
+                            TouchInteractionHandler.DisplayTouch(mainWindow, TouchType.Head, () => mainWindow.Main.DisplayTouchHead?.Invoke());
                             actionTriggered = true;
                             break;
                         case "touch_body":
                         case "touchbody":
-                            mainWindow.Main.DisplayTouchBody?.Invoke();
+                            TouchInteractionHandler.DisplayTouch(mainWindow, TouchType.Body, () => mainWindow.Main.DisplayTouchBody?.Invoke());
                             actionTriggered = true;
                             break;
                         case "pinch":
@@ -114,7 +115,7 @@ namespace VPetLLM.Handlers.Actions
                             // 调用VPet的DisplayPinch方法（如果可用）
                             try
                             {
-                                if (VPetHostAdapter.TryDisplayPinch(mainWindow))
+                                if (TouchInteractionHandler.DisplayPinch(mainWindow))
                                 {
                                     actionTriggered = true;
                                 }

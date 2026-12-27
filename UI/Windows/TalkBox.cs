@@ -801,11 +801,12 @@ namespace VPetLLM.UI.Windows
 
             // 检测是否包含多个完整的命令标记
             // 完整消息通常包含多个 <|xxx_begin|>...<|xxx_end|> 对
-            var beginCount = System.Text.RegularExpressions.Regex.Matches(response, @"<\|\w+_begin\|>").Count;
-            var endCount = System.Text.RegularExpressions.Regex.Matches(response, @"<\|\w+_end\|>").Count;
+            var beginCount = System.Text.RegularExpressions.Regex.Count(response, @"<\|\w+_begin\|>");
+            if (beginCount < 2) return false;
+            var endCount = System.Text.RegularExpressions.Regex.Count(response, @"<\|\w+_end\|>");
 
             // 如果begin和end标记数量相等且大于1，认为是完整消息
-            bool isComplete = beginCount == endCount && beginCount > 1;
+            bool isComplete = beginCount == endCount;
 
             if (isComplete)
             {
@@ -857,21 +858,7 @@ namespace VPetLLM.UI.Windows
                         skipInitialization: true, autoSetIdleOnComplete: false,
                         existingSessionId: exclusiveSessionId), _plugin);
 
-                // 将完整消息逐字符添加到StreamingCommandProcessor
-                // 这样可以模拟流式接收，触发命令检测和处理
-                foreach (char c in completeMessage)
-                {
-                    // 中断后立刻停手：这是逐字符喂，一条几百字的回复就是几百次
-                    // "已中断，丢弃"的空转 —— 既刷屏也白费
-                    if (InterruptManager.IsInterrupted)
-                    {
-                        Logger.Log("统一流式处理: 已中断，停止投喂剩余内容");
-                        break;
-                    }
-
-                    streamProcessor.AddText(c.ToString());
-                }
-
+                streamProcessor.AddCompleteMessage(completeMessage);
                 await streamProcessor.CompleteAsync();
             }
             catch (Exception ex)

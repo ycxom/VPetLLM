@@ -2754,7 +2754,6 @@ namespace VPetLLM
         {
             try
             {
-                _floatingSidebarManager?.RefreshButtons();
                 _floatingSidebarManager?.ApplyConfiguration(Settings.FloatingSidebar);
             }
             catch (Exception ex)

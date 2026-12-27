@@ -50,6 +50,8 @@ if (policyType is not null)
     }
 }
 
+await AnimationChecks.RunAsync(Check);
+
 if (failures.Count > 0)
 {
     Console.Error.WriteLine("Movement regression checks failed:");

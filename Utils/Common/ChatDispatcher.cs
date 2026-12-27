@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading;
 
 namespace VPetLLM.Utils.Common
@@ -49,6 +50,7 @@ namespace VPetLLM.Utils.Common
             public IReadOnlyList<byte[]>? Images;
             public string Source = "";
             public long Seq;
+            public long EnqueuedAt;
 
             /// <summary>独占：不与别人合并，单独成批。需要拿回"自己这条"的回复时用。</summary>
             public bool Exclusive;
@@ -68,7 +70,8 @@ namespace VPetLLM.Utils.Common
 
         private static readonly object _lock = new();
         private static readonly List<PendingChat> _pending = new();
-        private static readonly SemaphoreSlim _arrival = new(0);
+        // 唤醒单消费者重新检查队列，队列本身决定批次，不需要为每条消息保留一个许可。
+        private static readonly SemaphoreSlim _arrival = new(0, 1);
         private static Task? _worker;
         private static long _seq;
         private static readonly AsyncLocal<Task?> _currentDispatch = new();
@@ -200,15 +203,16 @@ namespace VPetLLM.Utils.Common
             lock (_lock)
             {
                 item.Seq = ++_seq;
+                item.EnqueuedAt = Stopwatch.GetTimestamp();
                 _pending.Add(item);
                 EnsureWorkerLocked();
+                // 普通追加只会延后静默时间。独占项封住了前一批，应立即唤醒正在等窗口的消费者。
+                if ((_pending.Count == 1 || item.Exclusive) && _arrival.CurrentCount == 0)
+                    _arrival.Release();
             }
 
-            // Release 放在锁外：SemaphoreSlim 释放时可能同步续跑等待方的延续，
-            // 在锁内做就有把工作线程拖进本锁的风险
-            _arrival.Release();
-
-            Logger.LogVerbose($"ChatDispatcher: {source} 入队（优先级 {priority}，队列 {PendingCount} 条）");
+            if (Logger.VerboseEnabled)
+                Logger.Log($"ChatDispatcher: {source} 入队（优先级 {priority}，队列 {PendingCount} 条）");
 
             return item.Completion.Task;
         }
@@ -228,31 +232,15 @@ namespace VPetLLM.Utils.Common
             {
                 try
                 {
-                    await _arrival.WaitAsync().ConfigureAwait(false);
-
-                    // 抖动窗口：等这一串灌完再收批
-                    if (IsEnabled)
-                        await WaitForQuietWindowAsync().ConfigureAwait(false);
-
-                    List<PendingChat> batch;
+                    int waitMs;
+                    List<PendingChat>? batch;
                     lock (_lock)
                     {
-                        batch = TakeBatchLocked();
-
-                        // 本批 N 条，进循环时已经消费掉 1 个计数，这里补吃剩下的 N-1 个。
-                        // 只能吃这么多：独占项会把它自己和它后面的都留在队列里，
-                        // 多吃一个就等于吞掉一次唤醒，那些项要等到下一条灌入才轮得到
-                        for (int i = 1; i < batch.Count; i++)
-                        {
-                            if (!_arrival.Wait(0))
-                                break;
-                        }
+                        waitMs = WaitTimeLocked();
+                        batch = waitMs == 0 ? TakeBatchLocked() : null;
                     }
-
-                    if (batch.Count == 0)
-                        continue;
-
-                    await DispatchBatchAsync(batch).ConfigureAwait(false);
+                    if (batch is not null) await DispatchBatchAsync(batch).ConfigureAwait(false);
+                    else await _arrival.WaitAsync(waitMs).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -264,36 +252,18 @@ namespace VPetLLM.Utils.Common
         }
 
         /// <summary>
-        /// 等一个"没有新灌入"的静默窗口。窗口内每来一条就重新计时，
-        /// 但整体不超过 <see cref="MaxWaitMs"/> —— 否则持续的灌入会把这批永远推迟下去。
+        /// 静默窗口从最后一次入队起算，最大等待从首条入队起算。上一轮等待气泡、语音的时间也算在内。
+        /// 只要已有独占项，排在它前面的消息就不可能再合并新的输入。
         /// </summary>
-        private static async Task WaitForQuietWindowAsync()
+        private static int WaitTimeLocked()
         {
+            if (_pending.Count == 0) return Timeout.Infinite;
             var window = WindowMs;
-            if (window <= 0)
-                return;
-
-            var deadline = DateTime.UtcNow.AddMilliseconds(MaxWaitMs);
-            int lastCount = PendingCount;
-
-            while (true)
-            {
-                // 刻意不用 InterruptManager.Delay：这段等待属于调度本身，
-                // 被中断令牌提前唤醒会让合并窗口形同虚设
-                await Task.Delay(window).ConfigureAwait(false);
-
-                int current = PendingCount;
-                if (current == lastCount)
-                    return;
-
-                if (DateTime.UtcNow >= deadline)
-                {
-                    Logger.LogVerbose($"ChatDispatcher: 灌入持续超过 {MaxWaitMs}ms，先发一批（{current} 条）");
-                    return;
-                }
-
-                lastCount = current;
-            }
+            if (!IsEnabled || window == 0 || _pending.Exists(static item => item.Exclusive)) return 0;
+            long now = Stopwatch.GetTimestamp();
+            double quiet = window - Stopwatch.GetElapsedTime(_pending[^1].EnqueuedAt, now).TotalMilliseconds;
+            double deadline = MaxWaitMs - Stopwatch.GetElapsedTime(_pending[0].EnqueuedAt, now).TotalMilliseconds;
+            return (int)Math.Ceiling(Math.Max(0, Math.Min(quiet, deadline)));
         }
 
         /// <summary>
@@ -302,22 +272,11 @@ namespace VPetLLM.Utils.Common
         /// </summary>
         private static List<PendingChat> TakeBatchLocked()
         {
-            if (_pending.Count == 0)
-                return new List<PendingChat>();
-
-            _pending.Sort((a, b) => a.Seq.CompareTo(b.Seq));
-
-            List<PendingChat> batch;
-            if (_pending[0].Exclusive)
-            {
-                batch = new List<PendingChat> { _pending[0] };
-            }
-            else
-            {
-                batch = _pending.TakeWhile(p => !p.Exclusive).ToList();
-            }
-
-            _pending.RemoveRange(0, batch.Count);
+            // Seq 和 Add 持有同一把锁，列表本身就是提交顺序。
+            int boundary = _pending.FindIndex(static item => item.Exclusive);
+            int count = boundary < 0 ? _pending.Count : Math.Max(1, boundary);
+            var batch = _pending.GetRange(0, count);
+            _pending.RemoveRange(0, count);
             return batch;
         }
 
@@ -334,31 +293,29 @@ namespace VPetLLM.Utils.Common
             }
 
             // 中断只取消来源于该轮的回执，同批的新用户输入仍须派发。
-            foreach (var item in batch.Where(p => p.OriginToken.IsCancellationRequested).ToList())
+            batch.RemoveAll(static item =>
             {
+                if (!item.OriginToken.IsCancellationRequested) return false;
                 item.Completion.TrySetResult("");
-                batch.Remove(item);
-            }
+                return true;
+            });
             if (batch.Count == 0) return;
 
-            var ordered = batch
-                .OrderBy(p => (int)p.Priority)
-                .ThenBy(p => p.Seq)
-                .ToList();
-
-            var text = string.Join("\n", ordered
-                .Select(p => p.Text?.Trim() ?? "")
-                .Where(t => t.Length > 0));
-
-            var images = ordered
-                .Where(p => p.Images is not null)
-                .SelectMany(p => p.Images!)
-                .Where(i => i is { Length: > 0 })
-                .ToList();
-
-            // 整批都是回执/重试时才透传重试守卫；只要掺了一条真正的用户灌入，
-            // 就该按用户请求对待（失败可以自动重试一次）
-            var isRetry = ordered.All(p => p.IsRetry);
+            // 只有合并请求需要排序，派发前后的回调仍按提交顺序执行。
+            var ordered = batch.Count == 1 ? batch : batch.OrderBy(p => p.Priority).ThenBy(p => p.Seq).ToList();
+            var text = ordered.Count == 1 ? ordered[0].Text.Trim() :
+                string.Join("\n", ordered.Select(p => p.Text.Trim()).Where(t => t.Length > 0));
+            List<byte[]>? images = null;
+            bool isRetry = true, newRound = false, showThinking = false;
+            foreach (var item in ordered)
+            {
+                isRetry &= item.IsRetry;
+                newRound |= item.NewRound;
+                showThinking |= item.ShowThinking;
+                if (item.Images is null) continue;
+                foreach (var image in item.Images)
+                    if (image is { Length: > 0 }) (images ??= new()).Add(image);
+            }
 
             if (ordered.Count > 1)
             {
@@ -371,16 +328,15 @@ namespace VPetLLM.Utils.Common
             // 于是上一轮剩下的分片被当成新回复的开头处理 —— 这正是消息串轮的来源
             string result = "";
             Exception? error = null;
+            var sidebar = VPetLLM.Instance?.FloatingSidebarManager;
 
             try
             {
                 _currentDispatch.Value = batch[0].Completion.Task;
-                if (ordered.Any(p => p.NewRound))
-                    BeginRound();
+                if (newRound) BeginRound();
                 var token = InterruptManager.Token;
 
                 var talkBox = VPetLLM.Instance?.TalkBox;
-                bool showThinking = ordered.Any(p => p.ShowThinking);
                 try
                 {
                     foreach (var item in batch)
@@ -413,6 +369,9 @@ namespace VPetLLM.Utils.Common
             finally
             {
                 _currentDispatch.Value = null;
+                // 空回复可能没有进入消息处理器。输出队列已收尾时清除残留忙碌状态，保留独立会话和错误状态。
+                if (sidebar is { ActiveSessionCount: 0, IsBusy: true })
+                    sidebar.UpdateStatus(global::VPetLLMPlugin.UI.Controls.VPetLLMStatus.Idle);
             }
 
             foreach (var item in ordered)

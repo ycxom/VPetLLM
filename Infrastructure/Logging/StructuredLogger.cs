@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace VPetLLM.Infrastructure.Logging
@@ -9,28 +8,17 @@ namespace VPetLLM.Infrastructure.Logging
     public class StructuredLogger : IStructuredLogger, IDisposable
     {
         private readonly LoggingConfiguration _configuration;
-        private readonly ConcurrentQueue<LogEntry> _logQueue = new();
-        private readonly ConcurrentQueue<LogEntry> _memoryBuffer = new();
+        private readonly Queue<LogEntry> _logQueue = new();
+        private readonly Queue<LogEntry> _memoryBuffer = new();
         private readonly ThreadLocal<Stack<object>> _scopes = new(() => new Stack<object>());
-        private readonly Timer _flushTimer;
-        private readonly SemaphoreSlim _flushSemaphore = new(1, 1);
-        private readonly string _logFilePath;
-        private bool _disposed = false;
+        private readonly object _flushLock = new();
+        private Timer? _flushTimer;
+        private string? _logFilePath;
+        private volatile bool _disposed;
 
         public StructuredLogger(LoggingConfiguration configuration = null)
         {
             _configuration = configuration ?? new LoggingConfiguration();
-
-            // 设置日志文件路径
-            var logDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
-            Directory.CreateDirectory(logDirectory);
-            _logFilePath = Path.Combine(logDirectory, $"VPetLLM_{DateTime.Now:yyyyMMdd}.log");
-
-            // 启动定时刷新
-            if (_configuration.EnableAsyncLogging)
-            {
-                _flushTimer = new Timer(FlushLogs, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
-            }
         }
 
         public void LogTrace(string message, object context = null)
@@ -83,13 +71,16 @@ namespace VPetLLM.Infrastructure.Logging
             if (state is null)
                 throw new ArgumentNullException(nameof(state));
 
-            _scopes.Value.Push(state);
-            return new LogScope(() => _scopes.Value.Pop());
+            var scopes = _scopes.Value!;
+            scopes.Push(state);
+            return new LogScope(() => scopes.Pop());
         }
 
         private void Log(LogLevel level, string message, Exception exception, object context)
         {
-            if (!IsEnabled(level) || _disposed)
+            // 宿主默认没有配置输出目标。此时不生成日志条目，也不反射读取上下文。
+            var targets = _configuration.Targets;
+            if (_disposed || !IsEnabled(level) || targets is not { Count: > 0 })
                 return;
 
             var logEntry = new LogEntry
@@ -107,39 +98,45 @@ namespace VPetLLM.Infrastructure.Logging
                 AddContextToLogEntry(logEntry, context);
             }
 
-            // 添加作用域信息
-            if (_configuration.IncludeScopes && _scopes.Value.Count > 0)
-            {
-                logEntry.Scopes.AddRange(_scopes.Value.ToArray().Reverse());
-            }
-
             // 添加异常上下文
             if (exception is not null)
             {
                 AddExceptionContext(logEntry, exception);
             }
 
-            // 异步日志记录
-            if (_configuration.EnableAsyncLogging)
+            lock (_logQueue)
             {
-                _logQueue.Enqueue(logEntry);
-            }
-            else
-            {
-                WriteLogEntry(logEntry);
-            }
+                if (_disposed)
+                    return;
 
-            // 内存缓冲区
-            if (_configuration.Targets.Contains(LogTarget.Memory))
-            {
-                _memoryBuffer.Enqueue(logEntry);
+                if (_configuration.IncludeScopes && _scopes.Value is { Count: > 0 } scopes)
+                    logEntry.Scopes.AddRange(scopes.Reverse());
 
-                // 限制内存缓冲区大小
-                while (_memoryBuffer.Count > _configuration.MaxLogEntries)
+                // 内存目标直接写入缓冲区，只有其余目标才需要后台刷新。
+                if (targets.Contains(LogTarget.Memory))
                 {
-                    _memoryBuffer.TryDequeue(out _);
+                    _memoryBuffer.Enqueue(logEntry);
+                    int limit = Math.Max(0, _configuration.MaxLogEntries);
+                    while (_memoryBuffer.Count > limit)
+                        _memoryBuffer.Dequeue();
+                }
+
+                if (!targets.Exists(static target => target != LogTarget.Memory))
+                    return;
+
+                if (_configuration.EnableAsyncLogging)
+                {
+                    _logQueue.Enqueue(logEntry);
+                    if (_logQueue.Count == 1)
+                    {
+                        _flushTimer ??= new Timer(FlushLogs);
+                        _flushTimer.Change(1000, Timeout.Infinite);
+                    }
+                    return;
                 }
             }
+
+            WriteLogEntry(logEntry);
         }
 
         private void AddContextToLogEntry(LogEntry logEntry, object context)
@@ -210,37 +207,27 @@ namespace VPetLLM.Infrastructure.Logging
             return string.Empty;
         }
 
-        private void FlushLogs(object state)
+        private void FlushLogs(object? state)
         {
-            if (_disposed || !_flushSemaphore.Wait(100))
-                return;
-
-            try
+            // 保持批次和关停写出的顺序。队列锁仅覆盖出队和调度，写入期间仍可接收新日志。
+            lock (_flushLock)
             {
-                var entriesToFlush = new List<LogEntry>();
-
-                // 批量获取日志条目
-                while (_logQueue.TryDequeue(out var entry) && entriesToFlush.Count < 100)
+                LogEntry[] batch;
+                lock (_logQueue)
                 {
-                    entriesToFlush.Add(entry);
+                    if (_disposed)
+                        return;
+
+                    batch = new LogEntry[Math.Min(_logQueue.Count, 100)];
+                    for (int i = 0; i < batch.Length; i++)
+                        batch[i] = _logQueue.Dequeue();
+
+                    if (_logQueue.Count > 0)
+                        _flushTimer!.Change(1000, Timeout.Infinite);
                 }
 
-                if (entriesToFlush.Any())
-                {
-                    foreach (var entry in entriesToFlush)
-                    {
-                        WriteLogEntry(entry);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                // 记录刷新日志时的异常到调试输出
-                Debug.WriteLine($"Error flushing logs: {ex.Message}");
-            }
-            finally
-            {
-                _flushSemaphore.Release();
+                foreach (var entry in batch)
+                    WriteLogEntry(entry);
             }
         }
 
@@ -292,7 +279,13 @@ namespace VPetLLM.Infrastructure.Logging
 
         private void WriteToFile(LogEntry logEntry)
         {
-            var message = FormatLogEntry(logEntry);
+            if (_logFilePath is null)
+            {
+                var logDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs");
+                Directory.CreateDirectory(logDirectory);
+                _logFilePath = Path.Combine(logDirectory, $"VPetLLM_{DateTime.Now:yyyyMMdd}.log");
+            }
+
             var jsonEntry = JsonSerializer.Serialize(new
             {
                 logEntry.Id,
@@ -304,7 +297,7 @@ namespace VPetLLM.Infrastructure.Logging
                 logEntry.Context,
                 Exception = logEntry.Exception?.ToString(),
                 logEntry.Scopes
-            }, new JsonSerializerOptions { WriteIndented = false });
+            });
 
             try
             {
@@ -393,7 +386,8 @@ namespace VPetLLM.Infrastructure.Logging
         /// </summary>
         public IEnumerable<LogEntry> GetMemoryLogs()
         {
-            return _memoryBuffer.ToArray();
+            lock (_logQueue)
+                return _memoryBuffer.ToArray();
         }
 
         /// <summary>
@@ -401,22 +395,28 @@ namespace VPetLLM.Infrastructure.Logging
         /// </summary>
         public void ClearMemoryLogs()
         {
-            while (_memoryBuffer.TryDequeue(out _)) { }
+            lock (_logQueue)
+                _memoryBuffer.Clear();
         }
 
         public void Dispose()
         {
-            if (_disposed)
-                return;
+            lock (_flushLock)
+            {
+                lock (_logQueue)
+                {
+                    if (_disposed)
+                        return;
 
-            _disposed = true;
+                    _disposed = true;
+                    _flushTimer?.Dispose();
+                    _scopes.Dispose();
+                }
 
-            // 刷新剩余的日志
-            FlushLogs(null);
-
-            _flushTimer?.Dispose();
-            _flushSemaphore?.Dispose();
-            _scopes?.Dispose();
+                // 新日志已停止入队，关停时写完所有批次，包括还没到首次刷新时间的日志。
+                while (_logQueue.TryDequeue(out var entry))
+                    WriteLogEntry(entry);
+            }
         }
 
         /// <summary>

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace VPetLLM.Handlers.Animation
 {
     /// <summary>
@@ -17,8 +19,9 @@ namespace VPetLLM.Handlers.Animation
 
         private readonly object _lock = new object();
         private readonly LinkedList<AnimationRequest> _queue = new LinkedList<AnimationRequest>();
-        private DateTime _lastDequeueTime = DateTime.MinValue;
-        private DateTime _lastEnqueueTime = DateTime.MinValue;
+        private TaskCompletionSource? _notEmpty;
+        private long _lastDequeueTime;
+        private long _lastEnqueueTime;
 
         /// <summary>当前队列深度</summary>
         public int Count
@@ -66,7 +69,7 @@ namespace VPetLLM.Handlers.Animation
                     _queue.AddLast(request);
                 }
 
-                _lastEnqueueTime = DateTime.Now;
+                _lastEnqueueTime = Stopwatch.GetTimestamp();
 
                 // 检查队列溢出
                 if (_queue.Count > MaxQueueDepth)
@@ -74,35 +77,52 @@ namespace VPetLLM.Handlers.Animation
                     PruneStaleRequests();
                 }
 
+                _notEmpty?.TrySetResult();
+                _notEmpty = null;
                 Logger.Log($"AnimationQueue: Queue depth is now {_queue.Count}");
                 return true;
             }
         }
 
-        /// <summary>
-        /// 出队请求
-        /// </summary>
-        /// <returns>下一个要处理的请求，如果队列为空则返回 null</returns>
-        public AnimationRequest Dequeue()
+        /// <summary>等待有可处理的队首，保留请求供调用方检查宿主动画保护。</summary>
+        public async ValueTask<AnimationRequest> PeekWhenReadyAsync(CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Task wait;
+                lock (_lock)
+                {
+                    var delay = RemainingDelay();
+                    if (delay == 0) return _queue.First!.Value;
+
+                    // 判空和登记等待共用入队锁，不能漏掉刚好在这两步之间入队的动作。
+                    // 唤醒只表示队列变过，清空、取消或优先级变化都要重新检查。
+                    wait = delay < 0
+                        ? (_notEmpty ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task.WaitAsync(cancellationToken)
+                        : Task.Delay(delay, cancellationToken);
+                }
+                await wait.ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>队列为空或正在节流时返回 null。</summary>
+        public AnimationRequest? Dequeue() => Dequeue(null);
+
+        // 校验期间可能有更高优先级请求插队，不能直接取出另一个未检查的动作。
+        internal AnimationRequest? Dequeue(AnimationRequest? expected)
         {
             lock (_lock)
             {
-                if (_queue.Count == 0)
-                {
+                if (RemainingDelay() != 0)
                     return null;
-                }
 
-                // 检查最小间隔
-                var timeSinceLastDequeue = (DateTime.Now - _lastDequeueTime).TotalMilliseconds;
-                if (timeSinceLastDequeue < MinRequestInterval && _lastDequeueTime != DateTime.MinValue)
-                {
-                    Logger.Log($"AnimationQueue: Dequeue blocked, only {timeSinceLastDequeue:F0}ms since last dequeue (min: {MinRequestInterval}ms)");
+                var request = _queue.First!.Value;
+                if (expected is not null && !ReferenceEquals(expected, request))
                     return null;
-                }
 
-                var request = _queue.First.Value;
                 _queue.RemoveFirst();
-                _lastDequeueTime = DateTime.Now;
+                _lastDequeueTime = Stopwatch.GetTimestamp();
 
                 Logger.Log($"AnimationQueue: Dequeued request {request}");
                 return request;
@@ -167,7 +187,8 @@ namespace VPetLLM.Handlers.Animation
         private bool TryCoalesce(AnimationRequest newRequest)
         {
             // 检查时间窗口
-            var timeSinceLastEnqueue = (DateTime.Now - _lastEnqueueTime).TotalMilliseconds;
+            if (_queue.Count == 0) return false;
+            var timeSinceLastEnqueue = Stopwatch.GetElapsedTime(_lastEnqueueTime).TotalMilliseconds;
             if (timeSinceLastEnqueue > CoalesceWindow)
             {
                 return false;
@@ -178,6 +199,7 @@ namespace VPetLLM.Handlers.Animation
                 r.AllowCoalesce &&
                 r.Source == newRequest.Source &&
                 r.Type == newRequest.Type &&
+                r.Force == newRequest.Force &&
                 r.Priority == newRequest.Priority);
 
             if (existingRequest is not null)
@@ -248,32 +270,23 @@ namespace VPetLLM.Handlers.Animation
         /// <summary>
         /// 检查是否可以立即出队 (考虑最小间隔)
         /// </summary>
-        public bool CanDequeueNow()
-        {
-            lock (_lock)
-            {
-                if (_queue.Count == 0) return false;
-                if (_lastDequeueTime == DateTime.MinValue) return true;
-
-                var timeSinceLastDequeue = (DateTime.Now - _lastDequeueTime).TotalMilliseconds;
-                return timeSinceLastDequeue >= MinRequestInterval;
-            }
-        }
+        public bool CanDequeueNow() => GetMillisecondsUntilNextDequeue() == 0;
 
         /// <summary>
         /// 获取距离下次可出队的剩余毫秒数
         /// </summary>
         public int GetMillisecondsUntilNextDequeue()
         {
-            lock (_lock)
-            {
-                if (_queue.Count == 0) return -1;
-                if (_lastDequeueTime == DateTime.MinValue) return 0;
+            lock (_lock) return RemainingDelay();
+        }
 
-                var timeSinceLastDequeue = (DateTime.Now - _lastDequeueTime).TotalMilliseconds;
-                var remaining = MinRequestInterval - timeSinceLastDequeue;
-                return remaining > 0 ? (int)remaining : 0;
-            }
+        // 调用方持有 _lock。向上取整避免还差不到 1 ms 时提前出队或空转。
+        private int RemainingDelay()
+        {
+            if (_queue.Count == 0) return -1;
+            if (_lastDequeueTime == 0) return 0;
+            var remaining = MinRequestInterval - Stopwatch.GetElapsedTime(_lastDequeueTime).TotalMilliseconds;
+            return remaining > 0 ? (int)Math.Ceiling(remaining) : 0;
         }
     }
 }
