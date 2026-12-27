@@ -154,6 +154,7 @@ namespace VPetLLM.Core.Tools
             RemoteChat.RemoteChatSessionContext.PluginStarted(definition.PluginName, arguments);
             string content;
             bool succeeded;
+            byte[]? image = null;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(CallTimeout);
             Task<ToolExecutionResult>? execution = null;
@@ -174,6 +175,7 @@ namespace VPetLLM.Core.Tools
 
                 content = SerializeReceipt(call.Id, receipt);
                 succeeded = receipt.Status is ToolExecutionStatus.Succeeded or ToolExecutionStatus.Partial;
+                if (succeeded) image = receipt.PngImage;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -196,6 +198,7 @@ namespace VPetLLM.Core.Tools
             {
                 Call = call,
                 Content = content,
+                PngImage = image,
                 PluginName = definition.PluginName,
                 MarkerArguments = arguments,
                 Succeeded = succeeded

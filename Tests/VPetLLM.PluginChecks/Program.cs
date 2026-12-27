@@ -75,6 +75,53 @@ var legacyResult = await NativeToolInvoker.InvokeAsync(new NativeToolCall
 if (!legacyResult.Succeeded || legacyResult.Content != "legacy arguments")
     failures.Add("Legacy tools must still receive and return text through Function.");
 
+// Images go into the next model request only, after every tool in the batch has a text receipt.
+byte[] png = [137, 80, 78, 71, 13, 10, 26, 10];
+var encoded = Convert.ToBase64String(png);
+var uri = "data:image/png;base64," + encoded;
+structured.Result = new ToolExecutionResult(ToolExecutionStatus.Succeeded, "image caption") { PngImage = png };
+var visual = await NativeToolInvoker.InvokeAsync(request, definitions, plugins);
+NativeToolResult[] batch = [visual, legacyResult];
+var transcript = new List<NativeToolTranscript.Entry>();
+NativeToolTranscript.AppendRound(transcript, null, batch);
+if (!visual.Succeeded || !visual.Content.Contains("image caption") || new[]
+    {
+        visual.Content, NativeToolTranscript.Describe(transcript), JsonSerializer.Serialize(structured.Result),
+        Newtonsoft.Json.JsonConvert.SerializeObject(structured.Result), Newtonsoft.Json.JsonConvert.SerializeObject(visual)
+    }.Any(text => text.Contains(encoded)))
+    failures.Add("An image must not be included in text receipts, serialized results or history.");
+
+var wire = new JArray();
+NativeToolSession.AppendOpenAiTurn(wire, new JObject(), batch);
+if (wire.Count != 3 || (string?)wire[0]["tool_call_id"] != request.Id || (string?)wire[1]["role"] != "tool" ||
+    (string?)wire[2]["role"] != "user" || (string?)wire[2].SelectToken("content[1].image_url.url") != uri ||
+    (string?)wire[2].SelectToken("content[1].type") != "image_url" || !(wire[2].SelectToken("content[0].text")?.ToString().Contains(request.Id) ?? false))
+    failures.Add("Chat Completions must send an image after both tool messages, linked to its call ID.");
+wire.Clear();
+NativeToolSession.AppendOpenAiResponsesTurn(wire, new JObject(), batch);
+if (wire.Count != 3 || (string?)wire[1]["type"] != "function_call_output" ||
+    (string?)wire[2].SelectToken("content[1].type") != "input_image" || (string?)wire[2].SelectToken("content[1].image_url") != uri)
+    failures.Add("Responses must send the direct input_image URL after the function outputs.");
+wire.Clear();
+NativeToolSession.AppendOllamaTurn(wire, new JObject(), batch);
+if (wire.Count != 3 || (string?)wire[1]["role"] != "tool" || (string?)wire[2]["role"] != "user" ||
+    (string?)wire[2].SelectToken("images[0]") != encoded)
+    failures.Add("Ollama must receive the PNG bytes in the images array.");
+wire.Clear();
+NativeToolSession.AppendGeminiTurn(wire, new JObject(), batch);
+if (wire.Count != 1 || wire[0].SelectToken("parts[1].functionResponse") == null ||
+    (string?)wire[0].SelectToken("parts[3].inlineData.mimeType") != "image/png" || (string?)wire[0].SelectToken("parts[3].inlineData.data") != encoded)
+    failures.Add("Gemini must receive function responses before the inline image.");
+foreach (var status in new[] { ToolExecutionStatus.Rejected, ToolExecutionStatus.Failed, ToolExecutionStatus.Unknown })
+{
+    structured.Result = structured.Result with { Status = status };
+    var denied = await NativeToolInvoker.InvokeAsync(request, definitions, plugins);
+    wire.Clear();
+    NativeToolSession.AppendOpenAiTurn(wire, new JObject(), [denied, legacyResult]);
+    if (denied.Succeeded || wire.Count != 2 || wire.ToString().Contains(encoded))
+        failures.Add($"A {status} result must never forward an attached image.");
+}
+
 if (failures.Count > 0)
 {
     Console.Error.WriteLine("Plugin regression checks failed:");
@@ -106,6 +153,7 @@ sealed class StructuredPlugin : LegacyPlugin, IStructuredToolPlugin
 {
     public override string Name => "structured";
     public int CallCount { get; private set; }
+    public ToolExecutionResult? Result { get; set; }
     public override Task<string> Function(string arguments) => throw new InvalidOperationException("Legacy entry called.");
     public ToolSchema GetToolSchema() => new()
     {
@@ -115,6 +163,6 @@ sealed class StructuredPlugin : LegacyPlugin, IStructuredToolPlugin
     public Task<ToolExecutionResult> ExecuteToolAsync(string callId, JsonElement arguments, CancellationToken cancellationToken)
     {
         CallCount++;
-        return Task.FromResult(new ToolExecutionResult(ToolExecutionStatus.Partial, callId, arguments));
+        return Task.FromResult(Result ?? new ToolExecutionResult(ToolExecutionStatus.Partial, callId, arguments));
     }
 }

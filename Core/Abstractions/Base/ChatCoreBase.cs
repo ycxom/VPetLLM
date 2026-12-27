@@ -243,7 +243,7 @@ namespace VPetLLM.Core.Abstractions.Base
         /// OpenAI Responses API 的多模态 content：部件类型叫 input_text / input_image，
         /// 且 image_url 是字符串而不是 {url} 对象。拿 Chat Completions 的格式发过去会被 400。
         /// </summary>
-        protected static object[] BuildResponsesMultimodalContent(string prompt, IReadOnlyList<byte[]> images)
+        protected internal static object[] BuildResponsesMultimodalContent(string prompt, IReadOnlyList<byte[]> images)
         {
             var parts = new List<object> { new { type = "input_text", text = prompt } };
             foreach (var image in images)
@@ -258,7 +258,7 @@ namespace VPetLLM.Core.Abstractions.Base
             return parts.ToArray();
         }
 
-        protected static object[] BuildMultimodalContent(string prompt, IReadOnlyList<byte[]> images)
+        protected internal static object[] BuildMultimodalContent(string prompt, IReadOnlyList<byte[]> images)
         {
             var parts = new List<object> { new { type = "text", text = prompt } };
 

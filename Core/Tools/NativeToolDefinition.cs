@@ -158,6 +158,9 @@ namespace VPetLLM.Core.Tools
         public NativeToolCall Call { get; init; } = new();
         public string Content { get; init; } = "";
 
+        // 与 Content 分开，避免出现在聊天记录、远程工具回执和日志里。
+        internal byte[]? PngImage { get; init; }
+
         /// <summary>对应的插件名（原始大小写），用来还原标记文本。调用失败时可能为空。</summary>
         public string PluginName { get; init; } = "";
 
