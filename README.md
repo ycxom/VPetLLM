@@ -23,6 +23,16 @@ VPetLLM 是 [VPet Simulator](https://github.com/LorisYounger/VPet) 的大语言�
 
 运行环境为 Windows 10/11 和支持当前插件接口的 VPet Simulator。
 
+## 使用 ChatVPet 的聊天模型（WPF）
+
+1. 在同一个 VPet 中启用 ChatVPetProcess 和 VPetLLM，在 ChatVPetProcess 中配置并保存聊天模型。将 VPetLLM 设为默认聊天插件。
+2. 在 VPetLLM 简易设置中选择 **ChatVPet** 并保存。也可以在渠道管理里新增 ChatVPet，把优先级设得高于其他文字对话渠道。相同优先级会按权重分配请求。
+3. 点 **检查就绪状态** 确认插件和配置可用。这一步不发送推理请求。切回原模型时，在简易设置中选回原服务，或在渠道管理中停用 ChatVPet。
+
+文字主对话通过 ChatVPetProcess 的 `OpenAIAsk` 发送，由该插件负责模型选择、鉴权和用量记录，费用以它配置的服务商为准。VPetLLM 不复制密钥。请求失败不会在 ChatVPet 和其他渠道之间自动重投。中断会丢弃迟到的回复，已发出的请求仍可能计费。
+
+VPetLLM 将历史对白转换为 ChatVPet 格式，收到回复后只保存 VPetLLM 格式的对白和表情。插件的控制标签不会触发工具或动作。图片和摘要需要另配支持相应用途的渠道。Avalonia 宿主保留已有的 ChatVPet 配置，但不参与此渠道的请求。
+
 ## 代理设置
 
 VPetLLM 将两类代理开关分开处理：

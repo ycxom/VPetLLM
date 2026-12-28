@@ -252,7 +252,6 @@
                 <CheckBox x:Name="CheckBox_Failover" DockPanel.Dock="Left" Margin="16,0,0,0" VerticalAlignment="Center"
                           Style="{StaticResource ModernCheckBox}" FontSize="13"
                           Content="{utils:Localize KeyPath=Channels.Failover, Default=失败时自动切换到下一个渠道}"
-                          ToolTip="{utils:Localize KeyPath=Channels.FailoverTip, Default=关闭时每次只用排在最前面的一个渠道；打开后该渠道失败会按优先级依次换下一个，全部失败才报错。已经开始输出的回复不会切换，避免同一句话说两遍。}"
                           Click="CheckBox_Failover_Click"/>
 
                 <ComboBox x:Name="ComboBox_TypeFilter" DockPanel.Dock="Right" Width="130" Margin="8,0,0,0"
@@ -428,7 +427,7 @@
                                             <Button Style="{StaticResource IconButton}" Content="&#xE70F;" Tag="{Binding}"
                                                     ToolTip="{utils:Localize KeyPath=Channels.Action.Edit, Default=编辑}" Click="RowEdit_Click"/>
                                             <Button Style="{StaticResource IconButton}" Content="&#xEC4A;" Tag="{Binding}"
-                                                    ToolTip="{utils:Localize KeyPath=Channels.Action.Test, Default=测试}" Click="RowTest_Click"/>
+                                                    ToolTip="{Binding TestTip}" AutomationProperties.Name="{Binding TestTip}" Click="RowTest_Click"/>
                                             <Button Style="{StaticResource IconButton}" Content="{Binding ToggleGlyph}" Tag="{Binding}"
                                                     Foreground="{Binding ToggleBrush}" ToolTip="{Binding ToggleTip}" Click="RowToggle_Click"/>
                                             <Button Style="{StaticResource IconButton}" Content="&#xE712;" Tag="{Binding}"
@@ -486,7 +485,8 @@
 
                             <DockPanel Style="{StaticResource FormRow}">
                                 <TextBlock Style="{StaticResource FormLabel}" Text="{utils:Localize KeyPath=Channels.Field.Type, Default=类型}"/>
-                                <ComboBox x:Name="Ed_Type" Style="{StaticResource FormComboBox}" SelectionChanged="Ed_Type_SelectionChanged"/>
+                                <ComboBox x:Name="Ed_Type" Style="{StaticResource FormComboBox}" SelectionChanged="Ed_Type_SelectionChanged"
+                                          AutomationProperties.HelpText="{Binding Text, ElementName=Ed_TypeHint}"/>
                             </DockPanel>
                             <TextBlock x:Name="Ed_TypeHint" Style="{StaticResource FormHint}" Margin="112,-8,0,12"/>
 
@@ -562,10 +562,12 @@
                                 <TextBlock Style="{StaticResource FormLabel}" Text="{utils:Localize KeyPath=Channels.Field.Weight, Default=权重}" Width="auto" Margin="28,0,12,0"/>
                                 <TextBox x:Name="Ed_Weight" Style="{StaticResource FormTextBox}" Width="110"/>
                             </DockPanel>
-                            <TextBlock Style="{StaticResource FormHint}" Margin="112,-8,0,12"
+                            <TextBlock x:Name="Ed_PriorityHint" Style="{StaticResource FormHint}" Margin="112,-8,0,12"
                                        Text="{utils:Localize KeyPath=Channels.Hint.Priority, Default=优先级越大越先用，整层失败才轮到下一层；同一优先级内按权重随机分配，权重都为 0 时平均分配。}"/>
+                            <TextBlock x:Name="Ed_ChatVPetRoutingHint" Style="{StaticResource FormHint}" Margin="112,-8,0,0" Visibility="Collapsed"
+                                       Text="{utils:Localize KeyPath=Channels.ChatVPet.Routing, Default=优先级越高越先用，同级按权重分配。ChatVPet 请求失败后不会自动切换渠道，避免重复计费。}"/>
 
-                            <DockPanel Style="{StaticResource FormRow}" LastChildFill="True">
+                            <DockPanel x:Name="Ed_PurposeRow" Style="{StaticResource FormRow}" LastChildFill="True">
                                 <TextBlock Style="{StaticResource FormLabel}" Text="{utils:Localize KeyPath=Channels.Field.Mode, Default=用途}"/>
                                 <StackPanel x:Name="Ed_PurposeArea" Margin="12,0,0,0">
                                     <CheckBox x:Name="Ed_AllPurposes" Style="{StaticResource ModernCheckBox}" Margin="0,0,0,4" FontSize="13"
@@ -587,7 +589,7 @@
                     </Border>
 
                     <!-- 模型能力 -->
-                    <Border Style="{StaticResource FormSection}">
+                    <Border x:Name="Ed_CapabilitySection" Style="{StaticResource FormSection}">
                         <StackPanel>
                             <TextBlock Style="{StaticResource FormSectionTitle}" Text="{utils:Localize KeyPath=Channels.Section.Capability, Default=模型能力}"/>
                             <CheckBox x:Name="Ed_Streaming" Style="{StaticResource ModernCheckBox}" Margin="112,0,0,10" FontSize="13"
@@ -607,7 +609,7 @@
                     </Border>
 
                     <!-- 生成参数 -->
-                    <Border Style="{StaticResource FormSection}">
+                    <Border x:Name="Ed_GenerationSection" Style="{StaticResource FormSection}">
                         <StackPanel>
                             <TextBlock Style="{StaticResource FormSectionTitle}" Text="{utils:Localize KeyPath=Channels.Section.Generation, Default=生成参数}"/>
                             <CheckBox x:Name="Ed_Advanced" Style="{StaticResource ModernCheckBox}" Margin="112,0,0,12" FontSize="13"
@@ -641,7 +643,7 @@
                     <Button x:Name="Ed_Test" DockPanel.Dock="Left" Style="{StaticResource SecondaryButton}" Padding="14,7" Click="Ed_Test_Click">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xEC4A;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock Text="{utils:Localize KeyPath=Channels.TestThis, Default=测试连接}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="Ed_TestLabel" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="Ed_TestResult" Margin="12,0,12,0" VerticalAlignment="Center" FontSize="12"

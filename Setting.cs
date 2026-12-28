@@ -1814,7 +1814,8 @@ namespace VPetLLM
             OpenAI,
             Gemini,
             Free,
-            LMStudio
+            LMStudio,
+            ChatVPet
         }
 
         public enum CompressionTriggerMode
@@ -1932,7 +1933,7 @@ namespace VPetLLM
 
         /// <summary>节点的生效用途集：显式 Purposes 优先，旧数据从 Mode 推导。</summary>
         public static List<string> GetNodePurposes(ChannelNodeBase node)
-            => node.Purposes ?? PurposesFromMode(node.Mode, node.PluginModeId);
+            => node is ChatVPetNodeSetting ? new() { "Chat" } : node.Purposes ?? PurposesFromMode(node.Mode, node.PluginModeId);
 
         /// <summary>旧版单选用途折算成用途集。PluginModeId 为空的 PluginDefined 折算成空集（无限制）。</summary>
         public static List<string> PurposesFromMode(ChannelMode mode, string? pluginModeId) => mode switch

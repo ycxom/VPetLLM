@@ -84,7 +84,10 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Gemini,
             Setting.ChannelKind.Ollama,
             Setting.ChannelKind.LMStudio,
-            Setting.ChannelKind.Free
+            Setting.ChannelKind.Free,
+#if !VPET_AVALONIA
+            Setting.ChannelKind.ChatVPet,
+#endif
         };
 
         public ChannelManagerView()
@@ -247,7 +250,7 @@ namespace VPetLLM.UI.Controls
         private void RefreshForPluginsChanged()
         {
             ReloadRows();
-            if (_draft is not null && ViewIsVisible(Page_Editor))
+            if (_draft is not null and not Setting.ChatVPetNodeSetting && ViewIsVisible(Page_Editor))
                 RefreshPurposeChecks(Setting.GetNodePurposes(_draft));
         }
 
@@ -280,7 +283,7 @@ namespace VPetLLM.UI.Controls
             if (_settings is null) return;
 
             var all = _settings.EnumerateChannels();
-            var enabled = all.Where(c => c.Enabled).ToList();
+            var enabled = all.Where(c => c.Enabled && AllKinds.Contains(c.Kind)).ToList();
             var primary = enabled
                 .OrderByDescending(c => c.Priority)
                 .ThenByDescending(c => c.Weight)
@@ -299,6 +302,13 @@ namespace VPetLLM.UI.Controls
             {
                 text += " " + T("Summary.NoneEnabled", "没有启用的渠道，对话将无法进行。");
             }
+#if VPET_AVALONIA
+            if (all.Any(c => c is Setting.ChatVPetNodeSetting))
+                text += " " + UnsupportedChatVPetMessage;
+#else
+            if (enabled.Any(c => c is Setting.ChatVPetNodeSetting))
+                text += " " + T("ChatVPet.NoFallback", "ChatVPet 请求失败后不会自动切换渠道。");
+#endif
             Text_Summary.Text = text;
 
             var anyVisible = _view is not null && !_view.IsEmpty;
@@ -479,6 +489,13 @@ namespace VPetLLM.UI.Controls
         private void RowToggle_Click(object sender, RoutedEventArgs e)
         {
             if (_settings is null || RowOf(sender) is not { } row) return;
+#if VPET_AVALONIA
+            if (!row.Node.Enabled && row.Unsupported)
+            {
+                _ = ShowNoticeAsync(UnsupportedChatVPetMessage);
+                return;
+            }
+#endif
             row.Node.Enabled = !row.Node.Enabled;
             _settings.SyncFreeContainer();
             _settings.SyncPrimaryProvider();
@@ -519,6 +536,10 @@ namespace VPetLLM.UI.Controls
                 _onChanged?.Invoke();
             };
             menu.Items.Add(copy);
+#if VPET_AVALONIA
+            if (row.Unsupported)
+                top.IsEnabled = copy.IsEnabled = false;
+#endif
 
             var resetStats = new MenuItem { Header = T("Action.ResetStats", "清空统计") };
             resetStats.Click += (_, _) =>
@@ -562,35 +583,49 @@ namespace VPetLLM.UI.Controls
 #endif
         }
 
+#if VPET_AVALONIA
+        private string UnsupportedChatVPetMessage => T("ChatVPet.Unsupported", "Avalonia 不支持 ChatVPet。请在 WPF 版中配置和使用此渠道。");
+
+        private async Task ShowNoticeAsync(string message)
+        {
+            if (OwnerWindow() is not { } owner) return;
+            var close = new Button { Content = T("Cancel", "Close"), IsDefault = true, IsCancel = true };
+            var notice = new Window
+            {
+                Title = T("Title", "Channel management"),
+                Width = 380,
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = new StackPanel
+                {
+                    Margin = new Thickness(16),
+                    Spacing = 12,
+                    Children =
+                    {
+                        new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                        close
+                    }
+                }
+            };
+            close.Click += (_, _) => notice.Close();
+            await notice.ShowDialog(owner);
+        }
+#endif
+
         private async Task TestRowAsync(ChannelRow row)
         {
+#if VPET_AVALONIA
+            if (row.Unsupported)
+            {
+                await ShowNoticeAsync(UnsupportedChatVPetMessage);
+                return;
+            }
+#endif
             var core = _coreProvider?.Invoke();
             if (core is null)
             {
 #if VPET_AVALONIA
-                if (OwnerWindow() is { } owner)
-                {
-                    var close = new Button { Content = T("Cancel", "Close"), IsDefault = true, IsCancel = true };
-                    var notice = new Window
-                    {
-                        Title = T("Title", "Channel management"),
-                        Width = 380,
-                        SizeToContent = SizeToContent.Height,
-                        WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                        Content = new StackPanel
-                        {
-                            Margin = new Thickness(16),
-                            Spacing = 12,
-                            Children =
-                            {
-                                new TextBlock { Text = T("NoCore", "The chat core is still starting. Try again shortly.") },
-                                close
-                            }
-                        }
-                    };
-                    close.Click += (_, _) => notice.Close();
-                    await notice.ShowDialog(owner);
-                }
+                await ShowNoticeAsync(T("NoCore", "The chat core is still starting. Try again shortly."));
 #else
                 MessageBox.Show(T("NoCore", "聊天核心尚未就绪，稍后再试。"), T("Title", "渠道管理"));
 #endif
@@ -611,7 +646,7 @@ namespace VPetLLM.UI.Controls
 
         private async void Button_TestAll_Click(object sender, RoutedEventArgs e)
         {
-            var targets = _rows.Where(r => r.Node.Enabled).ToList();
+            var targets = _rows.Where(r => r.Enabled).ToList();
             if (targets.Count == 0) return;
 
             Button_TestAll.IsEnabled = false;
@@ -646,6 +681,13 @@ namespace VPetLLM.UI.Controls
         private void OpenEditor(Setting.ChannelNodeBase? node, Setting.ChannelKind? newKind)
         {
             if (_settings is null) return;
+#if VPET_AVALONIA
+            if (node is Setting.ChatVPetNodeSetting || newKind == Setting.ChannelKind.ChatVPet)
+            {
+                _ = ShowNoticeAsync(UnsupportedChatVPetMessage);
+                return;
+            }
+#endif
 
             _original = node;
             if (node is not null)
@@ -668,7 +710,6 @@ namespace VPetLLM.UI.Controls
             SetViewVisible(Page_List, false);
             SetViewVisible(Page_Editor, true);
             Ed_Name.Focus();
-            _ = EnsurePresetsAsync();
         }
 
         private void Button_Back_Click(object sender, RoutedEventArgs e) => ShowList();
@@ -684,13 +725,15 @@ namespace VPetLLM.UI.Controls
                 var kind = d.Kind;
                 var isOpenAI = d is Setting.OpenAINodeSetting;
                 var isFree = d is Setting.FreeNodeSetting;
+                var isChatVPet = d is Setting.ChatVPetNodeSetting;
+                var hasEndpoint = !isFree && !isChatVPet;
 
                 Ed_Type.SelectedItem = Ed_Type.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (Setting.ChannelKind)i.Tag == kind);
                 Ed_TypeHint.Text = KindHint(kind);
                 Ed_Name.Text = d.Name;
 
                 // 地址
-                SetViewVisible(Ed_UrlRow, !(isFree));
+                SetViewVisible(Ed_UrlRow, hasEndpoint);
                 SetViewVisible(Ed_UrlPreset, isOpenAI);
                 Ed_Url.Text = UrlOf(d) ?? "";
                 SelectMatchingPreset();
@@ -705,11 +748,11 @@ namespace VPetLLM.UI.Controls
                 SetKeyPlainMode(key?.IndexOfAny(new[] { '\n', '\r' }) >= 0);
 
                 // 模型
-                SetViewVisible(Ed_ModelRow, true);
-                SetViewVisible(Ed_RefreshModels, !(isFree));
-                Ed_Model.IsEnabled = !isFree;
+                SetViewVisible(Ed_ModelRow, !isChatVPet);
+                SetViewVisible(Ed_RefreshModels, hasEndpoint);
+                Ed_Model.IsEnabled = hasEndpoint;
                 Ed_Model.ItemsSource = isFree ? new List<string> { "auto" } : (CachedModels(UrlOf(d)) ?? new List<string>());
-                Ed_Model.Text = isFree ? "auto" : d.Model ?? "";
+                Ed_Model.Text = isChatVPet ? "" : isFree ? "auto" : d.Model ?? "";
                 SetViewVisible(Ed_ModelStatus, false);
                 SetViewVisible(Ed_OllamaManager, d is Setting.OllamaNodeSetting);
 
@@ -723,8 +766,16 @@ namespace VPetLLM.UI.Controls
                 Ed_Enabled.IsChecked = d.Enabled;
                 Ed_Priority.Text = d.Priority.ToString();
                 Ed_Weight.Text = d.Weight.ToString();
-                RefreshPurposeChecks(Setting.GetNodePurposes(d));
-                SetViewVisible(Ed_ProxyRow, !(isFree));
+#if !VPET_AVALONIA
+                SetViewVisible(Ed_PriorityHint, !isChatVPet);
+                SetViewVisible(Ed_ChatVPetRoutingHint, isChatVPet);
+                SetViewVisible(Ed_PurposeRow, !isChatVPet);
+                SetViewVisible(Ed_CapabilitySection, !isChatVPet);
+                SetViewVisible(Ed_GenerationSection, !isChatVPet);
+                Ed_TestLabel.Text = isChatVPet ? T("ChatVPet.Test", "检查就绪状态") : T("TestThis", "测试连接");
+#endif
+                if (!isChatVPet) RefreshPurposeChecks(Setting.GetNodePurposes(d));
+                SetViewVisible(Ed_ProxyRow, hasEndpoint);
                 SelectByTag(Ed_Proxy, d.ProxyMode);
 
                 // 能力
@@ -742,12 +793,13 @@ namespace VPetLLM.UI.Controls
                 Ed_Temperature.Value = d.Temperature;
                 Ed_TemperatureValue.Text = d.Temperature.ToString("0.00");
                 Ed_MaxTokens.Text = d.MaxTokens.ToString();
-                Ed_TestResult.Text = "";
+                ShowTestResult("", ok: null);
             }
             finally
             {
                 _loadingForm = false;
             }
+            if (_draft is Setting.OpenAINodeSetting) _ = EnsurePresetsAsync();
         }
 
         /// <summary>把表单写回草稿。返回错误信息，null 表示没问题。</summary>
@@ -759,7 +811,7 @@ namespace VPetLLM.UI.Controls
             d.Name = Ed_Name.Text.Trim();
             if (string.IsNullOrEmpty(d.Name)) d.Name = KindDisplayName(d.Kind);
 
-            if (d is not Setting.FreeNodeSetting)
+            if (d is not (Setting.FreeNodeSetting or Setting.ChatVPetNodeSetting))
             {
                 var url = Ed_Url.Text.Trim();
                 SetUrl(d, url);
@@ -786,6 +838,9 @@ namespace VPetLLM.UI.Controls
 
             if (int.TryParse(Ed_Weight.Text.Trim(), out var weight) && weight >= 0) d.Weight = weight;
             else if (validate) return T("Error.Weight", "权重必须是不小于 0 的整数");
+
+            // 插件管理模型和生成参数，隐藏的表单值不能带回渠道。
+            if (d is Setting.ChatVPetNodeSetting) return null;
 
             if (Ed_AllPurposes.IsChecked == true)
             {
@@ -821,7 +876,12 @@ namespace VPetLLM.UI.Controls
             if (Ed_Type.SelectedItem is not ComboBoxItem { Tag: Setting.ChannelKind kind } || kind == _draft.Kind) return;
 
             CollectForm(validate: false);
+            _modelFetchCts?.Cancel();
+            var previousKind = _draft.Kind;
             _draft = Setting.ConvertChannel(_draft, kind);
+            if ((previousKind == Setting.ChannelKind.ChatVPet || kind == Setting.ChannelKind.ChatVPet) &&
+                _draft.Name == string.Format(T("NewName", "{0} 渠道"), KindDisplayName(previousKind)))
+                _draft.Name = string.Format(T("NewName", "{0} 渠道"), KindDisplayName(kind));
             LoadForm();
         }
 
@@ -1118,14 +1178,18 @@ namespace VPetLLM.UI.Controls
                 return;
             }
 
+            var draft = _draft;
             Ed_Test.IsEnabled = false;
             ShowTestResult(T("Test.Running", "测试中…"), ok: null);
             try
             {
                 // 测的是草稿：保存前就能验证改动对不对，不影响正在用的渠道
-                var result = await core.TestChannelAsync(Setting.CloneChannel(_draft));
+                var result = await core.TestChannelAsync(Setting.CloneChannel(draft));
+                if (!ReferenceEquals(draft, _draft)) return;
                 ShowTestResult(result.Success
-                        ? string.Format(T("Test.Ok", "✓ 可用 · {0} 毫秒 · 回复：{1}"), result.LatencyMs, Truncate(result.Reply, 40))
+                        ? draft is Setting.ChatVPetNodeSetting
+                            ? T("ChatVPet.Ready", "ChatVPetProcess 已就绪，未发送对话请求。")
+                            : string.Format(T("Test.Ok", "✓ 可用 · {0} 毫秒 · 回复：{1}"), result.LatencyMs, Truncate(result.Reply, 40))
                         : string.Format(T("Test.Fail", "✗ 失败 · {0}"), result.Error),
                     result.Success);
             }
@@ -1208,6 +1272,10 @@ namespace VPetLLM.UI.Controls
             Col_Latency.Header = T("Col.Latency", "响应");
             Col_LastTest.Header = T("Col.LastTest", "上次测试");
             Col_Actions.Header = T("Col.Actions", "操作");
+#if !VPET_AVALONIA
+            CheckBox_Failover.ToolTip = T("FailoverTip", "关闭时只用首选渠道。开启后，失败时按优先级切换渠道，已经开始输出的回复不会切换。")
+                + "\n" + T("ChatVPet.NoFallback", "ChatVPet 请求失败后不会自动切换渠道。");
+#endif
 
             var filterKind = (ComboBox_TypeFilter.SelectedItem as ComboBoxItem)?.Tag;
             ComboBox_TypeFilter.Items.Clear();
@@ -1399,6 +1467,7 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Gemini => "Gemini",
             Setting.ChannelKind.Ollama => "Ollama",
             Setting.ChannelKind.LMStudio => "LM Studio",
+            Setting.ChannelKind.ChatVPet => "ChatVPet",
             _ => T("Kind.Free", "Free（免费）")
         };
 
@@ -1409,6 +1478,7 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Gemini => T("KindHint.Gemini", "Google Gemini 原生接口。"),
             Setting.ChannelKind.Ollama => T("KindHint.Ollama", "本地 Ollama（/api/chat）。"),
             Setting.ChannelKind.LMStudio => T("KindHint.LMStudio", "本地 LM Studio（OpenAI 兼容）。"),
+            Setting.ChannelKind.ChatVPet => T("KindHint.ChatVPet", "请在同一个 VPet 进程中加载并配置 ChatVPetProcess。此渠道仅用于主对话的文字消息，用量统计和计费由 ChatVPetProcess 处理。测试只检查插件是否就绪，不发送对话请求。"),
             _ => T("KindHint.Free", "内置的免费服务，无需地址和密钥，模型由服务端分配。")
         };
 

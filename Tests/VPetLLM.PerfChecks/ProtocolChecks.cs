@@ -6,6 +6,8 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VPetLLM.Core.Abstractions.Base;
 using VPetLLM.Core.Data.Database;
+using VPetLLM.Core.Routing;
+using VPetLLM.Core.Services;
 using VPetLLM.Core.Tools;
 using VPetLLM.Handlers.Core;
 using VPetLLM.Utils.Common;
@@ -24,6 +26,20 @@ internal static class ProtocolChecks
         CheckEstimates();
         CheckConnectionPool();
         CheckTextTurn();
+        var settings = (Setting)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Setting));
+        settings.ChatVPetNodes = [new Setting.ChatVPetNodeSetting { Priority = 50 }];
+        settings.OpenAI = new();
+        settings.AddChannel(new Setting.OpenAINodeSetting { Priority = 10 });
+        settings.SyncPrimaryProvider();
+#if WINDOWS
+        const Setting.LLMType expected = Setting.LLMType.ChatVPet;
+#else
+        const Setting.LLMType expected = Setting.LLMType.OpenAI;
+#endif
+        var primary = ChannelRouter.Plan(settings, "Chat").Single();
+        if (settings.Provider != expected || primary != QuickSetupService.GetPrimaryChannel(settings) ||
+            !settings.ChatVPetNodes.Single().Enabled || (primary is Setting.ChatVPetNodeSetting) != (expected == Setting.LLMType.ChatVPet))
+            throw new Exception("Host channel availability must match settings and preserve the other host's configuration");
         await CheckStream("Completions", """
             : heartbeat
             data: not-json

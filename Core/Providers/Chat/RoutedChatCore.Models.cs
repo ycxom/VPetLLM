@@ -13,6 +13,8 @@ namespace VPetLLM.Core.Providers.Chat
         {
             if (node is Setting.FreeNodeSetting)
                 return new List<string> { "auto" };
+            if (node is Setting.ChatVPetNodeSetting)
+                return new List<string> { "ChatVPet" };
 
             // 临时工作 core 只为拿到按渠道代理模式配好的 handler，不发请求、不缓存
             var probe = (Setting.ChannelNodeBase)JsonConvert.DeserializeObject(

@@ -21,6 +21,14 @@
             </StackPanel>
         </RadioButton>
 
+        <RadioButton x:Name="Rb_ChatVPet" Style="{StaticResource QuickCardRadio}" Checked="Mode_Checked">
+            <StackPanel>
+                <TextBlock Style="{StaticResource QuickCardTitle}" Text="ChatVPet"/>
+                <TextBlock Style="{StaticResource QuickHint}"
+                           Text="{utils:Localize KeyPath=QuickSetup.ChatVPetDesc, Default=先启用并配置 ChatVPetProcess。文字对话使用它的模型和计费账户，测试只检查插件是否就绪。}"/>
+            </StackPanel>
+        </RadioButton>
+
         <RadioButton x:Name="Rb_ApiKey" Style="{StaticResource QuickCardRadio}" Checked="Mode_Checked">
             <StackPanel>
                 <TextBlock Style="{StaticResource QuickCardTitle}"

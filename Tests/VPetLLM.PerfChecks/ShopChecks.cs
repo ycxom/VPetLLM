@@ -42,6 +42,16 @@ public class ShopChecks : DispatchProxy
         host.items.Clear();
         if (shop.GetInventorySummary("en") != "Inventory is empty") throw new Exception("stale inventory");
 
+        var meal = new Food { Name = "毒马铃薯", Type = Food.FoodType.Meal, Count = 1 };
+        var drink = new Food { Name = "茶", Type = Food.FoodType.Drink, Count = 2 };
+        host.items.AddRange([meal, drink]);
+        host.foods.AddRange([meal, drink]);
+        shop.RefreshCache();
+        if (!shop.GetSimplifiedFoodListPrompt().Contains("正餐:毒马铃薯; 饮料:茶") ||
+            !shop.GetInventorySummary().Contains("正餐:") || !shop.GetInventorySummary("en").Contains("drink:"))
+            throw new Exception("food subtypes missing from shop or inventory");
+        host.foods.RemoveRange(7, 2);
+
         for (int i = host.foods.Count; i < 1000; i++)
             host.foods.Add(new Food { Name = $"shop_{i:D4}", Type = Food.FoodType.Food });
         shop.RefreshCache();

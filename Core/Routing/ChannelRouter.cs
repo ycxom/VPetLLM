@@ -23,7 +23,10 @@ namespace VPetLLM.Core.Routing
             bool requireVision = false,
             Func<double>? nextDouble = null)
         {
-            var candidates = settings.EnumerateChannels().Where(c => c.Enabled).ToList();
+            var candidates = settings.EnumerateChannels().Where(c => c.CanRoute).ToList();
+            // ChatVPet 的协议只接受对白。先裁掉能力不匹配的节点，防止用途兜底把摘要等发给它。
+            if (requireVision || purpose != "Chat")
+                candidates.RemoveAll(c => c is Setting.ChatVPetNodeSetting);
             if (requireVision)
                 candidates = candidates.Where(c => c.EnableVision).ToList();
 
@@ -36,8 +39,11 @@ namespace VPetLLM.Core.Routing
             foreach (var tier in candidates.GroupBy(c => c.Priority).OrderByDescending(g => g.Key))
                 ordered.AddRange(WeightedShuffle(tier.ToList(), random));
 
-            if (!settings.EnableFallback && ordered.Count > 1)
+            // ChatVPet 使用插件自己的计费账户。既不从别的服务自动切入，也不在发出后重投。
+            if (ordered[0] is Setting.ChatVPetNodeSetting || !settings.EnableFallback)
                 ordered.RemoveRange(1, ordered.Count - 1);
+            else
+                ordered.RemoveAll(n => n is Setting.ChatVPetNodeSetting);
 
             return ordered;
         }

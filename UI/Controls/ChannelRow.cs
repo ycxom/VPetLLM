@@ -35,8 +35,15 @@ namespace VPetLLM.UI.Controls
         // ───── 基本 ─────
         public int Id => Node.Id;
         public string Name => string.IsNullOrWhiteSpace(Node.Name) ? $"#{Node.Id}" : Node.Name;
-        public string ModelText => Node is Setting.FreeNodeSetting ? "auto" : (string.IsNullOrWhiteSpace(Node.Model) ? "—" : Node.Model!);
-        public string? EndpointText => Node.Endpoint;
+        public string ModelText => Node switch
+        {
+            Setting.FreeNodeSetting => "auto",
+            _ when Unsupported => _t("ChatVPet.WpfOnly", "仅支持 WPF 版"),
+            Setting.ChatVPetNodeSetting => _t("ChatVPet.TextOnly", "仅主对话 · 文字"),
+            _ => string.IsNullOrWhiteSpace(Node.Model) ? "—" : Node.Model!
+        };
+        public string? EndpointText => Unsupported ? ModelText : Node is Setting.ChatVPetNodeSetting
+            ? _t("ChatVPet.Billing", "用量统计和计费由 ChatVPetProcess 处理。") : Node.Endpoint;
 
         // ───── 类型 ─────
         public string TypeText => TypeLabel(Node.Kind);
@@ -47,6 +54,7 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Gemini => "G",
             Setting.ChannelKind.Ollama => "O",
             Setting.ChannelKind.LMStudio => "LM",
+            Setting.ChannelKind.ChatVPet => "VP",
             _ => "F"
         };
         public Brush TypeBrush => BrushOf(Node.Kind switch
@@ -56,6 +64,7 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Gemini => "#4285F4",
             Setting.ChannelKind.Ollama => "#F97316",
             Setting.ChannelKind.LMStudio => "#6366F1",
+            Setting.ChannelKind.ChatVPet => "#038387",
             _ => "#16A34A"
         });
         /// <summary>OpenAI 两种协议在徽标下多一行小字区分</summary>
@@ -73,21 +82,31 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Gemini => "Gemini",
             Setting.ChannelKind.Ollama => "Ollama",
             Setting.ChannelKind.LMStudio => "LM Studio",
+            Setting.ChannelKind.ChatVPet => "ChatVPet",
             _ => "Free"
         };
 
         // ───── 状态 ─────
-        public bool Enabled => Node.Enabled;
-        public string StatusText => Node.Enabled ? _t("Status.Enabled", "已启用") : _t("Status.Disabled", "已禁用");
-        public Brush StatusForeground => BrushOf(Node.Enabled ? "#107C10" : "#D13438");
-        public Brush StatusBackground => BrushOf(Node.Enabled ? "#E7F4E7" : "#FBEAEA");
+#if VPET_AVALONIA
+        internal bool Unsupported => Node is Setting.ChatVPetNodeSetting;
+#else
+        internal bool Unsupported => false;
+#endif
+        public bool Enabled => Node.Enabled && !Unsupported;
+        public string StatusText => !Node.Enabled ? _t("Status.Disabled", "已禁用") :
+            Unsupported ? _t("ChatVPet.Unavailable", "不支持") : _t("Status.Enabled", "已启用");
+        public Brush StatusForeground => BrushOf(Enabled ? "#107C10" : "#D13438");
+        public Brush StatusBackground => BrushOf(Enabled ? "#E7F4E7" : "#FBEAEA");
 #if VPET_AVALONIA
         public string ToggleGlyph => "\uF126"; // Remix Icon shut-down-line
 #else
         public string ToggleGlyph => ""; // Power
 #endif
         public Brush ToggleBrush => BrushOf(Node.Enabled ? "#D13438" : "#107C10");
-        public string ToggleTip => Node.Enabled ? _t("Action.Disable", "停用") : _t("Action.Enable", "启用");
+        public string ToggleTip => Node.Enabled ? _t("Action.Disable", "停用") :
+            Unsupported ? ModelText : _t("Action.Enable", "启用");
+        public string TestTip => Node is Setting.ChatVPetNodeSetting
+            ? _t("ChatVPet.Test", "检查就绪状态") : _t("Action.Test", "测试");
 
         // ───── 用途（对应 NewAPI 的分组）─────
         // 显示名来自用途注册表：内置走本地化，插件用途问插件；插件停用后落回原始键
@@ -188,8 +207,10 @@ namespace VPetLLM.UI.Controls
             get
             {
                 if (_isTesting) return _t("Test.Running", "测试中…");
+                if (Unsupported) return "—";
                 return Stats.LastTestOk switch
                 {
+                    true when Node is Setting.ChatVPetNodeSetting => _t("ChatVPet.StatusReady", "已就绪"),
                     true => string.Format(_t("Latency.Ms", "{0} 毫秒"), Stats.LastTestLatencyMs ?? 0),
                     false => _t("Latency.Failed", "失败"),
                     _ => _t("Latency.Untested", "未测试")
@@ -209,10 +230,11 @@ namespace VPetLLM.UI.Controls
             }
         }
 
-        public string? LatencyTip => Stats.LastTestOk == false ? Stats.LastTestError : null;
+        public string? LatencyTip => Unsupported ? ModelText : Stats.LastTestOk == false ? Stats.LastTestError :
+            Node is Setting.ChatVPetNodeSetting ? _t("ChatVPet.TestHint", "仅检查插件是否就绪，不发送对话请求。") : null;
 
         public long LastTestSort => Stats.LastTestedAt?.Ticks ?? 0;
-        public string LastTestText => Stats.LastTestedAt is { } t ? Relative(t) : "—";
+        public string LastTestText => !Unsupported && Stats.LastTestedAt is { } t ? Relative(t) : "—";
 
         // ───── 刷新 ─────
         public void RefreshAll() => OnPropertyChanged(string.Empty);

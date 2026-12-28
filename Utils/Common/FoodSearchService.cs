@@ -163,7 +163,8 @@ namespace VPetLLM.Utils.Common
                 return language == "zh" ? "物品栏为空" : "Inventory is empty";
             }
 
-            var itemsByType = items.GroupBy(i => i.ItemType).ToList();
+            var itemsByType = items.GroupBy(i => i.OriginalItem is Food food
+                ? GetTypeName(i.ItemType, food.Type) : i.ItemType).ToList();
             var parts = new List<string>();
 
             foreach (var group in itemsByType)
@@ -258,23 +259,18 @@ namespace VPetLLM.Utils.Common
         /// <summary>
         /// 获取类型名称（支持通用 Item 系统）
         /// </summary>
-        private string GetTypeName(string itemType, Food.FoodType? foodType)
+        internal static string GetTypeName(string itemType, Food.FoodType? foodType)
         {
-            // 如果是 Food 类型且有具体的 FoodType
-            if (itemType == "Food" && foodType.HasValue)
+            // 同一份正餐在旧版宿主为 Food，在新版为 Food_Meal。优先使用实际子类型。
+            if (foodType.HasValue && foodType != Food.FoodType.Food && foodType != Food.FoodType.Star)
+                return foodType.Value.ToString().ToLowerInvariant();
+            var key = itemType?.ToLowerInvariant() ?? "item";
+            return key switch
             {
-                return foodType.Value switch
-                {
-                    Food.FoodType.Food => "food",
-                    Food.FoodType.Drink => "drink",
-                    Food.FoodType.Drug => "drug",
-                    Food.FoodType.Gift => "gift",
-                    _ => "general"
-                };
-            }
-
-            // 通用 Item 类型
-            return itemType?.ToLower() ?? "item";
+                "food_other" => "food",
+                _ when key.StartsWith("food_", StringComparison.Ordinal) => key[5..],
+                _ => key
+            };
         }
 
         /// <summary>
@@ -510,11 +506,14 @@ namespace VPetLLM.Utils.Common
         /// <summary>
         /// 获取中文类型名称
         /// </summary>
-        private static string GetTypeNameChinese(string typeKey)
+        internal static string GetTypeNameChinese(string typeKey)
         {
             return typeKey switch
             {
                 "food" => "食物",
+                "meal" => "正餐",
+                "snack" => "零食",
+                "functional" => "功能性食品",
                 "drink" => "饮料",
                 "drug" => "药品",
                 "gift" => "礼物",

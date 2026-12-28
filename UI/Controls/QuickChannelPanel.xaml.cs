@@ -19,7 +19,7 @@ using VPetLLM.Utils.Localization;
 namespace VPetLLM.UI.Controls
 {
     /// <summary>
-    /// 简易设置和新手引导共用的"选 AI 服务"面板：把渠道、优先级这些概念收成三张卡片。
+    /// 简易设置和新手引导共用的"选 AI 服务"面板。
     /// 这里只组装草稿，写回设置由外层窗口经 <see cref="QuickSetupService.ApplyChannel"/> 完成。
     /// </summary>
     public partial class QuickChannelPanel : UserControl
@@ -99,6 +99,11 @@ namespace VPetLLM.UI.Controls
 
                 switch (_hasUsablePrimary ? primary : null)
                 {
+#if !VPET_AVALONIA
+                    case Setting.ChatVPetNodeSetting:
+                        Rb_ChatVPet.IsChecked = true;
+                        break;
+#endif
                     case Setting.OpenAINodeSetting openAi:
                         Rb_ApiKey.IsChecked = true;
                         Tb_Url.Text = openAi.Url;
@@ -132,6 +137,10 @@ namespace VPetLLM.UI.Controls
         /// <summary>校验表单并组装草稿。不通过时在面板里显示原因并返回 null。</summary>
         public Setting.ChannelNodeBase? BuildDraft()
         {
+#if !VPET_AVALONIA
+            if (Rb_ChatVPet.IsChecked == true)
+                return QuickSetupService.BuildDraft(_settings!, Setting.ChannelKind.ChatVPet, null, null, null, null);
+#endif
             if (Rb_Free.IsChecked == true)
                 return QuickSetupService.BuildDraft(_settings!, Setting.ChannelKind.Free, null, null, null, null);
 
@@ -172,7 +181,8 @@ namespace VPetLLM.UI.Controls
             {
                 var result = await core.TestChannelAsync(draft);
                 ShowStatus(result.Success
-                        ? T("QuickSetup.TestOk", "连接成功！")
+                        ? draft is Setting.ChatVPetNodeSetting ? T("Channels.ChatVPet.Ready", "ChatVPetProcess 已就绪，未发送对话请求。")
+                            : T("QuickSetup.TestOk", "连接成功！")
                         : string.Format(T("QuickSetup.TestFail", "连接失败：{0}"), result.Error),
                     result.Success);
                 return result.Success;

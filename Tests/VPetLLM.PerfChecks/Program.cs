@@ -21,6 +21,8 @@ internal static class Program
             return ChatBench.Loopback(streaming: true);
         if (args is ["--bench-shop"])
             return ShopChecks.Run();
+        if (args is ["--purchase", var promptPath])
+            return PurchaseChecks.Run(promptPath);
         if (args is ["--bench-log"])
 #if WINDOWS
             return LogChecks.Run();

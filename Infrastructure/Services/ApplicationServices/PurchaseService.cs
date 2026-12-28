@@ -1,11 +1,10 @@
 using VPet_Simulator.Windows.Interface;
-using VPetLLM.Utils.Localization;
 using Timer = System.Timers.Timer;
 
 namespace VPetLLM.Infrastructure.Services.ApplicationServices
 {
     /// <summary>
-    /// 购买服务 - 使用新架构重�?
+    /// 合并宿主物品事件并向模型反馈。
     /// </summary>
     public class PurchaseService : ServiceBase<PurchaseConfiguration>
     {
@@ -109,18 +108,17 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
                     return;
                 }
 
-                if (!Configuration.EnableBuyFeedback)
+                if (!Configuration.EnableBuyFeedback || !_plugin.Settings.EnableBuyFeedback || count <= 0)
                 {
-                    LogDebug("Purchase event: BuyFeedback is disabled, skipping");
+                    LogDebug("Purchase event: feedback disabled or quantity invalid, skipping");
                     return;
                 }
 
-                // 使用PurchaseSourceDetector模块检测购买来�?
                 var purchaseSource = PurchaseSourceDetector.DetectPurchaseSource(source);
                 string sourceDescription = PurchaseSourceDetector.GetPurchaseSourceDescription(purchaseSource);
 
                 // 获取物品类型
-                string itemType = GetItemType(food);
+                string itemType = food.ItemType;
                 LogInformation($"Purchase detected: {food.Name} x{count} from {sourceDescription} (type: {itemType})");
 
                 // 判断是否应该触发AI反馈
@@ -145,38 +143,14 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
             }
         }
 
-        /// <summary>
-        /// 获取物品类型（兼容新旧版本）
-        /// </summary>
-        private string GetItemType(Food food)
-        {
-            try
-            {
-                // 尝试获取 ItemType 属性（新版�?VPet�?
-                var itemTypeProperty = food.GetType().GetProperty("ItemType");
-                if (itemTypeProperty is not null)
-                {
-                    var value = itemTypeProperty.GetValue(food) as string;
-                    if (!string.IsNullOrEmpty(value))
-                    {
-                        return value;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                LogWarning($"GetItemType reflection failed: {ex.Message}");
-            }
-
-            // 默认返回 "Food"
-            return "Food";
-        }
-
         private void AddToPurchaseBatch(Food food, int count, string itemType, string source)
         {
+            // 在宿主回调中读取物品与效果，计时器不再访问可变的商品或效果表。
+            var details = PurchaseFeedback.Describe(food, _plugin.MW, _plugin.Settings.PromptLanguage);
             lock (_purchaseLock)
             {
-                var existingItem = _pendingPurchases.FirstOrDefault(p => p.Name == food.Name && p.ItemType == itemType);
+                var existingItem = _pendingPurchases.FirstOrDefault(p => p.Name == food.Name && p.ItemType == itemType
+                    && p.Source == source && p.Price == food.Price && p.Details == details);
                 if (existingItem is not null)
                 {
                     existingItem.Quantity += count;
@@ -194,6 +168,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
                         PurchaseTime = DateTime.Now,
                         Quantity = count,
                         Description = food.Desc ?? "",
+                        Details = details,
                         OriginalFood = food,
                         Source = source
                     };
@@ -290,128 +265,10 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
 
         private string BuildBatchPurchaseMessage(List<PurchaseItem> purchases)
         {
-            string template = PromptHelper.Get("BuyFeedback_Batch", _plugin.Settings.PromptLanguage);
-
-            if (string.IsNullOrEmpty(template) || template.Contains("[Prompt Missing"))
-            {
-                template = PromptHelper.Get("BuyFeedback_Default", _plugin.Settings.PromptLanguage);
-                if (string.IsNullOrEmpty(template) || template.Contains("[Prompt Missing"))
-                {
-                    return "";
-                }
-
-                var firstItem = purchases[0];
-                return template
-                    .Replace("{ItemName}", firstItem.Name)
-                    .Replace("{ItemType}", GetItemTypeName(firstItem.ItemType, firstItem.FoodType))
-                    .Replace("{ItemPrice}", firstItem.Price.ToString("F2"))
-                    .Replace("{EmotionState}", GetCurrentEmotionState());
-            }
-
-            var itemList = new List<string>();
-            double totalPrice = 0;
-            var itemsByType = purchases.GroupBy(p => p.ItemType).ToList();
-
-            foreach (var purchase in purchases)
-            {
-                string itemDesc = purchase.Quantity > 1
-                    ? $"{purchase.Name} x{purchase.Quantity}"
-                    : purchase.Name;
-                itemList.Add(itemDesc);
-                totalPrice += purchase.Price * purchase.Quantity;
-            }
-
-            var typeStats = new List<string>();
-            foreach (var typeGroup in itemsByType)
-            {
-                int totalQuantity = typeGroup.Sum(p => p.Quantity);
-                string typeName = GetItemTypeName(typeGroup.Key, typeGroup.First().FoodType);
-                typeStats.Add($"{typeName}({totalQuantity})");
-            }
-
-            string separator = _plugin.Settings.PromptLanguage.StartsWith("zh") ? "、" : ", ";
-            string message = template
-                .Replace("{ItemCount}", purchases.Count.ToString())
-                .Replace("{ItemList}", string.Join(separator, itemList))
-                .Replace("{TotalPrice}", totalPrice.ToString("F2"))
-                .Replace("{TypeStats}", string.Join(separator, typeStats))
-                .Replace("{EmotionState}", GetCurrentEmotionState())
-                .Replace("{CurrentHealth}", $"{(_plugin.MW.Core.Save.Health / 100.0 * 100):F0}%")
-                .Replace("{CurrentMood}", $"{(_plugin.MW.Core.Save.Feeling / _plugin.MW.Core.Save.FeelingMax * 100):F0}%")
-                .Replace("{CurrentMoney}", _plugin.MW.Core.Save.Money.ToString("F2"))
-                .Replace("{CurrentHunger}", $"{(_plugin.MW.Core.Save.StrengthFood / _plugin.MW.Core.Save.StrengthMax * 100):F0}%")
-                .Replace("{CurrentThirst}", $"{(_plugin.MW.Core.Save.StrengthDrink / _plugin.MW.Core.Save.StrengthMax * 100):F0}%")
-                .Replace("{PurchaseTime}", DateTime.Now.ToString("HH:mm:ss"));
-
-            return message;
-        }
-
-        /// <summary>
-        /// 获取物品类型名称（支持通用 Item 系统�?
-        /// </summary>
-        private string GetItemTypeName(string itemType, Food.FoodType? foodType = null)
-        {
-            // 如果�?Food 类型且有具体�?FoodType，使用更详细的分�?
-            if (itemType == "Food" && foodType.HasValue)
-            {
-                string key = foodType.Value switch
-                {
-                    Food.FoodType.Food => "ItemType.Food",
-                    Food.FoodType.Drink => "ItemType.Drink",
-                    Food.FoodType.Drug => "ItemType.Drug",
-                    Food.FoodType.Gift => "ItemType.Gift",
-                    _ => "ItemType.General"
-                };
-
-                string result = LanguageHelper.Get(key, _plugin.Settings.Language);
-                if (!string.IsNullOrEmpty(result) && !result.Contains("["))
-                {
-                    return result;
-                }
-                return foodType.Value.ToString().ToLower();
-            }
-
-            // 通用 Item 类型处理
-            string itemKey = itemType switch
-            {
-                "Food" => "ItemType.Food",
-                "Tool" => "ItemType.Tool",
-                "Toy" => "ItemType.Toy",
-                "Item" => "ItemType.Item",
-                _ => "ItemType.General"
-            };
-
-            string itemResult = LanguageHelper.Get(itemKey, _plugin.Settings.Language);
-            if (!string.IsNullOrEmpty(itemResult) && !itemResult.Contains("["))
-            {
-                return itemResult;
-            }
-
-            // 降级：返回原始类型名
-            return itemType.ToLower();
-        }
-
-        private string GetCurrentEmotionState()
-        {
-            var feeling = _plugin.MW.Core.Save.Feeling;
-            var health = _plugin.MW.Core.Save.Health;
-
-            string key;
-            if (health < 50)
-                key = "EmotionState.Unwell";
-            else if (feeling > 80)
-                key = "EmotionState.VeryHappy";
-            else if (feeling > 60)
-                key = "EmotionState.Happy";
-            else if (feeling > 40)
-                key = "EmotionState.Normal";
-            else if (feeling > 20)
-                key = "EmotionState.Unhappy";
-            else
-                key = "EmotionState.VeryUnhappy";
-
-            string result = LanguageHelper.Get(key, _plugin.Settings.Language);
-            return string.IsNullOrEmpty(result) || result.Contains("[") ? "normal" : result;
+            var save = _plugin.MW.Core.Save;
+            return PurchaseFeedback.Build(purchases, _plugin.Settings.PromptLanguage,
+                save.Health, save.Feeling / save.FeelingMax * 100, save.Money,
+                save.StrengthFood / save.StrengthMax * 100, save.StrengthDrink / save.StrengthMax * 100);
         }
 
         protected override void OnDispose()
@@ -438,6 +295,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
         public DateTime PurchaseTime { get; set; }
         public int Quantity { get; set; } = 1;
         public string Description { get; set; } = "";
+        internal string Details { get; set; } = "";
         public Food? OriginalFood { get; set; }
         public string Source { get; set; } = "";
     }

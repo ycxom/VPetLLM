@@ -93,6 +93,7 @@ namespace VPetLLM.UI.Windows
             {
                 null => T("QuickSetup.NoChannel", "还没有选择 AI 服务"),
                 Setting.FreeNodeSetting => T("QuickSetup.FreeSummary", "免费服务"),
+                Setting.ChatVPetNodeSetting => "ChatVPet",
                 _ when !QuickSetupService.IsChannelConfigured(primary) => T("QuickSetup.NoChannel", "还没有选择 AI 服务"),
                 _ => string.IsNullOrWhiteSpace(primary.Model) ? primary.Name : $"{primary.Name} · {primary.Model}"
             };

@@ -26,7 +26,7 @@ namespace VPetLLM.Core.Services
         /// </summary>
         public static bool ShouldShowOnboarding(Setting settings)
             => !settings.OnboardingCompleted
-               && !settings.EnumerateChannels().Any(c => c.Enabled && IsChannelConfigured(c));
+               && !settings.EnumerateChannels().Any(c => c.CanRoute && IsChannelConfigured(c));
 
         /// <summary>
         /// 引导里默认选中哪个设置界面。首次用简易界面；手动重开时保持现状，
@@ -38,7 +38,7 @@ namespace VPetLLM.Core.Services
         /// <summary>和路由选路同一顺序取主渠道；没有启用的渠道时返回 null。</summary>
         public static Setting.ChannelNodeBase? GetPrimaryChannel(Setting settings)
             => settings.EnumerateChannels()
-                .Where(c => c.Enabled)
+                .Where(c => c.CanRoute)
                 .OrderByDescending(c => c.Priority)
                 .ThenByDescending(c => c.Weight)
                 .ThenBy(c => c.Id)
@@ -99,7 +99,7 @@ namespace VPetLLM.Core.Services
             target.Enabled = true;
 
             var others = settings.EnumerateChannels()
-                .Where(c => c.Enabled && !ReferenceEquals(c, target))
+                .Where(c => c.CanRoute && !ReferenceEquals(c, target))
                 .Select(c => c.Priority)
                 .ToList();
             if (others.Count > 0 && others.Max() >= target.Priority)

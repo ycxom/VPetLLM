@@ -3,7 +3,7 @@ namespace VPetLLM
     /// <summary>
     /// 统一渠道模型。
     ///
-    /// 存储层仍是五张按类型分开的节点表（OpenAINodes / GeminiNodes / …），这样旧版本读得回来、
+    /// 存储层仍是按类型分开的节点列表（OpenAINodes / GeminiNodes / …），这样旧版本读得回来、
     /// 其它按类型读节点的代码（识图节点、诊断、配置优化）也不必跟着改。统一发生在两处：
     /// 所有节点共用 <see cref="ChannelNodeBase"/>（Id / 优先级 / 权重 / 统计），
     /// 以及 <see cref="Core.Routing.ChannelRouter"/> 跨类型按优先级 + 权重挑渠道。
@@ -26,7 +26,22 @@ namespace VPetLLM
             Gemini,
             Ollama,
             LMStudio,
-            Free
+            Free,
+            ChatVPet
+        }
+
+        // 插件自己持有端点、凭证和采样设置。这里只保存路由信息，默认不添加此渠道。
+        public List<ChatVPetNodeSetting> ChatVPetNodes { get; set; } = new();
+
+        public sealed class ChatVPetNodeSetting : ChannelNodeBase
+        {
+            public ChatVPetNodeSetting()
+            {
+                Name = Model = "ChatVPet";
+                Mode = ChannelMode.ChatOnly;
+            }
+
+            [JsonIgnore] public override ChannelKind Kind => ChannelKind.ChatVPet;
         }
 
         public enum OpenAIApiFormat
@@ -56,7 +71,7 @@ namespace VPetLLM
         }
 
         /// <summary>
-        /// 五种渠道节点的公共部分。子类只放各自独有的字段（地址、密钥、协议）。
+        /// 渠道节点的公共部分。子类只放各自独有的字段（地址、密钥、协议）。
         /// </summary>
         public abstract class ChannelNodeBase
         {
@@ -65,6 +80,12 @@ namespace VPetLLM
 
             public string Name { get; set; } = "";
             public bool Enabled { get; set; } = true;
+            // 两种宿主可能共用配置。保留用户在 WPF 上的选择，不让不支持的节点参与本机路由。
+#if VPET_AVALONIA
+            internal bool CanRoute => Enabled && this is not ChatVPetNodeSetting;
+#else
+            internal bool CanRoute => Enabled;
+#endif
             public string? Model { get; set; }
             public double Temperature { get; set; } = 0.7;
             public int MaxTokens { get; set; } = 2048;
@@ -99,7 +120,7 @@ namespace VPetLLM
 
             [JsonIgnore] public abstract ChannelKind Kind { get; }
 
-            /// <summary>请求地址，无地址的渠道（Free）为 null。</summary>
+            /// <summary>插件托管或内置渠道没有自定义请求地址。</summary>
             [JsonIgnore] public virtual string? Endpoint => null;
         }
 
@@ -110,11 +131,12 @@ namespace VPetLLM
             ChannelKind.Gemini => LLMType.Gemini,
             ChannelKind.Ollama => LLMType.Ollama,
             ChannelKind.LMStudio => LLMType.LMStudio,
+            ChannelKind.ChatVPet => LLMType.ChatVPet,
             _ => LLMType.Free
         };
 
         /// <summary>
-        /// 所有渠道，按存储顺序（OpenAI、Gemini、Ollama、LM Studio、Free）。
+        /// 所有渠道，按存储顺序（OpenAI、Gemini、Ollama、LM Studio、Free、ChatVPet）。
         /// 返回快照，调用方可以一边遍历一边增删。
         /// </summary>
         public List<ChannelNodeBase> EnumerateChannels()
@@ -125,6 +147,7 @@ namespace VPetLLM
             if (Ollama?.OllamaNodes is { } ol) all.AddRange(ol);
             if (LMStudio?.LMStudioNodes is { } lm) all.AddRange(lm);
             if (Free?.FreeNodes is { } fr) all.AddRange(fr);
+            if (ChatVPetNodes is { } cv) all.AddRange(cv);
             return all;
         }
 
@@ -136,6 +159,7 @@ namespace VPetLLM
             ChannelKind.Gemini => new GeminiNodeSetting { Model = "gemini-1.5-flash" },
             ChannelKind.Ollama => new OllamaNodeSetting(),
             ChannelKind.LMStudio => new LMStudioNodeSetting(),
+            ChannelKind.ChatVPet => new ChatVPetNodeSetting(),
             _ => new FreeNodeSetting()
         };
 
@@ -149,6 +173,7 @@ namespace VPetLLM
                 case OllamaNodeSetting n: Ollama.OllamaNodes.Add(n); break;
                 case LMStudioNodeSetting n: LMStudio.LMStudioNodes.Add(n); break;
                 case FreeNodeSetting n: Free.FreeNodes.Add(n); break;
+                case ChatVPetNodeSetting n: ChatVPetNodes.Add(n); break;
             }
 
             if (node.Id <= 0)
@@ -165,6 +190,7 @@ namespace VPetLLM
                 OllamaNodeSetting n => Ollama.OllamaNodes.Remove(n),
                 LMStudioNodeSetting n => LMStudio.LMStudioNodes.Remove(n),
                 FreeNodeSetting n => Free.FreeNodes.Remove(n),
+                ChatVPetNodeSetting n => ChatVPetNodes.Remove(n),
                 _ => false
             };
             if (removed) SyncFreeContainer();
@@ -220,6 +246,12 @@ namespace VPetLLM
             target.Id = source.Id;
             target.Name = source.Name == defaultOfSource.Name ? target.Name : source.Name;
             target.Enabled = source.Enabled;
+            target.Priority = source.Priority;
+            target.Weight = source.Weight;
+            // 由插件托管的渠道与普通渠道之间只延续身份和排序，不能带入模型参数或上次测试结果。
+            if (source is ChatVPetNodeSetting || target is ChatVPetNodeSetting)
+                return target;
+
             target.Temperature = source.Temperature;
             target.MaxTokens = source.MaxTokens;
             target.EnableAdvanced = source.EnableAdvanced;
@@ -231,8 +263,6 @@ namespace VPetLLM
             target.Mode = source.Mode;
             target.PluginModeId = source.PluginModeId;
             target.ProxyMode = source.ProxyMode;
-            target.Priority = source.Priority;
-            target.Weight = source.Weight;
             target.Stats = source.Stats;
 
             var sourceUrl = UrlOf(source);
@@ -293,6 +323,7 @@ namespace VPetLLM
             OllamaNodeSetting => Ollama.OllamaNodes,
             LMStudioNodeSetting => LMStudio.LMStudioNodes,
             FreeNodeSetting => Free.FreeNodes,
+            ChatVPetNodeSetting => ChatVPetNodes,
             _ => null
         };
 
@@ -330,7 +361,7 @@ namespace VPetLLM
         public void SyncPrimaryProvider()
         {
             var primary = EnumerateChannels()
-                .Where(c => c.Enabled)
+                .Where(c => c.CanRoute)
                 .OrderByDescending(c => c.Priority)
                 .ThenByDescending(c => c.Weight)
                 .ThenBy(c => c.Id)
@@ -497,6 +528,7 @@ namespace VPetLLM
             LLMType.Gemini => (Gemini.EnableLoadBalancing, Gemini.CurrentNodeIndex),
             LLMType.Ollama => (Ollama.EnableLoadBalancing, Ollama.CurrentNodeIndex),
             LLMType.LMStudio => (LMStudio.EnableLoadBalancing, LMStudio.CurrentNodeIndex),
+            LLMType.ChatVPet => (false, 0),
             _ => (Free.EnableLoadBalancing, Free.CurrentNodeIndex)
         };
     }

@@ -153,11 +153,12 @@ namespace VPetLLM.Core.Abstractions.Base
         internal void ForwardFailure(string text) => ReportFailure(text);
 
         // 简单问答一次提交。旧式压缩需要在每条消息前判定阈值，工具轨迹、图片仍按原顺序保存。
-        private protected async Task PersistTurnAsync(Message? user, string reply, Core.Tools.NativeToolLoopResult? loop = null)
+        private protected async Task PersistTurnAsync(Message? user, string reply, Core.Tools.NativeToolLoopResult? loop = null,
+            bool allowSummarization = true)
         {
             if (!KeepContextEnabled) return;
             Message Assistant() => new() { Role = "assistant", Content = PrepareAssistantHistoryContent(reply) };
-            if (user is not null && !user.HasImage && !HistoryManager.CompressionEnabled && loop?.Transcript.Count is null or 0)
+            if (user is not null && !user.HasImage && (!allowSummarization || !HistoryManager.CompressionEnabled) && loop?.Transcript.Count is null or 0)
             {
                 HistoryManager.AddTextTurn(user, Assistant());
             }
@@ -168,7 +169,7 @@ namespace VPetLLM.Core.Abstractions.Base
                 await HistoryManager.AddMessage(Assistant());
             }
             SaveHistory();
-            TriggerOverflowCheckAfterSuccess();
+            if (allowSummarization) TriggerOverflowCheckAfterSuccess();
         }
 
         /// <summary>

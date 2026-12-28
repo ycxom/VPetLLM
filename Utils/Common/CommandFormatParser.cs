@@ -60,6 +60,10 @@ namespace VPetLLM.Utils.Common
     /// </summary>
     public static class CommandFormatParser
     {
+        // 切换渠道需要逐条提取历史对白，避免为每条历史重新编译同一个表达式。
+        private static readonly Regex NewCommand = new(@"<\|\s*(\w+)\s*_begin\s*\|>(.*?)<\|\s*\1\s*_end\s*\|>",
+            RegexOptions.Compiled | RegexOptions.Singleline);
+
         /// <summary>
         /// Detects which format(s) are present in the text
         /// </summary>
@@ -105,10 +109,7 @@ namespace VPetLLM.Utils.Common
 
             // Regex pattern for new format: <|command_type_begin|> ... <|command_type_end|>
             // This pattern handles whitespace variations and extracts command type and parameters
-            var regex = new Regex(@"<\|\s*(\w+)\s*_begin\s*\|>(.*?)<\|\s*\1\s*_end\s*\|>",
-                RegexOptions.Compiled | RegexOptions.Singleline);
-
-            var matches = regex.Matches(text);
+            var matches = NewCommand.Matches(text);
 
             foreach (Match match in matches)
             {

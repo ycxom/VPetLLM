@@ -45,6 +45,7 @@ namespace VPetLLM.Core.Providers.Chat
             Setting.LLMType.Gemini => "Gemini",
             Setting.LLMType.Ollama => "Ollama",
             Setting.LLMType.LMStudio => "LM Studio",
+            Setting.LLMType.ChatVPet => "ChatVPet",
             _ => "Free"
         };
 
@@ -65,6 +66,7 @@ namespace VPetLLM.Core.Providers.Chat
         public override async Task<string> Summarize(string systemPrompt, string userContent, string purpose)
         {
             var plan = ChannelRouter.Plan(Settings!, purpose);
+            plan.RemoveAll(n => n is Setting.ChatVPetNodeSetting);
             if (plan.Count == 0)
                 throw new SummarizeFailedException(NoChannelMessage(false));
 
@@ -208,6 +210,7 @@ namespace VPetLLM.Core.Providers.Chat
             Setting.OllamaNodeSetting n => new OllamaChatCore(n, host),
             Setting.LMStudioNodeSetting n => new LMStudioChatCore(n, host),
             Setting.FreeNodeSetting n => new FreeChatCore(n, host),
+            Setting.ChatVPetNodeSetting n => new ChatVPetChatCore(n, host),
             _ => throw new NotSupportedException($"未知的渠道类型: {node.GetType().Name}")
         };
 
@@ -246,7 +249,10 @@ namespace VPetLLM.Core.Providers.Chat
             ChannelTestResult result;
             try
             {
-                var request = worker.Summarize(ProbePromptFor(probe), "ping");
+                // 插件账户按实际推理计费。批量测试也只能检查配置及协议，不发 ping。
+                var request = worker is ChatVPetChatCore chatVPet
+                    ? chatVPet.CheckAsync(cancellationToken)
+                    : worker.Summarize(ProbePromptFor(probe), "ping");
                 var finished = await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(timeout), cancellationToken));
                 sw.Stop();
 
