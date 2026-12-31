@@ -167,8 +167,12 @@
                 <StackPanel>
                     <TextBlock Text="{utils:Localize KeyPath=Channels.Title, Default=渠道管理}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" />
                     <TextBlock x:Name="Text_Summary" Margin="0,4,0,0" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="Text_FreeQuota" Margin="0,6,0,0" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
-                <Button x:Name="Button_LocalDeploy" Grid.Column="1" Padding="14,6" Margin="12,0,0,0" VerticalAlignment="Center" Content="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}" Click="Button_LocalDeploy_Click" ToolTip.Tip="{utils:Localize KeyPath=QuickSetup.OllamaDeployDesc, Default=不用 API Key，帮你装好 Ollama 和适合这台电脑的模型，对话不离开这台电脑。}" Classes="PrimaryButton" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <Button Classes="SecondaryButton" Padding="14,6" Margin="12,0,0,6" HorizontalAlignment="Stretch" Click="Quota_Click" Content="{utils:Localize KeyPath=Channels.Quota.Title, Default=额度查询}" />
+                    <Button x:Name="Button_LocalDeploy" Padding="14,6" Margin="12,0,0,0" VerticalAlignment="Center" Content="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}" Click="Button_LocalDeploy_Click" ToolTip.Tip="{utils:Localize KeyPath=QuickSetup.OllamaDeployDesc, Default=不用 API Key，帮你装好 Ollama 和适合这台电脑的模型，对话不离开这台电脑。}" Classes="PrimaryButton" />
+                </StackPanel>
             </Grid>
 
             <!-- 工具栏 -->
@@ -306,7 +310,7 @@
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal">
                                             <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Edit, Default=编辑}" Click="RowEdit_Click" Classes="IconButton" />
-                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.Test, Default=测试}" Click="RowTest_Click" Classes="IconButton" />
+                                            <Button Content="" Tag="{Binding}" ToolTip.Tip="{Binding TestTip}" Click="RowTest_Click" Classes="IconButton" />
                                             <Button Content="{Binding ToggleGlyph}" Tag="{Binding}" Foreground="{Binding ToggleBrush}" ToolTip.Tip="{Binding ToggleTip}" Click="RowToggle_Click" Classes="IconButton" />
                                             <Button Content="" Tag="{Binding}" ToolTip.Tip="{utils:Localize KeyPath=Channels.Action.More, Default=更多}" Click="RowMore_Click" Classes="IconButton" />
                                         </StackPanel>
@@ -382,7 +386,7 @@
                                         <TextBox x:Name="Ed_KeyPlain" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="120" FontFamily="Consolas" VerticalContentAlignment="Top" IsVisible="False" Classes="FormTextBox" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                                     </Grid>
                                 </DockPanel>
-                                <TextBlock Text="{utils:Localize KeyPath=Channels.Hint.ApiKey, Default=可填多个 Key（换行或逗号分隔），每次请求随机选用一个。}" Classes="FormHint" />
+                                <TextBlock x:Name="Ed_KeyHint" Classes="FormHint" />
                             </StackPanel>
 
                             <StackPanel x:Name="Ed_ModelRow" Margin="0,0,0,12">
@@ -402,6 +406,7 @@
 
                             <CheckBox x:Name="Ed_GeminiOpenAIAuth" Margin="112,0,0,12" FontSize="13" Content="{utils:Localize KeyPath=Channels.Field.GeminiOpenAIAuth, Default=使用 Bearer 鉴权（OpenAI 兼容网关）}" Classes="ModernCheckBox" />
 
+                            <TextBlock x:Name="Ed_FreeQuota" Margin="112,0,0,4" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                             <TextBlock x:Name="Ed_FreeInfo" Margin="112,0,0,4" Classes="FormHint" />
                         </StackPanel>
                     </Border>
@@ -419,9 +424,10 @@
                                 <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Weight, Default=权重}" Width="NaN" Margin="28,0,12,0" Classes="FormLabel" />
                                 <TextBox x:Name="Ed_Weight" Width="110" Classes="FormTextBox" />
                             </DockPanel>
-                            <TextBlock Margin="112,-8,0,12" Text="{utils:Localize KeyPath=Channels.Hint.Priority, Default=优先级越大越先用，整层失败才轮到下一层；同一优先级内按权重随机分配，权重都为 0 时平均分配。}" Classes="FormHint" />
+                            <TextBlock x:Name="Ed_PriorityHint" Margin="112,-8,0,12" Text="{utils:Localize KeyPath=Channels.Hint.Priority, Default=优先级越大越先用，整层失败才轮到下一层；同一优先级内按权重随机分配，权重都为 0 时平均分配。}" Classes="FormHint" />
+                            <TextBlock x:Name="Ed_ChatVPetRoutingHint" Margin="112,-8,0,12" IsVisible="False" Text="{utils:Localize KeyPath=Channels.ChatVPet.Routing, Default=优先级越高越先用，同级按权重分配。ChatVPet 请求失败后不会自动切换渠道，避免重复计费。}" Classes="FormHint" />
 
-                            <DockPanel LastChildFill="True" Classes="FormRow">
+                            <DockPanel x:Name="Ed_PurposeRow" LastChildFill="True" Classes="FormRow">
                                 <TextBlock Text="{utils:Localize KeyPath=Channels.Field.Mode, Default=用途}" Classes="FormLabel" />
                                 <StackPanel x:Name="Ed_PurposeArea" Margin="12,0,0,0">
                                     <CheckBox x:Name="Ed_AllPurposes" Margin="0,0,0,4" FontSize="13" Content="{utils:Localize KeyPath=Channels.Purpose.All, Default=无限制（聊天、总结和所有插件用途都用）}" Click="Ed_AllPurposes_Click" Classes="ModernCheckBox" />
@@ -439,7 +445,7 @@
                     </Border>
 
                     <!-- 模型能力 -->
-                    <Border Classes="FormSection">
+                    <Border x:Name="Ed_CapabilitySection" Classes="FormSection">
                         <StackPanel>
                             <TextBlock Text="{utils:Localize KeyPath=Channels.Section.Capability, Default=模型能力}" Classes="FormSectionTitle" />
                             <CheckBox x:Name="Ed_Streaming" Margin="112,0,0,10" FontSize="13" Content="{utils:Localize KeyPath=LLM_Settings.EnableStreaming, Default=流式输出}" Classes="ModernCheckBox" />
@@ -454,10 +460,10 @@
                     </Border>
 
                     <!-- 生成参数 -->
-                    <Border Classes="FormSection">
+                    <Border x:Name="Ed_GenerationSection" Classes="FormSection">
                         <StackPanel>
                             <TextBlock Text="{utils:Localize KeyPath=Channels.Section.Generation, Default=生成参数}" Classes="FormSectionTitle" />
-                            <CheckBox x:Name="Ed_Advanced" Margin="112,0,0,12" FontSize="13" Content="{utils:Localize KeyPath=Channels.Field.Advanced, Default=自定义温度和最大输出（不勾选则不发送这两个参数）}" Click="Ed_Advanced_Click" Classes="ModernCheckBox" />
+                            <CheckBox x:Name="Ed_Advanced" Margin="112,0,0,12" FontSize="13" Click="Ed_Advanced_Click" Classes="ModernCheckBox" />
                             <StackPanel x:Name="Ed_AdvancedPanel">
                                 <DockPanel LastChildFill="False" Classes="FormRow">
                                     <TextBlock Text="{utils:Localize KeyPath=LLM_Settings.Temperature, Default=温度}" Classes="FormLabel" />
@@ -482,7 +488,7 @@
                     <Button x:Name="Ed_Test" DockPanel.Dock="Left" Padding="14,7" Click="Ed_Test_Click" Classes="SecondaryButton">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
-                            <TextBlock Text="{utils:Localize KeyPath=Channels.TestThis, Default=测试连接}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="Ed_TestLabel" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="Ed_TestResult" Margin="12,0,12,0" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />

@@ -12,6 +12,8 @@ namespace VPetLLM.Core.Services
         public static bool IsChannelConfigured(Setting.ChannelNodeBase node) => node switch
         {
             Setting.FreeNodeSetting => true,
+            Setting.ChatVPetNodeSetting c => c.UsePlugin || (HasText(c.Model) &&
+                Uri.TryCreate(c.ApiUrl, UriKind.Absolute, out var endpoint) && endpoint.Scheme is "http" or "https"),
             // 本地转发服务常常不要密钥，改过地址也算配置过
             Setting.OpenAINodeSetting o => HasText(o.ApiKey)
                                            || NormalizeUrl(o.Url) != NormalizeUrl(new Setting.OpenAINodeSetting().Url),
@@ -46,8 +48,17 @@ namespace VPetLLM.Core.Services
 
         /// <summary>同类型、同地址的现有渠道。简易模式复用它，免得每保存一次就多一条渠道。</summary>
         public static Setting.ChannelNodeBase? FindExisting(Setting settings, Setting.ChannelKind kind, string? url)
-            => settings.EnumerateChannels().FirstOrDefault(c =>
-                c.Kind == kind && NormalizeUrl(c.Endpoint) == NormalizeUrl(url));
+        {
+            // 简易设置不选 Free 节点。优先恢复之前的主聊天节点，不能把专用摘要节点提升为主聊天。
+            if (kind == Setting.ChannelKind.Free)
+                return settings.Free?.FreeNodes?.Where(n => Setting.IsNodeMatchingPurposes(n, "Chat"))
+                    .OrderByDescending(n => n.Enabled).ThenByDescending(n => n.Priority)
+                    .ThenByDescending(n => n.Weight).ThenBy(n => n.Id).FirstOrDefault();
+            return settings.EnumerateChannels().FirstOrDefault(c =>
+                c.Kind == kind && (kind == Setting.ChannelKind.ChatVPet
+                    ? (c.Endpoint ?? "").Trim().TrimEnd('/') == (url ?? "").Trim().TrimEnd('/')
+                    : NormalizeUrl(c.Endpoint) == NormalizeUrl(url)));
+        }
 
         /// <summary>
         /// 组装一个待测试、待保存的渠道副本，不改动设置。
@@ -66,6 +77,10 @@ namespace VPetLLM.Core.Services
 
             switch (draft)
             {
+                case Setting.ChatVPetNodeSetting c:
+                    if (HasText(url)) c.ApiUrl = url!.Trim();
+                    if (!c.UsePlugin && HasText(apiKey)) c.ApiKey = apiKey!.Trim();
+                    break;
                 case Setting.OpenAINodeSetting o:
                     o.Url = url!.Trim();
                     if (HasText(apiKey)) o.ApiKey = apiKey!.Trim();
@@ -92,8 +107,9 @@ namespace VPetLLM.Core.Services
                 settings.AddChannel(draft);
                 target = draft;
             }
-            else
+            else if (target is not Setting.FreeNodeSetting)
             {
+                // 简易页没有 Free 参数，只需启用并提升优先级。保留完整设置中的参数及统计。
                 Setting.CopyChannelInto(draft, target);
             }
             target.Enabled = true;

@@ -10,7 +10,8 @@ internal enum ChatStreamFormat { Completions, Responses, Gemini, Ollama }
 internal static class ChatStream
 {
     public static async Task<(string Text, long Usage, string? Error)> ReadAsync(HttpContent content,
-        StreamingCommandProcessor processor, Action<string>? onChunk, ChatStreamFormat format = ChatStreamFormat.Completions)
+        StreamingCommandProcessor processor, Action<string>? onChunk, ChatStreamFormat format = ChatStreamFormat.Completions,
+        ulong? freeAccount = null)
     {
         var token = InterruptManager.Token;
         using var stream = await content.ReadAsStreamAsync();
@@ -35,7 +36,7 @@ internal static class ChatStream
 
             try
             {
-                var frame = Parse(json, format);
+                var frame = Parse(json, format, freeAccount);
                 if (frame.Usage > 0) usage = frame.Usage;
                 error ??= frame.Error;
                 if (!string.IsNullOrEmpty(frame.Delta))
@@ -65,7 +66,7 @@ internal static class ChatStream
         }
     }
 
-    private static (string? Delta, long Usage, string? Error, bool Done) Parse(ReadOnlyMemory<char> json, ChatStreamFormat format)
+    private static (string? Delta, long Usage, string? Error, bool Done) Parse(ReadOnlyMemory<char> json, ChatStreamFormat format, ulong? freeAccount)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -91,6 +92,8 @@ internal static class ChatStream
                 break;
             default:
                 var choice = First(Field(root, "choices"u8));
+                if (freeAccount is ulong account && choice.ValueKind == JsonValueKind.Undefined)
+                    FreeChatQuota.ReadFrame(account, Field(root, "vpet_quota"u8));
                 delta = Field(Field(choice, "delta"u8), "content"u8);
                 break;
         }

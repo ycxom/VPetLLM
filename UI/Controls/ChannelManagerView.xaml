@@ -225,11 +225,17 @@
                                FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}"/>
                     <TextBlock x:Name="Text_Summary" Margin="0,4,0,0" FontSize="12"
                                Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="Text_FreeQuota" Margin="0,6,0,0" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{StaticResource PrimaryTextBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
-                <Button x:Name="Button_LocalDeploy" Grid.Column="1" Style="{StaticResource PrimaryButton}"
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <Button Style="{StaticResource SecondaryButton}" Padding="14,6" Margin="12,0,0,6" Click="Quota_Click"
+                        Content="{utils:Localize KeyPath=Channels.Quota.Title, Default=额度查询}"/>
+                <Button x:Name="Button_LocalDeploy" Style="{StaticResource PrimaryButton}"
                         Padding="14,6" Margin="12,0,0,0" VerticalAlignment="Center" Click="Button_LocalDeploy_Click"
                         Content="{utils:Localize KeyPath=OllamaManager.Title, Default=一键化本地部署}"
                         ToolTip="{utils:Localize KeyPath=QuickSetup.OllamaDeployDesc, Default=不用 API Key，帮你装好 Ollama 和适合这台电脑的模型，对话不离开这台电脑。}"/>
+                </StackPanel>
             </Grid>
 
             <!-- 工具栏 -->
@@ -519,8 +525,7 @@
                                                  VerticalScrollBarVisibility="Auto" FontFamily="Consolas" VerticalContentAlignment="Top"/>
                                     </Grid>
                                 </DockPanel>
-                                <TextBlock Style="{StaticResource FormHint}"
-                                           Text="{utils:Localize KeyPath=Channels.Hint.ApiKey, Default=可填多个 Key（换行或逗号分隔），每次请求随机选用一个。}"/>
+                                <TextBlock x:Name="Ed_KeyHint" Style="{StaticResource FormHint}"/>
                             </StackPanel>
 
                             <StackPanel x:Name="Ed_ModelRow" Margin="0,0,0,12">
@@ -544,6 +549,8 @@
                             <CheckBox x:Name="Ed_GeminiOpenAIAuth" Style="{StaticResource ModernCheckBox}" Margin="112,0,0,12" FontSize="13"
                                       Content="{utils:Localize KeyPath=Channels.Field.GeminiOpenAIAuth, Default=使用 Bearer 鉴权（OpenAI 兼容网关）}"/>
 
+                            <TextBlock x:Name="Ed_FreeQuota" Margin="112,0,0,4" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryTextBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                             <TextBlock x:Name="Ed_FreeInfo" Style="{StaticResource FormHint}" Margin="112,0,0,4"/>
                         </StackPanel>
                     </Border>
@@ -564,7 +571,7 @@
                             </DockPanel>
                             <TextBlock x:Name="Ed_PriorityHint" Style="{StaticResource FormHint}" Margin="112,-8,0,12"
                                        Text="{utils:Localize KeyPath=Channels.Hint.Priority, Default=优先级越大越先用，整层失败才轮到下一层；同一优先级内按权重随机分配，权重都为 0 时平均分配。}"/>
-                            <TextBlock x:Name="Ed_ChatVPetRoutingHint" Style="{StaticResource FormHint}" Margin="112,-8,0,0" Visibility="Collapsed"
+                            <TextBlock x:Name="Ed_ChatVPetRoutingHint" Style="{StaticResource FormHint}" Margin="112,-8,0,12" Visibility="Collapsed"
                                        Text="{utils:Localize KeyPath=Channels.ChatVPet.Routing, Default=优先级越高越先用，同级按权重分配。ChatVPet 请求失败后不会自动切换渠道，避免重复计费。}"/>
 
                             <DockPanel x:Name="Ed_PurposeRow" Style="{StaticResource FormRow}" LastChildFill="True">
@@ -613,7 +620,6 @@
                         <StackPanel>
                             <TextBlock Style="{StaticResource FormSectionTitle}" Text="{utils:Localize KeyPath=Channels.Section.Generation, Default=生成参数}"/>
                             <CheckBox x:Name="Ed_Advanced" Style="{StaticResource ModernCheckBox}" Margin="112,0,0,12" FontSize="13"
-                                      Content="{utils:Localize KeyPath=Channels.Field.Advanced, Default=自定义温度和最大输出（不勾选则不发送这两个参数）}"
                                       Click="Ed_Advanced_Click"/>
                             <StackPanel x:Name="Ed_AdvancedPanel">
                                 <DockPanel Style="{StaticResource FormRow}" LastChildFill="False">

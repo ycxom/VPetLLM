@@ -10,6 +10,7 @@
     <ProjectReference Include="../../VPetLLM.csproj" AdditionalProperties="SkipPluginCopy=true" />
     <Reference Include="ChatVPet.ChatProcess" HintPath="$(ChatVPetBin)/ChatVPet.ChatProcess.dll" />
     <Reference Include="VPet.Plugin.ChatVPet" HintPath="$(ChatVPetBin)/VPet.Plugin.ChatVPet.dll" />
+    <None Include="../../../ChatVPet/training/chatvpet/system-chatvpet-template.txt" Link="system-chatvpet-template.txt" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Faithlife.JiebaNet.Segmenter" Version="0.1.1" />
     <PackageReference Condition="'$(UseUnifiedWpfHost)' == 'true'" Include="VPet-Simulator.Unified" Version="[1.0.1]" />
   </ItemGroup>

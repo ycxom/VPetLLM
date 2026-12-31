@@ -13,7 +13,7 @@ namespace VPetLLM.Core.Providers.Chat
         {
             if (node is Setting.FreeNodeSetting)
                 return new List<string> { "auto" };
-            if (node is Setting.ChatVPetNodeSetting)
+            if (node is Setting.ChatVPetNodeSetting { UsePlugin: true })
                 return new List<string> { "ChatVPet" };
 
             // 临时工作 core 只为拿到按渠道代理模式配好的 handler，不发请求、不缓存
@@ -21,6 +21,7 @@ namespace VPetLLM.Core.Providers.Chat
                 JsonConvert.SerializeObject(node), node.GetType())!;
             probe.Enabled = true; // 停用的渠道也要能拉列表；各 core 选节点时会跳过停用节点
             var worker = CreateWorker(probe, this);
+            if (worker is ChatVPetChatCore cv) return await cv.ModelsAsync(cancellationToken);
 
             using var client = new HttpClient(worker.CreateHttpClientHandler(), disposeHandler: true)
             {
@@ -103,7 +104,7 @@ namespace VPetLLM.Core.Providers.Chat
         }
 
         /// <summary>渠道内可以填多个 Key（换行/逗号分隔），拉模型列表只用第一个。</summary>
-        private static string? FirstKey(string? keys)
+        internal static string? FirstKey(string? keys)
             => keys?.Split(new[] { ',', ';', '|', '\n', '\r', '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries)
                     .Select(k => k.Trim())
                     .FirstOrDefault(k => k.Length > 0);

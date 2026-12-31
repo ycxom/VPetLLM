@@ -4420,6 +4420,100 @@
     }
   },
   "Channels": {
+    "Quota": {
+      "Title": { "en": "Check quota", "zh-hans": "额度查询", "zh-hant": "額度查詢", "jp": "残高の確認" },
+      "Channel": { "en": "Channel", "zh-hans": "渠道", "zh-hant": "管道", "jp": "チャンネル" },
+      "Remaining": { "en": "Remaining balance", "zh-hans": "剩余额度", "zh-hant": "剩餘額度", "jp": "残高" },
+      "Path": { "en": "Quota endpoint", "zh-hans": "额度接口", "zh-hant": "額度查詢介面", "jp": "残高 API" },
+      "Query": { "en": "Check with provider", "zh-hans": "查询服务商", "zh-hant": "向服務商查詢", "jp": "プロバイダーに照会" },
+      "Unknown": { "en": "Unknown", "zh-hans": "未知", "zh-hant": "未知", "jp": "不明" },
+      "Unlimited": { "en": "No limit set", "zh-hans": "未设上限", "zh-hant": "未設上限", "jp": "上限なし" },
+      "Limit": { "en": "Limit", "zh-hans": "上限", "zh-hant": "上限", "jp": "上限" },
+      "Used": { "en": "Used", "zh-hans": "已用", "zh-hant": "已用", "jp": "使用済み" },
+      "Reset": { "en": "Resets", "zh-hans": "重置", "zh-hant": "重設", "jp": "リセット" },
+      "Free": {
+        "en": "Free updates after each chat and resets at midnight (UTC+8). Cached input counts at one quarter of the regular rate.",
+        "zh-hans": "Free 余额随对话自动更新，每日 00:00（UTC+8）重置。缓存命中按四分之一计费。",
+        "zh-hant": "Free 餘額隨對話自動更新，每日 00:00（UTC+8）重設。快取命中按四分之一計費。",
+        "jp": "Free の残高は会話後に更新され、毎日 0 時（UTC+8）にリセットされます。キャッシュにヒットした入力は通常の 4 分の 1 として計算されます。"
+      },
+      "Local": { "en": "Channel usage on this device", "zh-hans": "本机该渠道累计用量", "zh-hant": "本機此管道累計用量", "jp": "この端末での累計使用量" },
+      "FirstKey": { "en": "Only the first key in this channel will be checked.", "zh-hans": "此渠道有多个密钥，只查询第一把。", "zh-hant": "此管道有多個金鑰，只查詢第一把。", "jp": "複数のキーがあるため、最初のキーだけを照会します。" },
+      "Plugin": { "en": "ChatVPetProcess lifetime usage", "zh-hans": "ChatVPetProcess 累计用量", "zh-hant": "ChatVPetProcess 累計用量", "jp": "ChatVPetProcess の累計使用量" },
+      "Missing": {
+        "en": "Enable ChatVPetProcess in the WPF host and restart VPet.", "zh-hans": "请在 WPF 宿主中启用 ChatVPetProcess 并重启桌宠。",
+        "zh-hant": "請在 WPF 版啟用 ChatVPetProcess 並重新啟動桌寵。", "jp": "WPF 版で ChatVPetProcess を有効にして VPet を再起動してください。"
+      },
+      "Invalid": {
+        "en": "Check the address. Use HTTPS or local HTTP without query parameters.", "zh-hans": "请检查渠道地址。仅支持 HTTPS 或本机 HTTP，地址不能带查询参数。",
+        "zh-hant": "請檢查管道位址。僅支援 HTTPS 或本機 HTTP，位址不能帶查詢參數。", "jp": "接続先を確認してください。クエリを含まない HTTPS またはローカル HTTP のみ使用できます。"
+      },
+      "Hint": {
+        "en": "Select an endpoint supported by your provider. Only this channel’s credentials are used. No chat messages are sent.", "zh-hans": "选择服务商支持的接口。查询只使用此渠道的凭据，不发送对话。",
+        "zh-hant": "選擇服務商支援的介面。查詢只使用此管道的憑證，不傳送對話。", "jp": "対応する API を選択してください。このチャンネルの認証情報だけを使用し、会話は送信しません。"
+      },
+      "Loading": { "en": "Checking…", "zh-hans": "正在查询…", "zh-hant": "正在查詢…", "jp": "照会中…" },
+      "Updated": { "en": "Provider response at", "zh-hans": "服务商返回", "zh-hant": "服務商回覆", "jp": "取得時刻" },
+      "Timeout": { "en": "The request timed out. Try again later.", "zh-hans": "查询超时，请稍后重试。", "zh-hant": "查詢逾時，請稍後重試。", "jp": "タイムアウトしました。しばらくしてから再試行してください。" },
+      "Unsupported": {
+        "en": "No recognizable balance was returned. Check your provider’s dashboard.", "zh-hans": "该接口未返回可识别的额度，请查看服务商后台。",
+        "zh-hant": "此介面未傳回可辨識的額度，請查看服務商後台。", "jp": "残高を取得できませんでした。プロバイダーの管理画面をご確認ください。"
+      },
+      "Failed": {
+        "en": "Check the endpoint, API key permissions and network connection.", "zh-hans": "查询失败，请检查接口、密钥权限和网络。",
+        "zh-hant": "查詢失敗，請檢查介面、金鑰權限和網路。", "jp": "接続先、API キーの権限、ネットワークを確認してください。"
+      }
+    },
+    "ChatVPet": {
+      "DirectHint": {
+        "en": "Start your ChatVPet service and enter its address and model. Local example http://127.0.0.1:8080/v1. Text chat only. The service handles billing. Testing only requests the model list.",
+        "zh-hans": "请先启动 ChatVPet 模型服务，填写实际地址和模型名。本机示例 http://127.0.0.1:8080/v1。仅文字主对话，服务方计费。测试只查询模型列表。",
+        "zh-hant": "請先啟動 ChatVPet 模型服務，填寫實際位址和模型名稱。本機範例 http://127.0.0.1:8080/v1。僅文字主對話，服務方計費。測試只查詢模型清單。",
+        "jp": "ChatVPet サービスを起動し、接続先とモデル名を入力してください。ローカルの例は http://127.0.0.1:8080/v1 です。テキスト会話専用で、課金は接続先が行います。テストはモデル一覧の取得のみです。"
+      },
+      "OptionalKey": {
+        "en": "Separate API key (optional)",
+        "zh-hans": "独立 API Key（选填）",
+        "zh-hant": "獨立 API Key（選填）",
+        "jp": "専用 API キー（任意）"
+      },
+      "Advanced": {
+        "en": "Customize temperature and max tokens (defaults 0.7 and 512)",
+        "zh-hans": "自定义温度和最大输出（默认 0.7 和 512）",
+        "zh-hant": "自訂溫度和最大輸出（預設 0.7 和 512）",
+        "jp": "温度と最大出力を設定（既定値 0.7 と 512）"
+      },
+      "ModelFound": {
+        "en": "Model found in the list. No inference request was sent.",
+        "zh-hans": "已在模型列表中找到该模型，未发起推理。",
+        "zh-hant": "已在模型清單中找到該模型，未發起推論。",
+        "jp": "一覧にモデルが見つかりました。推論は実行していません。"
+      },
+      "ModelsTest": {
+        "en": "Check the model with GET /models without inference.",
+        "zh-hans": "仅用 GET /models 核对模型，不发起推理。",
+        "zh-hant": "僅用 GET /models 核對模型，不發起推論。",
+        "jp": "GET /models でモデルを確認します。推論は実行しません。"
+      },
+      "Legacy": {
+        "en": "Legacy plugin mode requires WPF. Enter an endpoint and model for direct access.",
+        "zh-hans": "旧插件模式仅支持 WPF。填写接口地址和模型即可改用直连。",
+        "zh-hant": "舊外掛模式僅支援 WPF。填寫介面位址和模型即可改用直連。",
+        "jp": "旧プラグインモードは WPF 専用です。直接接続するには接続先とモデルを入力してください。"
+      },
+      "NoFallback": {
+        "en": "Failed ChatVPet requests never switch to another channel.",
+        "zh-hans": "ChatVPet 请求失败后不会自动切换渠道。",
+        "zh-hant": "ChatVPet 請求失敗後不會自動切換管道。",
+        "jp": "ChatVPet で失敗した場合、別の接続先に自動で切り替えません。"
+      },
+      "Routing": {
+        "en": "Higher priority wins. Equal priorities use weights. ChatVPet does not retry on another channel to avoid duplicate charges.",
+        "zh-hans": "优先级越高越先用，同级按权重分配。ChatVPet 请求失败后不会自动切换渠道，避免重复计费。",
+        "zh-hant": "優先順序相同時按權重分配。ChatVPet 請求失敗後不會自動切換管道，避免重複計費。",
+        "jp": "優先度が同じ場合は重みで配分します。二重課金を避けるため、失敗時に他の接続先へ再送しません。"
+      }
+    },
     "OllamaManager": {
       "en": "One-Click Local Deployment (install, upgrade, get models)",
       "zh-hans": "一键化本地部署（安装、升级、下载模型）",
@@ -5100,13 +5194,43 @@
         "jp": "ローカル LM Studio（OpenAI 互換）。"
       },
       "Free": {
-        "en": "Built-in free service: no URL or key needed; the server picks the model.",
-        "zh-hans": "内置的免费服务，无需地址和密钥，模型由服务端分配。",
-        "zh-hant": "內建的免費服務，無需位址和金鑰，模型由伺服端分配。",
-        "jp": "組み込みの無料サービス。URL とキーは不要で、モデルはサーバー側が割り当てます。"
+        "en": "No URL or key needed. The server picks the model. Cached input tokens count at 1/4 of the usual rate.",
+        "zh-hans": "无需地址和密钥，模型由服务端分配。命中缓存的输入 token 按 1/4 扣减额度。",
+        "zh-hant": "無需位址和金鑰，模型由伺服器分配。命中快取的輸入 token 按 1/4 扣減額度。",
+        "jp": "URL とキーは不要です。モデルはサーバーが選びます。キャッシュにヒットした入力トークンは通常の 1/4 として計算されます。"
       }
     },
     "Free": {
+      "Unknown": {
+        "en": "Free balance unknown until you chat (daily limit of {0} tokens)",
+        "zh-hans": "Free 今日剩余未知，对话后更新（每日上限 {0} tokens）",
+        "zh-hant": "Free 今日剩餘額度未知，對話後更新（每日上限 {0} tokens）",
+        "jp": "Free の残量はチャット後に表示されます（1 日の上限 {0} トークン）"
+      },
+      "Remaining": {
+        "en": "Free · {0} / {1} tokens left today",
+        "zh-hans": "Free 今日剩余 {0} / {1} tokens",
+        "zh-hant": "Free 今日剩餘 {0} / {1} tokens",
+        "jp": "Free 本日の残り {0} / {1} トークン"
+      },
+      "Exhausted": {
+        "en": "Free quota used up for today ({0} / {1} tokens left)",
+        "zh-hans": "Free 今日额度已用尽（剩余 {0} / {1} tokens）",
+        "zh-hant": "Free 今日額度已用盡（剩餘 {0} / {1} tokens）",
+        "jp": "Free 本日の上限に達しました（残り {0} / {1} トークン）"
+      },
+      "ResetAt": {
+        "en": "Resets on {0} (UTC+8)",
+        "zh-hans": "{0}（UTC+8）重置",
+        "zh-hant": "{0}（UTC+8）重設",
+        "jp": "{0}（UTC+8）にリセット"
+      },
+      "ResetDaily": {
+        "en": "Resets daily at 00:00 (UTC+8)",
+        "zh-hans": "每日 00:00（UTC+8）重置",
+        "zh-hant": "每日 00:00（UTC+8）重設",
+        "jp": "毎日 00:00（UTC+8）にリセット"
+      },
       "NotReady": {
         "en": "The free service configuration has not finished downloading.",
         "zh-hans": "免费服务配置尚未下载完成。",
@@ -6063,10 +6187,10 @@
       "jp": "無料で試す（おすすめ）"
     },
     "FreeDesc": {
-      "en": "No sign-up and nothing to fill in. Select it and start chatting.",
-      "zh-hans": "不用注册，也不用填写任何东西，选中就能开始聊天。",
-      "zh-hant": "不用註冊，也不用填寫任何東西，選中就能開始聊天。",
-      "jp": "登録も入力も不要です。選ぶだけでチャットを始められます。"
+      "en": "No sign-up or key needed. Cached input tokens count at 1/4 of the usual rate.",
+      "zh-hans": "无需注册或填写密钥。命中缓存的输入 token 按 1/4 扣减额度。",
+      "zh-hant": "無需註冊或填寫金鑰。命中快取的輸入 token 按 1/4 扣減額度。",
+      "jp": "登録もキーも不要です。キャッシュにヒットした入力トークンは通常の 1/4 として計算されます。"
     },
     "ApiKeyTitle": {
       "en": "I have an API key",

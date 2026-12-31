@@ -94,6 +94,48 @@ internal static class ChatBench
         finally { field.SetValue(null, null); }
     }
 
+    // 独立运行于两套工坊 DLL，无 ChatVPetProcess 依赖，也不启动桌宠或读取用户配置。
+    internal static async Task CheckChatVPetAsync(Setting.ChatVPetNodeSetting node)
+    {
+        using var port = new TcpListener(IPAddress.Loopback, 0);
+        port.Start();
+        var root = $"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/";
+        port.Stop();
+        using var server = new HttpListener();
+        server.Prefixes.Add(root);
+        server.Start();
+        node.ApiUrl = root;
+        node.EnableAdvanced = true;
+        node.Temperature = 0;
+        node.MaxTokens = 160;
+        var host = new Probe();
+        var worker = (ChatCoreBase)Activator.CreateInstance(typeof(ChatCoreBase).Assembly.GetType(
+            "VPetLLM.Core.Providers.Chat.ChatVPetChatCore")!, Private, null, [node, host], null)!;
+        string? reply = null;
+        worker.SetResponseHandler(s => reply = s);
+        foreach (var lang in new[] { "zh", "en", "zh-Hant" })
+        {
+            host.UseLanguage(lang);
+            var task = worker.Chat(Question);
+            var ctx = await server.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(6));
+            using var reader = new StreamReader(ctx.Request.InputStream);
+            var request = Newtonsoft.Json.Linq.JObject.Parse(await reader.ReadToEndAsync());
+            var prompt = (string)request["messages"]![0]!["content"]!;
+            if (ctx.Request.Url!.AbsolutePath != "/v1/chat/completions" || ctx.Request.Headers["Authorization"] != null ||
+                (int?)request["max_tokens"] != 160 || request["top_p"] != null || prompt.Contains("{name}") ||
+                !prompt.Contains(lang switch { "en" => "Lolis", "zh-Hant" => "蘿莉斯", _ => "萝莉斯" }))
+                throw new Exception("ChatVPet direct endpoint, language or sampling mismatch");
+            ctx.Response.Close(Encoding.UTF8.GetBytes("""
+                {"choices":[{"finish_reason":"stop","message":{"content":"[expression:gentle][quit]\n再见"}}],"usage":{"total_tokens":6}}
+                """), false);
+            await task;
+            if (worker.LastCallFailed || worker.LastTokenUsage != 6 || reply != "<|say_begin|> \"再见\", gentle <|say_end|>")
+                throw new Exception("ChatVPet direct usage or output mismatch");
+            reply = null;
+        }
+        Console.WriteLine("ChatVPet direct loopback without plugin passed for zh, zh-Hant and en");
+    }
+
     // 真正的 OpenAI 文本请求，含 HTTP、响应解析和两条历史的 SQLite 写入。没有模型推理时间。
     public static int Loopback(bool streaming = false, bool transportOnly = false, bool matched = false)
     {
@@ -269,6 +311,12 @@ internal static class ChatBench
             typeof(ChatCoreBase).GetField("<HistoryManager>k__BackingField", Private)!.SetValue(this, history);
             typeof(ChatCoreBase).GetField("<SystemMessageProvider>k__BackingField", Private)!
                 .SetValue(this, new SystemMessageProvider(settings, null!, null!));
+        }
+
+        public void UseLanguage(string language)
+        {
+            Settings!.PromptLanguage = language;
+            Settings.KeepContext = false;
         }
 
         public void Seed(List<Message> history, int budget)

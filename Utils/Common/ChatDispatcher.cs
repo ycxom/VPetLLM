@@ -74,12 +74,13 @@ namespace VPetLLM.Utils.Common
         private static readonly SemaphoreSlim _arrival = new(0, 1);
         private static Task? _worker;
         private static long _seq;
-        private static readonly AsyncLocal<Task?> _currentDispatch = new();
+        private static readonly AsyncLocal<(Task? Completion, bool Automatic)> _currentDispatch = new();
+        internal static bool IsAutomatic => _currentDispatch.Value.Automatic;
 
         // Only the active request and callbacks inheriting its execution context can depend on themselves.
         internal static void EnsureCanAwaitNewRequest()
         {
-            if (_currentDispatch.Value is { IsCompleted: false })
+            if (_currentDispatch.Value.Completion is { IsCompleted: false })
                 throw new InvalidOperationException("无法在本轮处理回调中等待下一次 LLM 请求。请在本轮结束后调用。");
         }
 
@@ -332,7 +333,20 @@ namespace VPetLLM.Utils.Common
 
             try
             {
-                _currentDispatch.Value = batch[0].Completion.Task;
+                _currentDispatch.Value = (batch[0].Completion.Task, ordered[0].Priority != ChatPriority.User);
+                // 在动画、触摸回调和插件回执之前拦截。只选路一次，不能重抽权重而转投付费渠道。
+                List<Setting.ChannelNodeBase>? plan = null;
+                if (_sendStub is null && VPetLLM.Instance?.ChatCore is ChatCoreBase core && FreeChatQuota.Exhausted)
+                {
+                    if (core is RoutedChatCore routed) plan = routed.PlanChat(images is not null);
+                    if (core is FreeChatCore || plan?.FirstOrDefault() is Setting.FreeNodeSetting)
+                    {
+                        if (!IsAutomatic && newRound) BeginRound();
+                        core.ReportFreeQuotaExhausted();
+                        foreach (var item in batch) item.Completion.TrySetResult("");
+                        return;
+                    }
+                }
                 if (newRound) BeginRound();
                 var token = InterruptManager.Token;
 
@@ -343,7 +357,7 @@ namespace VPetLLM.Utils.Common
                         if (item.BeforeDispatch is not null)
                             await item.BeforeDispatch().ConfigureAwait(false);
                     if (showThinking) talkBox?.StartDispatchThinking();
-                    result = await SendAsync(text, images, isRetry).ConfigureAwait(false);
+                    result = await SendAsync(text, images, isRetry, plan).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -357,9 +371,12 @@ namespace VPetLLM.Utils.Common
                             await talkBox.WaitForPendingResponsesAsync().ConfigureAwait(false);
                     }
                 }
-                foreach (var item in batch)
-                    if (item.AfterResponse is not null && !token.IsCancellationRequested)
-                        await item.AfterResponse().ConfigureAwait(false);
+                if (VPetLLM.Instance?.ChatCore is not ChatCoreBase { QuotaBlocked: true })
+                {
+                    foreach (var item in batch)
+                        if (item.AfterResponse is not null && !token.IsCancellationRequested)
+                            await item.AfterResponse().ConfigureAwait(false);
+                }
             }
             catch (Exception ex)
             {
@@ -368,7 +385,7 @@ namespace VPetLLM.Utils.Common
             }
             finally
             {
-                _currentDispatch.Value = null;
+                _currentDispatch.Value = default;
                 // 空回复可能没有进入消息处理器。输出队列已收尾时清除残留忙碌状态，保留独立会话和错误状态。
                 if (sidebar is { ActiveSessionCount: 0, IsBusy: true })
                     sidebar.UpdateStatus(global::VPetLLMPlugin.UI.Controls.VPetLLMStatus.Idle);
@@ -406,7 +423,8 @@ namespace VPetLLM.Utils.Common
         /// <summary>
         /// 真正发出去的那一步。带图走多模态入口，否则走普通文本入口。
         /// </summary>
-        private static async Task<string> SendAsync(string text, IReadOnlyList<byte[]>? images, bool isRetry)
+        private static async Task<string> SendAsync(string text, IReadOnlyList<byte[]>? images, bool isRetry,
+            List<Setting.ChannelNodeBase>? plan)
         {
             // 测试替身：只有 Tests/VPetLLM.ChatDispatcherChecks 通过反射设置它，
             // 让批次合并/串行化这些纯调度行为能脱离宿主与网络单独验证。生产路径永远为 null
@@ -420,6 +438,9 @@ namespace VPetLLM.Utils.Common
                 Logger.Log("ChatDispatcher: ChatCore 未初始化，本次灌入丢弃");
                 return "";
             }
+
+            if (plan is not null && core is RoutedChatCore routed)
+                return await routed.DispatchAsync(text, images, isRetry, plan).ConfigureAwait(false);
 
             if (images is { Count: > 0 })
                 return await core.ChatWithImages(text, images).ConfigureAwait(false) ?? "";

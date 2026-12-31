@@ -39,7 +39,7 @@ namespace VPetLLM.Core.Routing
             foreach (var tier in candidates.GroupBy(c => c.Priority).OrderByDescending(g => g.Key))
                 ordered.AddRange(WeightedShuffle(tier.ToList(), random));
 
-            // ChatVPet 使用插件自己的计费账户。既不从别的服务自动切入，也不在发出后重投。
+            // ChatVPet 独立计费。既不从别的服务自动切入，也不在发出后重投。
             if (ordered[0] is Setting.ChatVPetNodeSetting || !settings.EnableFallback)
                 ordered.RemoveRange(1, ordered.Count - 1);
             else

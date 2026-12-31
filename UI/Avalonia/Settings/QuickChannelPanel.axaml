@@ -5,13 +5,36 @@
     
 
     <StackPanel>
-        <RadioButton x:Name="Rb_Free" IsCheckedChanged="Mode_Checked" Classes="QuickCardRadio">
+        <RadioButton x:Name="Rb_Free" IsCheckedChanged="Mode_Checked" AutomationProperties.HelpText="{Binding #Tb_FreeQuota.Text}" Classes="QuickCardRadio">
             <StackPanel>
                 <TextBlock Text="{utils:Localize KeyPath=QuickSetup.FreeTitle, Default=免费体验（推荐）}" Classes="QuickCardTitle" />
-                <TextBlock Text="{utils:Localize KeyPath=QuickSetup.FreeDesc, Default=不用注册，也不用填写任何东西，选中就能开始聊天。}" Classes="QuickHint" />
+                <TextBlock x:Name="Tb_FreeQuota" Margin="0,4,0,0" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource PrimaryTextBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock Text="{utils:Localize KeyPath=QuickSetup.FreeDesc, Default=无需注册或填写密钥。命中缓存的输入 token 按 1/4 扣减额度。}" Classes="QuickHint" />
                 <TextBlock x:Name="Tb_FreeInfo" IsVisible="False" Classes="QuickHint" />
             </StackPanel>
         </RadioButton>
+
+        <RadioButton x:Name="Rb_ChatVPet" IsCheckedChanged="Mode_Checked" Classes="QuickCardRadio">
+            <StackPanel>
+                <TextBlock Text="ChatVPet" Classes="QuickCardTitle" />
+                <TextBlock x:Name="Tb_ChatVPetHint" Classes="QuickHint" />
+            </StackPanel>
+        </RadioButton>
+
+        <StackPanel x:Name="Panel_ChatVPet" Margin="30,0,0,12" IsVisible="False">
+            <TextBlock x:Name="Label_ChatVPetUrl" Text="{utils:Localize KeyPath=QuickSetup.UrlLabel, Default=接口地址}" Classes="QuickFieldLabel" />
+            <TextBox x:Name="Tb_ChatVPetUrl" AutomationProperties.LabeledBy="{Binding #Label_ChatVPetUrl}" Classes="ModernTextBox" />
+            <StackPanel x:Name="Panel_ChatVPetDirect">
+                <TextBlock x:Name="Label_ChatVPetKey" Text="{utils:Localize KeyPath=Channels.ChatVPet.OptionalKey, Default=独立 API Key（选填）}" Classes="QuickFieldLabel" />
+                <TextBox x:Name="Pb_ChatVPetKey" PasswordChar="●" AutomationProperties.LabeledBy="{Binding #Label_ChatVPetKey}" Classes="QuickPasswordBox" />
+                <TextBlock x:Name="Tb_ChatVPetKeySaved" Text="{utils:Localize KeyPath=QuickSetup.KeySaved, Default=这个服务已经保存过 API Key，留空就继续使用它。}" IsVisible="False" Classes="QuickHint" />
+                <TextBlock x:Name="Label_ChatVPetModel" Text="{utils:Localize KeyPath=QuickSetup.ModelLabel, Default=模型}" Classes="QuickFieldLabel" />
+                <Grid ColumnDefinitions="*,Auto">
+                    <ComboBox x:Name="Cb_ChatVPetModel" IsEditable="True" AutomationProperties.LabeledBy="{Binding #Label_ChatVPetModel}" Classes="ModelComboBox" />
+                    <Button x:Name="Btn_FetchChatVPetModels" Grid.Column="1" Margin="8,0,0,0" Content="{utils:Localize KeyPath=QuickSetup.FetchModels, Default=获取模型}" Click="FetchModels_Click" Classes="SecondaryButton" />
+                </Grid>
+            </StackPanel>
+        </StackPanel>
 
         <RadioButton x:Name="Rb_ApiKey" IsCheckedChanged="Mode_Checked" Classes="QuickCardRadio">
             <StackPanel>
@@ -78,6 +101,7 @@
             </Grid>
         </StackPanel>
 
+        <Button Classes="SecondaryButton" HorizontalAlignment="Right" Padding="14,6" Click="Quota_Click" Content="{utils:Localize KeyPath=Channels.Quota.Title, Default=额度查询}" />
         <TextBlock x:Name="Tb_Status" Margin="0,4,0,0" IsVisible="False" Classes="QuickGuideLine" />
     </StackPanel>
 </UserControl>

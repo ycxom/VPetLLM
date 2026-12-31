@@ -11,12 +11,15 @@
     </UserControl.Resources>
 
     <StackPanel>
-        <RadioButton x:Name="Rb_Free" Style="{StaticResource QuickCardRadio}" Checked="Mode_Checked">
+        <RadioButton x:Name="Rb_Free" Style="{StaticResource QuickCardRadio}" Checked="Mode_Checked"
+                     AutomationProperties.HelpText="{Binding Text, ElementName=Tb_FreeQuota}">
             <StackPanel>
                 <TextBlock Style="{StaticResource QuickCardTitle}"
                            Text="{utils:Localize KeyPath=QuickSetup.FreeTitle, Default=免费体验（推荐）}"/>
+                <TextBlock x:Name="Tb_FreeQuota" Margin="0,4,0,0" FontSize="13" FontWeight="SemiBold"
+                           Foreground="{StaticResource PrimaryTextBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                 <TextBlock Style="{StaticResource QuickHint}"
-                           Text="{utils:Localize KeyPath=QuickSetup.FreeDesc, Default=不用注册，也不用填写任何东西，选中就能开始聊天。}"/>
+                           Text="{utils:Localize KeyPath=QuickSetup.FreeDesc, Default=无需注册或填写密钥。命中缓存的输入 token 按 1/4 扣减额度。}"/>
                 <TextBlock x:Name="Tb_FreeInfo" Style="{StaticResource QuickHint}" Visibility="Collapsed"/>
             </StackPanel>
         </RadioButton>
@@ -24,10 +27,37 @@
         <RadioButton x:Name="Rb_ChatVPet" Style="{StaticResource QuickCardRadio}" Checked="Mode_Checked">
             <StackPanel>
                 <TextBlock Style="{StaticResource QuickCardTitle}" Text="ChatVPet"/>
-                <TextBlock Style="{StaticResource QuickHint}"
-                           Text="{utils:Localize KeyPath=QuickSetup.ChatVPetDesc, Default=先启用并配置 ChatVPetProcess。文字对话使用它的模型和计费账户，测试只检查插件是否就绪。}"/>
+                <TextBlock x:Name="Tb_ChatVPetHint" Style="{StaticResource QuickHint}"/>
             </StackPanel>
         </RadioButton>
+
+        <StackPanel x:Name="Panel_ChatVPet" Visibility="Collapsed" Margin="30,0,0,12">
+            <TextBlock x:Name="Label_ChatVPetUrl" Style="{StaticResource QuickFieldLabel}"
+                       Text="{utils:Localize KeyPath=QuickSetup.UrlLabel, Default=接口地址}"/>
+            <TextBox x:Name="Tb_ChatVPetUrl" Style="{StaticResource ModernTextBox}" TextChanged="Url_TextChanged"
+                     AutomationProperties.LabeledBy="{Binding ElementName=Label_ChatVPetUrl}"/>
+            <StackPanel x:Name="Panel_ChatVPetDirect">
+                <TextBlock x:Name="Label_ChatVPetKey" Style="{StaticResource QuickFieldLabel}"
+                           Text="{utils:Localize KeyPath=Channels.ChatVPet.OptionalKey, Default=独立 API Key（选填）}"/>
+                <PasswordBox x:Name="Pb_ChatVPetKey" Style="{StaticResource QuickPasswordBox}" PasswordChanged="Field_Changed"
+                             AutomationProperties.LabeledBy="{Binding ElementName=Label_ChatVPetKey}"/>
+                <TextBlock x:Name="Tb_ChatVPetKeySaved" Style="{StaticResource QuickHint}" Visibility="Collapsed"
+                           Text="{utils:Localize KeyPath=QuickSetup.KeySaved, Default=这个服务已经保存过 API Key，留空就继续使用它。}"/>
+                <TextBlock x:Name="Label_ChatVPetModel" Style="{StaticResource QuickFieldLabel}"
+                           Text="{utils:Localize KeyPath=QuickSetup.ModelLabel, Default=模型}"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="Cb_ChatVPetModel" Style="{StaticResource ModelComboBox}" IsEditable="True"
+                              AutomationProperties.LabeledBy="{Binding ElementName=Label_ChatVPetModel}" TextBoxBase.TextChanged="ModelText_Changed"/>
+                    <Button x:Name="Btn_FetchChatVPetModels" Grid.Column="1" Margin="8,0,0,0"
+                            Style="{StaticResource SecondaryButton}" Click="FetchModels_Click"
+                            Content="{utils:Localize KeyPath=QuickSetup.FetchModels, Default=获取模型}"/>
+                </Grid>
+            </StackPanel>
+        </StackPanel>
 
         <RadioButton x:Name="Rb_ApiKey" Style="{StaticResource QuickCardRadio}" Checked="Mode_Checked">
             <StackPanel>
@@ -117,6 +147,8 @@
             </Grid>
         </StackPanel>
 
+        <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" Padding="14,6" Click="Quota_Click"
+                Content="{utils:Localize KeyPath=Channels.Quota.Title, Default=额度查询}"/>
         <TextBlock x:Name="Tb_Status" Style="{StaticResource QuickGuideLine}" Margin="0,4,0,0" Visibility="Collapsed"/>
     </StackPanel>
 </UserControl>

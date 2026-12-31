@@ -83,6 +83,8 @@
 	</Target>
 
 	<ItemGroup>
+		<!-- ChatVPet 4e56960 模型模板，独立编入两份宿主 DLL，不加载上游 WPF 插件。 -->
+		<EmbeddedResource Include="Core/Providers/Chat/ChatVPetPrompts/*.txt" LogicalName="ChatVPet.%(Filename)%(Extension)" WithCulture="false" />
 		<!-- 独立回归检查项目不参与插件程序集编译 -->
 		<Compile Remove="Tests\**\*.cs" />
 		<!-- UI 生成器（net10.0 控制台）是独立工具，不编进本体 -->

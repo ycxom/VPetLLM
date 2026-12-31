@@ -30,17 +30,24 @@ namespace VPetLLM
             ChatVPet
         }
 
-        // 插件自己持有端点、凭证和采样设置。这里只保存路由信息，默认不添加此渠道。
+        // 旧的插件节点没有 ApiUrl。不能在反序列化时为它自动选一个不同的服务。
         public List<ChatVPetNodeSetting> ChatVPetNodes { get; set; } = new();
 
         public sealed class ChatVPetNodeSetting : ChannelNodeBase
         {
             public ChatVPetNodeSetting()
             {
-                Name = Model = "ChatVPet";
+                Name = "ChatVPet";
+                Model = "chatvpet";
+                MaxTokens = 512;
                 Mode = ChannelMode.ChatOnly;
             }
 
+            public string ApiUrl { get; set; } = "";
+            [global::Newtonsoft.Json.JsonConverter(typeof(global::VPetLLM.Utils.Security.ProtectedStringConverter))]
+            public string? ApiKey { get; set; }
+            [JsonIgnore] public bool UsePlugin => string.IsNullOrWhiteSpace(ApiUrl);
+            [JsonIgnore] public override string? Endpoint => UsePlugin ? null : ApiUrl;
             [JsonIgnore] public override ChannelKind Kind => ChannelKind.ChatVPet;
         }
 
@@ -82,7 +89,7 @@ namespace VPetLLM
             public bool Enabled { get; set; } = true;
             // 两种宿主可能共用配置。保留用户在 WPF 上的选择，不让不支持的节点参与本机路由。
 #if VPET_AVALONIA
-            internal bool CanRoute => Enabled && this is not ChatVPetNodeSetting;
+            internal bool CanRoute => Enabled && this is not ChatVPetNodeSetting { UsePlugin: true };
 #else
             internal bool CanRoute => Enabled;
 #endif
@@ -159,7 +166,7 @@ namespace VPetLLM
             ChannelKind.Gemini => new GeminiNodeSetting { Model = "gemini-1.5-flash" },
             ChannelKind.Ollama => new OllamaNodeSetting(),
             ChannelKind.LMStudio => new LMStudioNodeSetting(),
-            ChannelKind.ChatVPet => new ChatVPetNodeSetting(),
+            ChannelKind.ChatVPet => new ChatVPetNodeSetting { ApiUrl = "http://127.0.0.1:8080/v1" },
             _ => new FreeNodeSetting()
         };
 
@@ -248,7 +255,7 @@ namespace VPetLLM
             target.Enabled = source.Enabled;
             target.Priority = source.Priority;
             target.Weight = source.Weight;
-            // 由插件托管的渠道与普通渠道之间只延续身份和排序，不能带入模型参数或上次测试结果。
+            // ChatVPet 与普通渠道之间只延续身份和排序，不能带入凭据、模型参数或上次测试结果。
             if (source is ChatVPetNodeSetting || target is ChatVPetNodeSetting)
                 return target;
 

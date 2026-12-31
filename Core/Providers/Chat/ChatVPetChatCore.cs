@@ -5,15 +5,24 @@ using VPetLLM.Infrastructure.Exceptions;
 namespace VPetLLM.Core.Providers.Chat;
 
 /// <summary>ChatVPet 的抬头和状态只存在于本轮请求。历史、气泡和远端会话统一使用 VPetLLM 标记。</summary>
-internal sealed class ChatVPetChatCore : ChatCoreBase
+internal sealed partial class ChatVPetChatCore : ChatCoreBase
 {
     public override string Name => "ChatVPet";
+    private Setting.ChatVPetNodeSetting Node => (Setting.ChatVPetNodeSetting)PinnedChannel!;
 
     internal ChatVPetChatCore(Setting.ChatVPetNodeSetting node, ChatCoreBase host) : base(host)
         => PinnedChannel = node;
 
     internal async Task<string> CheckAsync(CancellationToken token)
     {
+        if (!Node.UsePlugin)
+        {
+            var model = ModelId();
+            var models = await ModelsAsync(token).ConfigureAwait(false);
+            if (!models.Contains(model, StringComparer.Ordinal))
+                throw new InvalidOperationException("ChatVPet 模型列表中没有此模型，请从列表选择服务实际提供的模型名。");
+            return "已在 ChatVPet 模型列表中找到此模型，未发送推理请求。";
+        }
         await ChatVPetBackend.CheckAsync(ChatVPetBackend.Resolve(MainWindow), token).ConfigureAwait(false);
         return "ChatVPetProcess 已就绪，未发送推理请求。";
     }
@@ -32,13 +41,16 @@ internal sealed class ChatVPetChatCore : ChatCoreBase
         string reply;
         try
         {
-            var plugin = ChatVPetBackend.Resolve(MainWindow);
             var (question, receipt) = SplitReceipt(prompt);
             var messages = BuildRequest(question);
-            var result = await ChatVPetBackend.AskAsync(plugin, messages, receipt, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            LastTokenUsage = result.Tokens;
-            reply = ToSay(result.Body, result.Expression);
+            if (Node.UsePlugin)
+            {
+                var plugin = ChatVPetBackend.Resolve(MainWindow);
+                var result = await ChatVPetBackend.AskAsync(plugin, messages, receipt, token).ConfigureAwait(false);
+                LastTokenUsage = result.Tokens;
+                reply = ToSay(result.Body, result.Expression);
+            }
+            else reply = await SendModelAsync(messages, receipt, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return ""; }
         catch (InvalidOperationException ex)

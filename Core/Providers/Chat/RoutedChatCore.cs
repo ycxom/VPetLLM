@@ -34,6 +34,11 @@ namespace VPetLLM.Core.Providers.Chat
         /// <summary>最近一次请求实际用到的渠道（成功或最后失败的那个）。</summary>
         public Setting.ChannelNodeBase? LastChannel { get; private set; }
 
+        internal static string? LegacyChatVPetError(RoutedChatCore? core)
+            => ChatVPetBackend.ActivationError(core?.MainWindow);
+
+        internal object? ChatVPetForQuota() => ChatVPetBackend.FindForQuota(MainWindow);
+
         public RoutedChatCore(Setting settings, IMainWindow mainWindow, ActionProcessor actionProcessor)
             : base(settings, mainWindow, actionProcessor)
         {
@@ -51,15 +56,17 @@ namespace VPetLLM.Core.Providers.Chat
 
         public override Task<string> Chat(string prompt) => Chat(prompt, false);
 
-        public override async Task<string> Chat(string prompt, bool isRetry)
-        {
-            await RunAsync("Chat", requireVision: false, worker => worker.Chat(prompt, isRetry));
-            return "";
-        }
+        public override Task<string> Chat(string prompt, bool isRetry) => DispatchAsync(prompt, null, isRetry);
 
-        public override async Task<string> ChatWithImages(string prompt, IReadOnlyList<byte[]> images)
+        public override Task<string> ChatWithImages(string prompt, IReadOnlyList<byte[]> images) => DispatchAsync(prompt, images, false);
+
+        internal List<Setting.ChannelNodeBase> PlanChat(bool requireVision) => ChannelRouter.Plan(Settings!, "Chat", requireVision);
+
+        internal async Task<string> DispatchAsync(string prompt, IReadOnlyList<byte[]>? images, bool isRetry,
+            List<Setting.ChannelNodeBase>? plan = null)
         {
-            await RunAsync("Chat", requireVision: true, worker => worker.ChatWithImages(prompt, images));
+            await RunAsync(plan ?? PlanChat(images is not null), images is not null, worker => images is null
+                ? worker.Chat(prompt, isRetry) : worker.ChatWithImages(prompt, images));
             return "";
         }
 
@@ -73,6 +80,11 @@ namespace VPetLLM.Core.Providers.Chat
             SummarizeFailedException? last = null;
             foreach (var node in plan)
             {
+                if (node is Setting.FreeNodeSetting && FreeChatQuota.Exhausted)
+                {
+                    if (last is null) throw new FreeQuotaExceededException(Settings?.Language);
+                    continue;
+                }
                 var worker = GetWorker(node);
                 worker.OnBeforeRoutedCall();
                 try
@@ -84,6 +96,7 @@ namespace VPetLLM.Core.Providers.Chat
                 catch (SummarizeFailedException ex)
                 {
                     ChannelStatsRecorder.Record(node, success: false, tokens: 0);
+                    if (ex is FreeQuotaExceededException) throw;
                     last = ex;
                     Logger.Log($"渠道 #{node.Id} {node.Name} 总结失败: {ex.Message}");
                 }
@@ -92,12 +105,11 @@ namespace VPetLLM.Core.Providers.Chat
             throw last!;
         }
 
-        private async Task RunAsync(string purpose, bool requireVision, Func<ChatCoreBase, Task> call)
+        private async Task RunAsync(List<Setting.ChannelNodeBase> plan, bool requireVision, Func<ChatCoreBase, Task> call)
         {
-            LastCallFailed = false;
+            QuotaBlocked = LastCallFailed = false;
             LastTokenUsage = 0;
 
-            var plan = ChannelRouter.Plan(Settings!, purpose, requireVision);
             if (plan.Count == 0)
             {
                 ReportFailure(NoChannelMessage(requireVision));
@@ -108,6 +120,12 @@ namespace VPetLLM.Core.Providers.Chat
             for (var i = 0; i < plan.Count; i++)
             {
                 var node = plan[i];
+                if (node is Setting.FreeNodeSetting && FreeChatQuota.Exhausted)
+                {
+                    if (i != 0) continue;
+                    ReportFreeQuotaExhausted();
+                    return;
+                }
                 var worker = GetWorker(node);
 
                 var emitted = false;
@@ -140,6 +158,12 @@ namespace VPetLLM.Core.Providers.Chat
 
                 ChannelStatsRecorder.Record(node, !failed, worker.LastTokenUsage);
 
+                if (worker.QuotaBlocked)
+                {
+                    ReportFreeQuotaExhausted();
+                    return;
+                }
+
                 if (!failed)
                 {
                     LastTokenUsage = worker.LastTokenUsage;
@@ -149,6 +173,11 @@ namespace VPetLLM.Core.Providers.Chat
 
                 lastError = failure ?? lastError;
 
+                if (worker is FreeChatCore { ToolCallsStarted: true })
+                {
+                    Logger.Log($"渠道 #{node.Id} 已进入工具调用，停止转移以免重复执行");
+                    break;
+                }
                 if (emitted)
                 {
                     Logger.Log($"渠道 #{node.Id} {node.Name} 中途失败，已有内容输出，不再转移: {failure}");
@@ -233,6 +262,8 @@ namespace VPetLLM.Core.Providers.Chat
         /// </summary>
         public async Task<ChannelTestResult> TestChannelAsync(Setting.ChannelNodeBase node, CancellationToken cancellationToken = default)
         {
+            if (node is Setting.FreeNodeSetting && FreeChatQuota.Exhausted)
+                return ChannelTestResult.Fail(0, FreeChatQuota.Message(Settings?.Language));
             var probe = (Setting.ChannelNodeBase)JsonConvert.DeserializeObject(
                 JsonConvert.SerializeObject(node), node.GetType())!;
             // 其余参数原样保留：测试要反映真实请求。强行带上 temperature / max_tokens

@@ -155,6 +155,10 @@ namespace VPetLLM.Handlers.UI
                     return;
                 }
 
+                // 仅启用 Free 时连触摸提示词也不生成。混合渠道留给调度器统一选路，避免重复抽取权重。
+                if (FreeChatQuota.Exhausted && !_plugin.Settings.EnumerateChannels().Any(c => c.CanRoute && c is not Setting.FreeNodeSetting))
+                    return;
+
                 // 宿主触摸事件和后台捏脸反馈可能并发，共用同一次冷却判断和记录。
                 TouchInteraction interaction;
                 lock (_lockObject)

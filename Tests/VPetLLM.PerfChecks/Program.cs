@@ -31,6 +31,10 @@ internal static class Program
 #endif
         if (args is ["--idle"])
             return IdleChecks.Run();
+#if !WINDOWS
+        if (args is ["--quota-ui"])
+            return QuotaWindowChecks.Run();
+#endif
         if (args is ["--protocols"])
             return ProtocolChecks.RunAsync().GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--bench")

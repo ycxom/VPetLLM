@@ -39,10 +39,10 @@ namespace VPetLLM.UI.Controls
         {
             Setting.FreeNodeSetting => "auto",
             _ when Unsupported => _t("ChatVPet.WpfOnly", "仅支持 WPF 版"),
-            Setting.ChatVPetNodeSetting => _t("ChatVPet.TextOnly", "仅主对话 · 文字"),
+            Setting.ChatVPetNodeSetting { UsePlugin: true } => _t("ChatVPet.TextOnly", "仅主对话 · 文字"),
             _ => string.IsNullOrWhiteSpace(Node.Model) ? "—" : Node.Model!
         };
-        public string? EndpointText => Unsupported ? ModelText : Node is Setting.ChatVPetNodeSetting
+        public string? EndpointText => Unsupported ? ModelText : Node is Setting.ChatVPetNodeSetting { UsePlugin: true }
             ? _t("ChatVPet.Billing", "用量统计和计费由 ChatVPetProcess 处理。") : Node.Endpoint;
 
         // ───── 类型 ─────
@@ -88,7 +88,7 @@ namespace VPetLLM.UI.Controls
 
         // ───── 状态 ─────
 #if VPET_AVALONIA
-        internal bool Unsupported => Node is Setting.ChatVPetNodeSetting;
+        internal bool Unsupported => Node is Setting.ChatVPetNodeSetting { UsePlugin: true };
 #else
         internal bool Unsupported => false;
 #endif
@@ -105,8 +105,13 @@ namespace VPetLLM.UI.Controls
         public Brush ToggleBrush => BrushOf(Node.Enabled ? "#D13438" : "#107C10");
         public string ToggleTip => Node.Enabled ? _t("Action.Disable", "停用") :
             Unsupported ? ModelText : _t("Action.Enable", "启用");
-        public string TestTip => Node is Setting.ChatVPetNodeSetting
-            ? _t("ChatVPet.Test", "检查就绪状态") : _t("Action.Test", "测试");
+        public string TestTip => Node switch
+        {
+            _ when Unsupported => ModelText,
+            Setting.ChatVPetNodeSetting { UsePlugin: true } => _t("ChatVPet.Test", "检查就绪状态"),
+            Setting.ChatVPetNodeSetting => _t("ChatVPet.ModelsTest", "仅用 GET /models 核对模型，不发起推理。"),
+            _ => _t("Action.Test", "测试")
+        };
 
         // ───── 用途（对应 NewAPI 的分组）─────
         // 显示名来自用途注册表：内置走本地化，插件用途问插件；插件停用后落回原始键
@@ -210,7 +215,7 @@ namespace VPetLLM.UI.Controls
                 if (Unsupported) return "—";
                 return Stats.LastTestOk switch
                 {
-                    true when Node is Setting.ChatVPetNodeSetting => _t("ChatVPet.StatusReady", "已就绪"),
+                    true when Node is Setting.ChatVPetNodeSetting { UsePlugin: true } => _t("ChatVPet.StatusReady", "已就绪"),
                     true => string.Format(_t("Latency.Ms", "{0} 毫秒"), Stats.LastTestLatencyMs ?? 0),
                     false => _t("Latency.Failed", "失败"),
                     _ => _t("Latency.Untested", "未测试")
@@ -231,7 +236,8 @@ namespace VPetLLM.UI.Controls
         }
 
         public string? LatencyTip => Unsupported ? ModelText : Stats.LastTestOk == false ? Stats.LastTestError :
-            Node is Setting.ChatVPetNodeSetting ? _t("ChatVPet.TestHint", "仅检查插件是否就绪，不发送对话请求。") : null;
+            Node is Setting.ChatVPetNodeSetting { UsePlugin: true } ? _t("ChatVPet.TestHint", "仅检查插件是否就绪，不发送对话请求。") :
+            Node is Setting.ChatVPetNodeSetting ? TestTip : null;
 
         public long LastTestSort => Stats.LastTestedAt?.Ticks ?? 0;
         public string LastTestText => !Unsupported && Stats.LastTestedAt is { } t ? Relative(t) : "—";

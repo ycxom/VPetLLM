@@ -45,6 +45,7 @@ namespace VPetLLM.UI.Controls
         private Action? _onChanged;
 
         private readonly ObservableCollection<ChannelRow> _rows = new();
+        private readonly FreeQuotaDisplay _freeQuota;
 #if VPET_AVALONIA
         private DataGridCollectionView? _view;
         private string? _sortPath;
@@ -85,14 +86,13 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Ollama,
             Setting.ChannelKind.LMStudio,
             Setting.ChannelKind.Free,
-#if !VPET_AVALONIA
             Setting.ChannelKind.ChatVPet,
-#endif
         };
 
         public ChannelManagerView()
         {
             InitializeComponent();
+            _freeQuota = new FreeQuotaDisplay(this, () => Lang, Text_FreeQuota, Ed_FreeQuota);
             // 不在 XAML 根元素上挂事件：生成代码会写成 VPetLLM.UI...，被同名主类 VPetLLM.VPetLLM 截胡
             Loaded += (_, _) => Subscribe();
             Unloaded += UserControl_Unloaded;
@@ -128,6 +128,12 @@ namespace VPetLLM.UI.Controls
             ReloadRows();
             Subscribe();
             ShowList();
+        }
+
+        private void Quota_Click(object sender, RoutedEventArgs e)
+        {
+            if (_settings != null) winChannelQuota.Open(OwnerWindow(), _settings, _coreProvider?.Invoke(),
+                (Grid_Channels.SelectedItem as ChannelRow)?.Node);
         }
 
         private Window? OwnerWindow()
@@ -283,7 +289,7 @@ namespace VPetLLM.UI.Controls
             if (_settings is null) return;
 
             var all = _settings.EnumerateChannels();
-            var enabled = all.Where(c => c.Enabled && AllKinds.Contains(c.Kind)).ToList();
+            var enabled = all.Where(c => c.CanRoute).ToList();
             var primary = enabled
                 .OrderByDescending(c => c.Priority)
                 .ThenByDescending(c => c.Weight)
@@ -303,13 +309,13 @@ namespace VPetLLM.UI.Controls
                 text += " " + T("Summary.NoneEnabled", "没有启用的渠道，对话将无法进行。");
             }
 #if VPET_AVALONIA
-            if (all.Any(c => c is Setting.ChatVPetNodeSetting))
+            if (all.Any(c => c is Setting.ChatVPetNodeSetting { UsePlugin: true }))
                 text += " " + UnsupportedChatVPetMessage;
-#else
+#endif
             if (enabled.Any(c => c is Setting.ChatVPetNodeSetting))
                 text += " " + T("ChatVPet.NoFallback", "ChatVPet 请求失败后不会自动切换渠道。");
-#endif
             Text_Summary.Text = text;
+            SetViewVisible(Text_FreeQuota, all.Any(c => c is Setting.FreeNodeSetting));
 
             var anyVisible = _view is not null && !_view.IsEmpty;
             SetViewVisible(Panel_Empty, !(anyVisible));
@@ -495,6 +501,13 @@ namespace VPetLLM.UI.Controls
                 _ = ShowNoticeAsync(UnsupportedChatVPetMessage);
                 return;
             }
+#else
+            if (row.Node is Setting.ChatVPetNodeSetting { Enabled: false, UsePlugin: true } &&
+                RoutedChatCore.LegacyChatVPetError(_coreProvider?.Invoke()) is { } error)
+            {
+                MessageBox.Show(error, T("Title", "渠道管理"));
+                return;
+            }
 #endif
             row.Node.Enabled = !row.Node.Enabled;
             _settings.SyncFreeContainer();
@@ -584,7 +597,7 @@ namespace VPetLLM.UI.Controls
         }
 
 #if VPET_AVALONIA
-        private string UnsupportedChatVPetMessage => T("ChatVPet.Unsupported", "Avalonia 不支持 ChatVPet。请在 WPF 版中配置和使用此渠道。");
+        private string UnsupportedChatVPetMessage => T("ChatVPet.Legacy", "旧插件模式仅支持 WPF。填写接口地址和模型即可改用直连。");
 
         private async Task ShowNoticeAsync(string message)
         {
@@ -681,13 +694,6 @@ namespace VPetLLM.UI.Controls
         private void OpenEditor(Setting.ChannelNodeBase? node, Setting.ChannelKind? newKind)
         {
             if (_settings is null) return;
-#if VPET_AVALONIA
-            if (node is Setting.ChatVPetNodeSetting || newKind == Setting.ChannelKind.ChatVPet)
-            {
-                _ = ShowNoticeAsync(UnsupportedChatVPetMessage);
-                return;
-            }
-#endif
 
             _original = node;
             if (node is not null)
@@ -726,7 +732,8 @@ namespace VPetLLM.UI.Controls
                 var isOpenAI = d is Setting.OpenAINodeSetting;
                 var isFree = d is Setting.FreeNodeSetting;
                 var isChatVPet = d is Setting.ChatVPetNodeSetting;
-                var hasEndpoint = !isFree && !isChatVPet;
+                var defaults = d is Setting.ChatVPetNodeSetting { UsePlugin: true } ? Setting.CreateChannel(kind) : d;
+                var hasEndpoint = !isFree;
 
                 Ed_Type.SelectedItem = Ed_Type.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (Setting.ChannelKind)i.Tag == kind);
                 Ed_TypeHint.Text = KindHint(kind);
@@ -735,30 +742,35 @@ namespace VPetLLM.UI.Controls
                 // 地址
                 SetViewVisible(Ed_UrlRow, hasEndpoint);
                 SetViewVisible(Ed_UrlPreset, isOpenAI);
-                Ed_Url.Text = UrlOf(d) ?? "";
+                // 新增或改类型时不能把示例地址直接当成用户已配置的模型服务。
+                Ed_Url.Text = isChatVPet && _original is not Setting.ChatVPetNodeSetting ? "" : UrlOf(d) ?? "";
                 SelectMatchingPreset();
                 UpdateUrlPreview();
 
                 // 密钥
                 var key = KeyOf(d);
-                SetViewVisible(Ed_KeyRow, !(key is null && !(d is Setting.OpenAINodeSetting or Setting.GeminiNodeSetting)));
+                SetViewVisible(Ed_KeyRow, d is Setting.OpenAINodeSetting or Setting.GeminiNodeSetting or Setting.ChatVPetNodeSetting);
+                Ed_KeyHint.Text = isChatVPet ? T("ChatVPet.OptionalKey", "独立 API Key（选填）")
+                    : T("Hint.ApiKey", "可填多个 Key（换行或逗号分隔），每次请求随机选用一个。");
+                Ed_KeyPlain.AcceptsReturn = !isChatVPet;
                 SetMaskedKey(key ?? "");
                 Ed_KeyPlain.Text = key ?? "";
                 // 多 Key 用明文多行框才看得清
-                SetKeyPlainMode(key?.IndexOfAny(new[] { '\n', '\r' }) >= 0);
+                SetKeyPlainMode(!isChatVPet && key?.IndexOfAny(new[] { '\n', '\r' }) >= 0);
 
                 // 模型
-                SetViewVisible(Ed_ModelRow, !isChatVPet);
+                SetViewVisible(Ed_ModelRow, true);
                 SetViewVisible(Ed_RefreshModels, hasEndpoint);
                 Ed_Model.IsEnabled = hasEndpoint;
                 Ed_Model.ItemsSource = isFree ? new List<string> { "auto" } : (CachedModels(UrlOf(d)) ?? new List<string>());
-                Ed_Model.Text = isChatVPet ? "" : isFree ? "auto" : d.Model ?? "";
+                Ed_Model.Text = isFree ? "auto" : defaults.Model ?? "";
                 SetViewVisible(Ed_ModelStatus, false);
                 SetViewVisible(Ed_OllamaManager, d is Setting.OllamaNodeSetting);
 
                 SetViewVisible(Ed_GeminiOpenAIAuth, d is Setting.GeminiNodeSetting);
                 Ed_GeminiOpenAIAuth.IsChecked = (d as Setting.GeminiNodeSetting)?.UseOpenAIAuth == true;
 
+                SetViewVisible(Ed_FreeQuota, isFree);
                 SetViewVisible(Ed_FreeInfo, isFree);
                 if (isFree) Ed_FreeInfo.Text = FreeInfoText();
 
@@ -766,14 +778,12 @@ namespace VPetLLM.UI.Controls
                 Ed_Enabled.IsChecked = d.Enabled;
                 Ed_Priority.Text = d.Priority.ToString();
                 Ed_Weight.Text = d.Weight.ToString();
-#if !VPET_AVALONIA
                 SetViewVisible(Ed_PriorityHint, !isChatVPet);
                 SetViewVisible(Ed_ChatVPetRoutingHint, isChatVPet);
                 SetViewVisible(Ed_PurposeRow, !isChatVPet);
                 SetViewVisible(Ed_CapabilitySection, !isChatVPet);
-                SetViewVisible(Ed_GenerationSection, !isChatVPet);
-                Ed_TestLabel.Text = isChatVPet ? T("ChatVPet.Test", "检查就绪状态") : T("TestThis", "测试连接");
-#endif
+                SetViewVisible(Ed_GenerationSection, true);
+                Ed_TestLabel.Text = T("TestThis", "测试连接");
                 if (!isChatVPet) RefreshPurposeChecks(Setting.GetNodePurposes(d));
                 SetViewVisible(Ed_ProxyRow, hasEndpoint);
                 SelectByTag(Ed_Proxy, d.ProxyMode);
@@ -788,11 +798,14 @@ namespace VPetLLM.UI.Controls
                 SelectByTag(Ed_Thinking, d.ThinkingEffort);
 
                 // 生成参数
-                Ed_Advanced.IsChecked = d.EnableAdvanced;
-                Ed_AdvancedPanel.IsEnabled = d.EnableAdvanced;
-                Ed_Temperature.Value = d.Temperature;
-                Ed_TemperatureValue.Text = d.Temperature.ToString("0.00");
-                Ed_MaxTokens.Text = d.MaxTokens.ToString();
+                Ed_Advanced.Content = isChatVPet ? T("ChatVPet.Advanced", "自定义温度和最大输出（默认 0.7 和 512）")
+                    : T("Field.Advanced", "自定义温度和最大输出（不勾选则不发送这两个参数）");
+                Ed_Advanced.IsChecked = defaults.EnableAdvanced;
+                Ed_AdvancedPanel.IsEnabled = defaults.EnableAdvanced;
+                Ed_Temperature.Value = defaults.Temperature;
+                Ed_TemperatureValue.Text = defaults.Temperature.ToString("0.00");
+                Ed_MaxTokens.Text = defaults.MaxTokens.ToString();
+                if (isChatVPet) UpdateChatVPetMode();
                 ShowTestResult("", ok: null);
             }
             finally
@@ -808,22 +821,36 @@ namespace VPetLLM.UI.Controls
             if (_draft is null) return "no draft";
             var d = _draft;
 
-            d.Name = Ed_Name.Text.Trim();
+            d.Name = (Ed_Name.Text ?? "").Trim();
             if (string.IsNullOrEmpty(d.Name)) d.Name = KindDisplayName(d.Kind);
 
-            if (d is not (Setting.FreeNodeSetting or Setting.ChatVPetNodeSetting))
+            var legacy = d is Setting.ChatVPetNodeSetting && IsLegacyChatVPet;
+#if VPET_AVALONIA
+            if (validate && legacy && Ed_Enabled.IsChecked == true) return UnsupportedChatVPetMessage;
+#else
+            if (validate && legacy && Ed_Enabled.IsChecked == true &&
+                RoutedChatCore.LegacyChatVPetError(_coreProvider?.Invoke()) is { } error) return error;
+#endif
+            if (d is not Setting.FreeNodeSetting && !legacy)
             {
-                var url = Ed_Url.Text.Trim();
+                var url = (Ed_Url.Text ?? "").Trim();
                 SetUrl(d, url);
-                if (validate && !(Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)))
+                if (validate && (d is Setting.ChatVPetNodeSetting ? ChatVPetChatCore.BaseUrl(url) == null :
+                    !(Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))))
                     return T("Error.Url", "API 地址无效，需要以 http:// 或 https:// 开头");
 
-                d.Model = Ed_Model.Text.Trim();
+                d.Model = (Ed_Model.Text ?? "").Trim();
+                if (validate && d is Setting.ChatVPetNodeSetting && d.Model.Length == 0)
+                    return LanguageHelper.Get("QuickSetup.ModelRequired", Lang, "请选择或填写模型。");
             }
 
-            var key = ViewIsVisible(Ed_KeyPlain) ? Ed_KeyPlain.Text : GetMaskedKey();
+            var key = ViewIsVisible(Ed_KeyPlain) ? Ed_KeyPlain.Text ?? "" : GetMaskedKey();
             switch (d)
             {
+                case Setting.ChatVPetNodeSetting cv:
+                    if (legacy) cv.ApiUrl = "";
+                    cv.ApiKey = legacy ? null : key.Trim();
+                    break;
                 case Setting.OpenAINodeSetting o: o.ApiKey = key.Trim(); break;
                 case Setting.GeminiNodeSetting g:
                     g.ApiKey = key.Trim();
@@ -833,14 +860,15 @@ namespace VPetLLM.UI.Controls
 
             d.Enabled = Ed_Enabled.IsChecked == true;
 
-            if (int.TryParse(Ed_Priority.Text.Trim(), out var priority)) d.Priority = priority;
+            if (int.TryParse(Ed_Priority.Text, out var priority)) d.Priority = priority;
             else if (validate) return T("Error.Priority", "优先级必须是整数");
 
-            if (int.TryParse(Ed_Weight.Text.Trim(), out var weight) && weight >= 0) d.Weight = weight;
+            if (int.TryParse(Ed_Weight.Text, out var weight) && weight >= 0) d.Weight = weight;
             else if (validate) return T("Error.Weight", "权重必须是不小于 0 的整数");
 
-            // 插件管理模型和生成参数，隐藏的表单值不能带回渠道。
-            if (d is Setting.ChatVPetNodeSetting) return null;
+            if (legacy) return null;
+            if (Ed_Proxy.SelectedItem is ComboBoxItem { Tag: Setting.ChannelProxyMode proxy }) d.ProxyMode = proxy;
+            if (d is Setting.ChatVPetNodeSetting) return CollectGeneration(d, validate);
 
             if (Ed_AllPurposes.IsChecked == true)
             {
@@ -855,16 +883,19 @@ namespace VPetLLM.UI.Controls
                     return T("Error.Purpose", "至少勾选一个用途，或选「无限制」");
                 Setting.ApplyPurposes(d, selected);
             }
-            if (Ed_Proxy.SelectedItem is ComboBoxItem { Tag: Setting.ChannelProxyMode proxy }) d.ProxyMode = proxy;
-
             d.EnableStreaming = Ed_Streaming.IsChecked == true;
             d.EnableVision = Ed_Vision.IsChecked == true;
             d.EnableToolCall = d is not Setting.FreeNodeSetting && Ed_ToolCall.IsChecked == true;
             if (Ed_Thinking.SelectedItem is ComboBoxItem { Tag: Setting.ThinkingEffort effort }) d.ThinkingEffort = effort;
 
+            return CollectGeneration(d, validate);
+        }
+
+        private string? CollectGeneration(Setting.ChannelNodeBase d, bool validate)
+        {
             d.EnableAdvanced = Ed_Advanced.IsChecked == true;
             d.Temperature = Math.Round(Ed_Temperature.Value, 2);
-            if (int.TryParse(Ed_MaxTokens.Text.Trim(), out var maxTokens) && maxTokens > 0) d.MaxTokens = maxTokens;
+            if (int.TryParse(Ed_MaxTokens.Text, out var maxTokens) && maxTokens > 0) d.MaxTokens = maxTokens;
             else if (validate && d.EnableAdvanced) return T("Error.MaxTokens", "最大输出必须是正整数");
 
             return null;
@@ -888,21 +919,50 @@ namespace VPetLLM.UI.Controls
         private void Ed_Url_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_loadingForm) return;
+            if (_draft is Setting.ChatVPetNodeSetting)
+            {
+                _modelFetchCts?.Cancel();
+                SetViewVisible(Ed_ModelStatus, false);
+                UpdateChatVPetMode();
+                ShowTestResult("", ok: null);
+            }
             SelectMatchingPreset();
             UpdateUrlPreview();
+        }
+
+        // 仅原有的 WPF 插件节点可继续留空。新建、直连节点清空地址时应报错，避免意外切换账户。
+        private bool IsLegacyChatVPet => _original is Setting.ChatVPetNodeSetting { UsePlugin: true }
+            && string.IsNullOrWhiteSpace(Ed_Url.Text);
+
+        private void UpdateChatVPetMode()
+        {
+            var legacy = IsLegacyChatVPet;
+            SetViewVisible(Ed_KeyRow, !legacy);
+            SetViewVisible(Ed_ModelRow, !legacy);
+            SetViewVisible(Ed_ProxyRow, !legacy);
+            SetViewVisible(Ed_GenerationSection, !legacy);
+            Ed_TypeHint.Text = legacy ? T("ChatVPet.Legacy", "旧插件模式仅支持 WPF。填写接口地址和模型即可改用直连。")
+                : KindHint(Setting.ChannelKind.ChatVPet);
+#if !VPET_AVALONIA
+            Ed_TestLabel.Text = legacy ? T("ChatVPet.Test", "检查就绪状态") : T("TestThis", "测试连接");
+            if (legacy) Ed_TypeHint.Text += " " + T("ChatVPet.TestHint", "仅检查插件是否就绪，不发送对话请求。");
+#endif
         }
 
         /// <summary>地址下方实时显示"实际会请求哪里"，填 base URL 还是完整端点都一目了然。</summary>
         private void UpdateUrlPreview()
         {
             if (_draft is null) return;
-            var url = Ed_Url.Text.Trim();
+            var url = (Ed_Url.Text ?? "").Trim();
             string? actual = null;
 
             if (!string.IsNullOrEmpty(url))
             {
                 switch (_draft)
                 {
+                    case Setting.ChatVPetNodeSetting:
+                        if (ChatVPetChatCore.BaseUrl(url) is { } endpoint) actual = endpoint + "/chat/completions";
+                        break;
                     case Setting.OpenAINodeSetting o:
                         actual = OpenAIChatCore.BuildEndpointUrl(new Setting.OpenAINodeSetting { Url = url, ApiFormat = o.ApiFormat });
                         break;
@@ -959,7 +1019,7 @@ namespace VPetLLM.UI.Controls
 
         private void SelectMatchingPreset()
         {
-            var url = Ed_Url.Text.Trim().TrimEnd('/');
+            var url = (Ed_Url.Text ?? "").Trim().TrimEnd('/');
             var wasLoading = _loadingForm;
             _loadingForm = true;
             try
@@ -1041,6 +1101,12 @@ namespace VPetLLM.UI.Controls
         private async void Ed_RefreshModels_Click(object sender, RoutedEventArgs e)
         {
             if (_draft is null) return;
+            if (_draft is Setting.ChatVPetNodeSetting &&
+                (!Uri.TryCreate(Ed_Url.Text?.Trim(), UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("http" or "https")))
+            {
+                ShowModelStatus(T("Error.Url", "API 地址无效，需要以 http:// 或 https:// 开头"), error: true);
+                return;
+            }
             CollectForm(validate: false);
 
             var core = _coreProvider?.Invoke();
@@ -1187,9 +1253,12 @@ namespace VPetLLM.UI.Controls
                 var result = await core.TestChannelAsync(Setting.CloneChannel(draft));
                 if (!ReferenceEquals(draft, _draft)) return;
                 ShowTestResult(result.Success
-                        ? draft is Setting.ChatVPetNodeSetting
-                            ? T("ChatVPet.Ready", "ChatVPetProcess 已就绪，未发送对话请求。")
-                            : string.Format(T("Test.Ok", "✓ 可用 · {0} 毫秒 · 回复：{1}"), result.LatencyMs, Truncate(result.Reply, 40))
+                        ? draft switch
+                        {
+                            Setting.ChatVPetNodeSetting { UsePlugin: true } => T("ChatVPet.Ready", "ChatVPetProcess 已就绪，未发送对话请求。"),
+                            Setting.ChatVPetNodeSetting => T("ChatVPet.ModelFound", "已在模型列表中找到该模型，未发起推理。"),
+                            _ => string.Format(T("Test.Ok", "✓ 可用 · {0} 毫秒 · 回复：{1}"), result.LatencyMs, Truncate(result.Reply, 40))
+                        }
                         : string.Format(T("Test.Fail", "✗ 失败 · {0}"), result.Error),
                     result.Success);
             }
@@ -1262,6 +1331,7 @@ namespace VPetLLM.UI.Controls
 
         public void RefreshLanguage()
         {
+            _freeQuota.Refresh();
             Col_Name.Header = T("Col.Name", "名称");
             Col_Type.Header = T("Col.Type", "类型");
             Col_Status.Header = T("Col.Status", "状态");
@@ -1272,9 +1342,12 @@ namespace VPetLLM.UI.Controls
             Col_Latency.Header = T("Col.Latency", "响应");
             Col_LastTest.Header = T("Col.LastTest", "上次测试");
             Col_Actions.Header = T("Col.Actions", "操作");
-#if !VPET_AVALONIA
-            CheckBox_Failover.ToolTip = T("FailoverTip", "关闭时只用首选渠道。开启后，失败时按优先级切换渠道，已经开始输出的回复不会切换。")
+            var failoverTip = T("FailoverTip", "关闭时只用首选渠道。开启后，失败时按优先级切换渠道，已经开始输出的回复不会切换。")
                 + "\n" + T("ChatVPet.NoFallback", "ChatVPet 请求失败后不会自动切换渠道。");
+#if VPET_AVALONIA
+            ToolTip.SetTip(CheckBox_Failover, failoverTip);
+#else
+            CheckBox_Failover.ToolTip = failoverTip;
 #endif
 
             var filterKind = (ComboBox_TypeFilter.SelectedItem as ComboBoxItem)?.Tag;
@@ -1478,8 +1551,8 @@ namespace VPetLLM.UI.Controls
             Setting.ChannelKind.Gemini => T("KindHint.Gemini", "Google Gemini 原生接口。"),
             Setting.ChannelKind.Ollama => T("KindHint.Ollama", "本地 Ollama（/api/chat）。"),
             Setting.ChannelKind.LMStudio => T("KindHint.LMStudio", "本地 LM Studio（OpenAI 兼容）。"),
-            Setting.ChannelKind.ChatVPet => T("KindHint.ChatVPet", "请在同一个 VPet 进程中加载并配置 ChatVPetProcess。此渠道仅用于主对话的文字消息，用量统计和计费由 ChatVPetProcess 处理。测试只检查插件是否就绪，不发送对话请求。"),
-            _ => T("KindHint.Free", "内置的免费服务，无需地址和密钥，模型由服务端分配。")
+            Setting.ChannelKind.ChatVPet => T("ChatVPet.DirectHint", "请先启动 ChatVPet 模型服务，填写实际地址和模型名。本机示例 http://127.0.0.1:8080/v1。仅文字主对话，服务方计费。测试只查询模型列表。"),
+            _ => T("KindHint.Free", "无需地址和密钥，模型由服务端分配。命中缓存的输入 token 按 1/4 扣减额度。")
         };
 
         private string FreeInfoText()
@@ -1506,6 +1579,7 @@ namespace VPetLLM.UI.Controls
             Setting.GeminiNodeSetting g => g.Url,
             Setting.OllamaNodeSetting o => o.Url,
             Setting.LMStudioNodeSetting l => l.Url,
+            Setting.ChatVPetNodeSetting cv => cv.ApiUrl,
             _ => null
         };
 
@@ -1517,6 +1591,7 @@ namespace VPetLLM.UI.Controls
                 case Setting.GeminiNodeSetting g: g.Url = url; break;
                 case Setting.OllamaNodeSetting o: o.Url = url; break;
                 case Setting.LMStudioNodeSetting l: l.Url = url; break;
+                case Setting.ChatVPetNodeSetting cv: cv.ApiUrl = url; break;
             }
         }
 
@@ -1524,6 +1599,7 @@ namespace VPetLLM.UI.Controls
         {
             Setting.OpenAINodeSetting o => o.ApiKey,
             Setting.GeminiNodeSetting g => g.ApiKey,
+            Setting.ChatVPetNodeSetting cv => cv.ApiKey,
             _ => null
         };
 

@@ -92,7 +92,13 @@ namespace VPetLLM.Core.Providers.Chat
 
         private readonly Setting.FreeNodeSetting? _node;
 
-        internal override void OnBeforeRoutedCall() => SyncFromNode();
+        internal bool ToolCallsStarted { get; private set; }
+
+        internal override void OnBeforeRoutedCall()
+        {
+            ToolCallsStarted = false;
+            SyncFromNode();
+        }
 
         private void SyncFromNode()
         {
@@ -205,10 +211,24 @@ namespace VPetLLM.Core.Providers.Chat
         private async Task<HttpResponseMessage> SendSignedAsync(
             HttpRequestMessage request,
             HttpCompletionOption completionOption,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken, ulong account)
         {
-			return await SecureCommunicationBridge.SendAsync(
-				_httpClient, request, completionOption, cancellationToken).ConfigureAwait(false);
+            // 每轮工具、探测重发、健康检查和后台总结也要经过此处。
+            if (FreeChatQuota.Exhausted) throw new FreeQuotaExceededException(Settings?.Language);
+            request.Headers.Add("X-VPet-Quota", "1");
+            var response = await SecureCommunicationBridge.SendAsync(
+                _httpClient, request, completionOption, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (await FreeChatQuota.ReadResponseAsync(account, response, cancellationToken).ConfigureAwait(false))
+                    throw new FreeQuotaExceededException(Settings?.Language);
+                return response;
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
         }
 
         private async Task<HttpResponseMessage> PostSignedAsync(
@@ -220,7 +240,7 @@ namespace VPetLLM.Core.Providers.Chat
                 Content = content
             };
             return await SendSignedAsync(
-                request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+                request, HttpCompletionOption.ResponseContentRead, cancellationToken, FreeChatQuota.Account).ConfigureAwait(false);
         }
 
         public override Task<string> Chat(string prompt)
@@ -236,7 +256,9 @@ namespace VPetLLM.Core.Providers.Chat
         /// <returns>响应内容</returns>
         public override async Task<string> ChatWithImages(string prompt, IReadOnlyList<byte[]> images)
         {
-            LastCallFailed = false;
+            QuotaBlocked = LastCallFailed = false;
+            ToolCallsStarted = false;
+            if (FreeChatQuota.Exhausted) return ReportFreeQuotaExhausted();
             // 钳制尺寸，避免过大的图片被目标服务端拒收
             // 逐张钳制尺寸，避免过大的图片被目标服务端拒收；空图直接剔除
             images = images.Select(i => Utils.Common.ImageDownscaler.ClampToMaxDimension(i)!)
@@ -321,7 +343,7 @@ namespace VPetLLM.Core.Providers.Chat
                     Settings, Tools.FreeToolCapability.ShouldAttachTools());
                 if (imageToolSession is not null)
                 {
-                    var attempt = await TryChatWithNativeToolsAsync(body, imageToolSession, recordVerdict: false);
+                    var attempt = await TryChatWithNativeToolsAsync(body, imageToolSession, PostSignedAsync, recordVerdict: false);
                     if (attempt.Completed)
                     {
                         message = attempt.Message;
@@ -353,7 +375,8 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         Content = content
                     };
-                    using var response = await SendSignedAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                    var account = FreeChatQuota.Account;
+                    using var response = await SendSignedAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token, account);
 
                     if (response.IsSuccessStatusCode)
                     {
@@ -364,7 +387,7 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         });
 
-                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler);
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler, freeAccount: account);
                         message = result.Text;
                         LastTokenUsage = result.Usage;
                         Logger.Log($"Free流式: 流式传输完成，总消息长度 {message.Length}");
@@ -423,6 +446,10 @@ namespace VPetLLM.Core.Providers.Chat
 
                 return "";
             }
+            catch (FreeQuotaExceededException)
+            {
+                return ReportFreeQuotaExhausted();
+            }
             catch (HttpRequestException httpEx)
             {
                 Logger.Log($"Free ChatWithImage 网络异常: {httpEx.Message}");
@@ -466,7 +493,9 @@ namespace VPetLLM.Core.Providers.Chat
 
         public override async Task<string> Chat(string prompt, bool isRetry)
         {
-            LastCallFailed = false;
+            QuotaBlocked = LastCallFailed = false;
+            ToolCallsStarted = false;
+            if (FreeChatQuota.Exhausted) return ReportFreeQuotaExhausted();
             try
             {
                 // Handle conversation turn for record weight decrement
@@ -524,7 +553,7 @@ namespace VPetLLM.Core.Providers.Chat
                     Settings, Tools.FreeToolCapability.ShouldAttachTools());
                 if (toolSession is not null)
                 {
-                    var attempt = await TryChatWithNativeToolsAsync(body, toolSession);
+                    var attempt = await TryChatWithNativeToolsAsync(body, toolSession, PostSignedAsync, allowProbeRetry: !isRetry);
                     if (attempt.Completed)
                     {
                         message = attempt.Message;
@@ -538,8 +567,8 @@ namespace VPetLLM.Core.Providers.Chat
                         ReportFailure(attempt.Message);
                         return "";
                     }
-                    // FallBack：判定当前模型不支持原生工具，落到下面用标记协议把这一轮重发一遍。
-                    // 探测请求没有产生任何用户可见输出，所以重发是干净的。
+                    // 已用掉本轮重试机会，后面的网络/服务错误不能再递归进入工具探测。
+                    isRetry = true;
                     Logger.Log("Free: 本轮改用标记协议重发");
                 }
 
@@ -552,7 +581,8 @@ namespace VPetLLM.Core.Providers.Chat
                     {
                         Content = content
                     };
-                    using var response = await SendSignedAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token);
+                    var account = FreeChatQuota.Account;
+                    using var response = await SendSignedAsync(request, HttpCompletionOption.ResponseHeadersRead, InterruptManager.Token, account);
 
                     if (response.IsSuccessStatusCode)
                     {
@@ -564,7 +594,7 @@ namespace VPetLLM.Core.Providers.Chat
                             return Task.CompletedTask;
                         });
 
-                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler);
+                        var result = await ChatStream.ReadAsync(response.Content, streamProcessor, StreamingChunkHandler, freeAccount: account);
                         message = result.Text;
                         LastTokenUsage = result.Usage;
                         Logger.Log($"Free流式: 流式传输完成，总消息长度 {message.Length}");
@@ -684,15 +714,19 @@ namespace VPetLLM.Core.Providers.Chat
                 // 注意：ResponseHandler 已经在流式/非流式模式的各自分支中调用过了，这里不需要再次调用
                 return "";
             }
+            catch (FreeQuotaExceededException)
+            {
+                return ReportFreeQuotaExhausted();
+            }
             catch (HttpRequestException httpEx)
             {
                 Logger.Log($"Free Chat 网络异常: {httpEx.Message}");
 
                 // 如果不是重试，尝试重试一次
-                if (!isRetry)
+                if (!isRetry && !ToolCallsStarted && !InterruptManager.IsInterrupted && !FreeChatQuota.Exhausted)
                 {
                     Logger.Log("网络异常，尝试重试 Free API 请求...");
-                    await Task.Delay(2000); // 等待2秒后重试
+                    await Task.Delay(2000, InterruptManager.Token);
                     return await Chat(prompt, true);
                 }
 
@@ -739,6 +773,7 @@ namespace VPetLLM.Core.Providers.Chat
         // purpose：路由用途。Free 是单一网关端点，没有多节点选路，不参与按用途过滤。
         public override async Task<string> Summarize(string systemPrompt, string userContent, string purpose)
         {
+            if (FreeChatQuota.Exhausted) throw new FreeQuotaExceededException(Settings?.Language);
             try
             {
                 if (!await EnsureConfigLoadedAsync().ConfigureAwait(false))
@@ -842,7 +877,7 @@ namespace VPetLLM.Core.Providers.Chat
         {
             /// <summary>拿到了最终回复，<see cref="Message"/> 即正文。</summary>
             public bool Completed;
-            /// <summary>判定当前模型不支持原生工具，调用方应用标记协议重发本轮。</summary>
+            /// <summary>本轮可以安全地改用标记协议重发，不一定代表模型不支持工具。</summary>
             public bool FallBack;
             /// <summary>Completed 时是正文；两者都为 false 时是要展示给用户的错误文案。</summary>
             public string Message = "";
@@ -869,26 +904,33 @@ namespace VPetLLM.Core.Providers.Chat
         /// 为 false 时依然会按需退回标记协议，只是不留下结论。
         /// </param>
         private async Task<ToolAttempt> TryChatWithNativeToolsAsync(
-            ChatRequest requestBody, Tools.NativeToolSession toolSession, bool recordVerdict = true)
+            ChatRequest requestBody, Tools.NativeToolSession toolSession,
+            Func<HttpContent, CancellationToken, Task<HttpResponseMessage>> send,
+            bool recordVerdict = true, bool allowProbeRetry = true)
         {
             var payload = requestBody.WithTools(toolSession);
 
+            var token = InterruptManager.Token;
+            var probing = allowProbeRetry && Tools.FreeToolCapability.IsProbing();
+            TimeSpan? retryDelay = null;
             var policy = Tools.FreeToolCapability.CurrentPolicy;
             string? rejectReason = null;    // 端点明确拒绝 tools
             string? hardError = null;       // 与工具无关的失败
-            bool sawToolCalls = false;
+            ToolCallsStarted = false;
 
             var loop = await Tools.NativeToolLoop.RunOpenAiAsync(payload, toolSession, async body =>
             {
                 using var roundContent = new StringContent(
                     body.ToString(Formatting.None), Encoding.UTF8, "application/json");
-                using var roundResponse = await PostSignedAsync(roundContent, InterruptManager.Token);
-                var roundText = await roundResponse.Content.ReadAsStringAsync();
+                using var roundResponse = await send(roundContent, token);
+                var roundText = await roundResponse.Content.ReadAsStringAsync(token);
 
                 if (!roundResponse.IsSuccessStatusCode)
                 {
                     var status = (int)roundResponse.StatusCode;
-                    if (Tools.FreeToolCapability.LooksLikeToolRejection(status, roundText))
+                    retryDelay = ProbeRetryDelay(roundResponse, probing, ToolCallsStarted);
+                    if (retryDelay.HasValue) return null;
+                    if (!ToolCallsStarted && Tools.FreeToolCapability.LooksLikeToolRejection(status, roundText))
                     {
                         rejectReason = $"HTTP {status}: {Truncate(roundText, 200)}";
                     }
@@ -917,14 +959,25 @@ namespace VPetLLM.Core.Providers.Chat
 
                 if (parsed["choices"]?[0]?["message"]?["tool_calls"] is JArray { Count: > 0 })
                 {
-                    sawToolCalls = true;
+                    // 尾单已耗尽时无法再把工具结果送回，避免先执行有副作用的动作。
+                    if (FreeChatQuota.Exhausted) throw new FreeQuotaExceededException(Settings?.Language);
+                    ToolCallsStarted = true;
                 }
                 return parsed;
             });
 
+            if (retryDelay is { } delay)
+            {
+                Logger.Log("Free: 首次工具探测收到 HTTP 503，本轮仅在 Free 使用标记协议重试一次，保留工具能力判定");
+                await Task.Delay(delay, token);
+                token.ThrowIfCancellationRequested();
+                return ToolAttempt.Retry();
+            }
+            if (hardError is not null) return ToolAttempt.Error(hardError);
+
             if (loop.Success)
             {
-                if (sawToolCalls)
+                if (ToolCallsStarted)
                 {
                     if (recordVerdict) Tools.FreeToolCapability.MarkSupported();
                 }
@@ -959,14 +1012,20 @@ namespace VPetLLM.Core.Providers.Chat
                 return ToolAttempt.Retry();
             }
 
-            if (hardError is not null)
-            {
-                return ToolAttempt.Error(hardError);
-            }
+            if (ToolCallsStarted) return ToolAttempt.Error("Free 工具调用未完成，已停止重试以免重复执行。");
 
             // 循环自己放弃了（payload 结构异常等），没有证据说明模型不支持，按重发处理
             Logger.Log("Free: 工具循环未能完成且无明确原因，本轮退回标记协议");
             return ToolAttempt.Retry();
+        }
+
+        private static TimeSpan? ProbeRetryDelay(HttpResponseMessage response, bool probing, bool started)
+        {
+            if (!probing || started || response.StatusCode != System.Net.HttpStatusCode.ServiceUnavailable) return null;
+            var retry = response.Headers.RetryAfter;
+            var delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(1);
+            if (delay > TimeSpan.FromSeconds(3)) return null;
+            return delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
         }
 
         private static string Truncate(string? text, int max)

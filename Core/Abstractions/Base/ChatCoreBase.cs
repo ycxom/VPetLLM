@@ -140,6 +140,7 @@ namespace VPetLLM.Core.Abstractions.Base
             FailureHandler = onFailure;
             ForceStreaming = host.ForceStreaming;
             LastCallFailed = false;
+            QuotaBlocked = false;
             LastTokenUsage = 0;
             OnBeforeRoutedCall();
         }
@@ -217,6 +218,18 @@ namespace VPetLLM.Core.Abstractions.Base
                 FailureHandler.Invoke(message);
             else
                 ResponseHandler?.Invoke(message);
+        }
+
+        internal bool QuotaBlocked { get; set; }
+
+        // 路由宿主只提示一次。自动灌入和没有错误通道的临时识图 core 不向回复、语音或历史注入提示。
+        internal string ReportFreeQuotaExhausted()
+        {
+            QuotaBlocked = LastCallFailed = true;
+            LastTokenUsage = 0;
+            if (Host is null && !ChatDispatcher.IsAutomatic)
+                FailureHandler?.Invoke(FreeChatQuota.Message(Settings?.Language));
+            return "";
         }
 
         /// <summary>
@@ -1478,8 +1491,10 @@ namespace VPetLLM.Core.Abstractions.Base
         }
 
         public IWebProxy GetProxy(string? requestType = null)
+            => ResolveChannelProxy(Settings, GetChannelProxyMode(), requestType ?? Name);
+
+        internal static IWebProxy? ResolveChannelProxy(Setting? Settings, Setting.ChannelProxyMode channelProxyMode, string type)
         {
-            var channelProxyMode = GetChannelProxyMode();
 
             // 如果强制代理但全局代理未启用，则返回null（无法强制）
             if (channelProxyMode == Setting.ChannelProxyMode.ForceProxy && (Settings?.Proxy is null || !Settings.Proxy.IsEnabled))
@@ -1527,7 +1542,6 @@ namespace VPetLLM.Core.Abstractions.Base
             }
 
             bool useProxy = false;
-            string type = requestType ?? Name;
 
             System.Diagnostics.Debug.WriteLine($"[ProxyDebug] Checking proxy for {type}");
             System.Diagnostics.Debug.WriteLine($"[ProxyDebug] ForAllAPI: {Settings.Proxy.ForAllAPI}");
@@ -1582,11 +1596,7 @@ namespace VPetLLM.Core.Abstractions.Base
                 }
                 else
                 {
-                    if (string.IsNullOrEmpty(Settings.Proxy.Protocol))
-                    {
-                        Settings.Proxy.Protocol = "http";
-                    }
-                    var protocol = Settings.Proxy.Protocol.ToLower() == "socks" ? "socks5" : "http";
+                    var protocol = Settings.Proxy.Protocol?.ToLower() == "socks" ? "socks5" : "http";
                     var proxyUri = $"{protocol}://{Settings.Proxy.Address}";
                     System.Diagnostics.Debug.WriteLine($"[ProxyDebug] Using custom proxy: {proxyUri}");
                     return new WebProxy(new Uri(proxyUri));

@@ -1,11 +1,13 @@
 using System.Net;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VPetLLM.Core.Abstractions.Base;
 using VPetLLM.Core.Data.Database;
+using VPetLLM.Core.Providers.Chat;
 using VPetLLM.Core.Routing;
 using VPetLLM.Core.Services;
 using VPetLLM.Core.Tools;
@@ -26,6 +28,9 @@ internal static class ProtocolChecks
         CheckEstimates();
         CheckConnectionPool();
         CheckTextTurn();
+        CheckChannelSwitch();
+        await CheckChannelQuotaAsync();
+        await CheckFreeProbeAsync();
         var settings = (Setting)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Setting));
         settings.ChatVPetNodes = [new Setting.ChatVPetNodeSetting { Priority = 50 }];
         settings.OpenAI = new();
@@ -40,6 +45,14 @@ internal static class ProtocolChecks
         if (settings.Provider != expected || primary != QuickSetupService.GetPrimaryChannel(settings) ||
             !settings.ChatVPetNodes.Single().Enabled || (primary is Setting.ChatVPetNodeSetting) != (expected == Setting.LLMType.ChatVPet))
             throw new Exception("Host channel availability must match settings and preserve the other host's configuration");
+        var direct = (Setting.ChatVPetNodeSetting)Setting.CreateChannel(Setting.ChannelKind.ChatVPet);
+        direct.Priority = 100;
+        settings.AddChannel(direct);
+        settings.SyncPrimaryProvider();
+        if (settings.Provider != Setting.LLMType.ChatVPet || ChannelRouter.Plan(settings, "Chat").Single() != direct ||
+            direct.UsePlugin || QuickSetupService.GetPrimaryChannel(settings) != direct)
+            throw new Exception("Direct ChatVPet must be available on both hosts");
+        await ChatBench.CheckChatVPetAsync(direct);
         await CheckStream("Completions", """
             : heartbeat
             data: not-json
@@ -82,6 +95,64 @@ internal static class ProtocolChecks
         if (partial.Text != "前半段") throw new Exception("interrupted text lost");
         Console.WriteLine("protocols: OK (JSON, tools, fallback, edited history, proxy isolation, atomic turns, four stream formats, errors, cancellation)");
         return 0;
+    }
+
+    private static async Task CheckChannelQuotaAsync()
+    {
+        var quota = Core.GetType("VPetLLM.Core.Providers.Chat.ChannelQuota")!;
+        MethodInfo Method(string name) => quota.GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)!;
+        object? Field(object? data, string name) => data?.GetType().GetProperty(name)!.GetValue(data);
+        void Parse(string body, decimal? left, string? unit, string host = "example.test", bool unlimited = false)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            var result = Method("Parse").Invoke(null, [doc.RootElement, host]);
+            if ((decimal?)Field(result, "Remaining") != left || (string?)Field(result, "Unit") != unit ||
+                (Field(result, "Unlimited") is true) != unlimited) throw new Exception("Unexpected quota for " + body);
+        }
+        Parse("""{"balance_infos":[{"currency":"CNY","total_balance":"3.05"}]}""", 3.05m, "CNY");
+        Parse("""{"data":{"totalBalance":"0"}}""", 0, "CNY", "api.siliconflow.cn");
+        Parse("""{"data":{"available_balance":23.5}}""", 23.5m, "USD", "api.moonshot.ai");
+        Parse("""{"data":{"limit_remaining":0.125,"usage":10}}""", .125m, "USD", "openrouter.ai");
+        Parse("""{"data":{"limit_remaining":null,"usage":3}}""", null, null, "openrouter.ai");
+        Parse("""{"data":{"total_available":0,"unlimited_quota":true}}""", null, "", unlimited:true);
+        Parse("""{"vpet_quota":{"limit":5000000,"remaining":-0.25}}""", -.25m, "tokens");
+        Parse("""{"usage":{"total_tokens":300}}""", null, null);
+        Parse("""{"success":false,"data":{"balance":10}}""", null, null);
+        foreach (var invalid in new[] { "http://example.test/v1", "https://user@example.test/", "https://example.test/?key=test" })
+            if (Method("Endpoint").Invoke(null, [invalid]) != null) throw new Exception("Invalid quota endpoint accepted");
+
+        using var port = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        port.Start();
+        var prefix = $"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/";
+        port.Stop();
+        using var server = new HttpListener();
+        server.Prefixes.Add(prefix);
+        server.Start();
+        var settings = (Setting)RuntimeHelpers.GetUninitializedObject(typeof(Setting));
+        var url = prefix + "tenant/v1";
+        var nodes = new Setting.ChannelNodeBase[] {
+            new Setting.OpenAINodeSetting { Url = url + "/responses", ApiKey = "first,second" },
+            new Setting.GeminiNodeSetting { Url = url, ApiKey = "first" },
+            new Setting.GeminiNodeSetting { Url = url, ApiKey = "first", UseOpenAIAuth = true },
+            new Setting.ChatVPetNodeSetting { ApiUrl = url + "/chat/completions", ApiKey = "first" },
+            new Setting.OllamaNodeSetting { Url = url }, new Setting.LMStudioNodeSetting { Url = url } };
+        foreach (var node in nodes)
+        {
+            var endpoint = new Uri(node.Endpoint!);
+            var path = ((string[])Method("Paths").Invoke(null, [endpoint])!)[0];
+            var task = (Task)Method("QueryAsync").Invoke(null, [settings, node, endpoint, path, CancellationToken.None])!;
+            var ctx = await server.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            var native = node is Setting.GeminiNodeSetting { UseOpenAIAuth: false };
+            var bearer = !native && node is not (Setting.OllamaNodeSetting or Setting.LMStudioNodeSetting);
+            if (ctx.Request.HttpMethod != "GET" || ctx.Request.HasEntityBody || ctx.Request.RawUrl != "/tenant/v1/quota" ||
+                ctx.Request.Headers["Authorization"] != (bearer ? "Bearer first" : null) ||
+                ctx.Request.Headers["x-goog-api-key"] != (native ? "first" : null)) throw new Exception("Quota request isolation");
+            ctx.Response.Close("""{"data":{"remaining_tokens":12.25}}"""u8.ToArray(), false);
+            await task;
+            if (Field(Field(task, "Result"), "Remaining") is not 12.25m || node.Stats.RequestCount != 0)
+                throw new Exception("Quota read changed channel accounting");
+        }
+        Console.WriteLine("quota: OK (provider units, usage vs balance, GET, per-channel auth, no inference)");
     }
 
     private static void CheckConnectionPool()
@@ -147,21 +218,124 @@ internal static class ProtocolChecks
     }
 
     private static Task<(string Text, long Usage, string? Error)> ReadStream(HttpContent content,
-        StreamingCommandProcessor processor, string format, Action<string> onChunk) =>
+        StreamingCommandProcessor processor, string format, Action<string> onChunk, ulong? freeAccount = null) =>
         (Task<(string, long, string?)>)Read.Invoke(null, [content, processor, onChunk,
-            Enum.Parse(Read.GetParameters()[3].ParameterType, format)])!;
+            Enum.Parse(Read.GetParameters()[3].ParameterType, format), freeAccount])!;
 
-    private static async Task CheckStream(string format, string frames, string expected, long usage, string? error = null)
+    private static async Task CheckStream(string format, string frames, string expected, long usage, string? error = null,
+        ulong? freeAccount = null)
     {
         var chunks = new StringBuilder();
         var commands = new List<string>();
         using var content = new StringContent(frames);
         await using var processor = new StreamingCommandProcessor(cmd => { commands.Add(cmd); return Task.CompletedTask; });
-        var result = await ReadStream(content, processor, format, chunk => chunks.Append(chunk));
+        var result = await ReadStream(content, processor, format, chunk => chunks.Append(chunk), freeAccount);
         await processor.CompleteAsync();
         if (result != (expected, usage, error) || chunks.ToString() != expected ||
             !commands.SequenceEqual(expected.StartsWith("<|") ? [expected] : Array.Empty<string>()))
             throw new Exception($"{format}: {result}");
+    }
+
+    private static async Task CheckFreeQuotaAsync()
+    {
+        var quota = Core.GetType("VPetLLM.Core.Providers.Chat.FreeChatQuota")!;
+        var read = quota.GetMethod("ReadResponseAsync", BindingFlags.Static | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<ulong, HttpResponseMessage, CancellationToken, Task<bool>>>();
+        decimal? Left() => (decimal?)quota.GetProperty("Remaining")!.GetValue(null);
+        var offset = TimeSpan.FromHours(8);
+        long Midnight() => new DateTimeOffset(DateTimeOffset.UtcNow.ToOffset(offset).Date.AddDays(1), offset).ToUnixTimeSeconds();
+        async Task<bool> Reply(int status, string? left, string body = "{}", ulong account = 0, long? reset = null)
+        {
+            using var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body) };
+            if (left != null)
+            {
+                response.Headers.Add("X-VPet-Quota-Limit", "5000000");
+                response.Headers.Add("X-VPet-Quota-Remaining", left);
+                response.Headers.Add("X-VPet-Quota-Reset", (reset ?? Midnight()).ToString());
+            }
+            return await read(account, response, CancellationToken.None);
+        }
+
+        const string daily = """{"error":{"code":"free_daily_token_limit","remaining_tokens":0}}""";
+        var expiry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action notify = () => { if (Left() == null) expiry.TrySetResult(); };
+        var changed = quota.GetEvent("Changed")!;
+        changed.AddEventHandler(null, notify);
+        try
+        {
+            long reset = Math.Min(Midnight(), DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 2);
+            if (await Reply(200, "-0.25", reset: reset) || Left() != -0.25m) throw new Exception("last answer dropped");
+            await expiry.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            if (await Reply(429, "0", daily, reset: reset) || Left() != null) throw new Exception("stale 429 relocked quota");
+        }
+        finally { changed.RemoveEventHandler(null, notify); }
+
+        if (await Reply(429, null, """{"error":{"code":"free_tps_limit"}}""") || Left() != null ||
+            !await Reply(429, null, daily, account: 77) || Left() != null ||
+            await Reply(429, null, """{"error":{"code":"free_daily_token_limit","remaining_tokens":1}}""") || Left() != 1 ||
+            await Reply(429, "0.75", """{"error":{"code":"free_tps_limit"}}""") || Left() != 0.75m)
+            throw new Exception("TPS, legacy daily balance or account isolation");
+        string frames = $$$"""
+            data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"total_tokens":19}}
+            data: {"choices":[],"vpet_quota":{"limit":5000000,"remaining":-0.25,"reset":{{{Midnight()}}}}}
+            data: [DONE]
+            """;
+        await CheckStream("Completions", frames, "OK", 19);
+        if (Left() != 0.75m) throw new Exception("non-Free stream changed quota");
+        await CheckStream("Completions", frames, "OK", 19, freeAccount: 0);
+        if (Left() != -0.25m || await Reply(200, "100") || Left() != -0.25m || !await Reply(429, "-0.25"))
+            throw new Exception("SSE balance or stale same-day response");
+        await CheckBlockedRoutingAsync();
+        Console.WriteLine("Free quota headers, legacy 429, TPS, SSE, expiry, account isolation and dispatch passed");
+    }
+
+    private sealed class Alternate : ChatCoreBase
+    {
+        public override string Name => "alternate";
+        public override Task<string> Chat(string prompt) => Chat(prompt, false);
+        public override Task<string> Chat(string prompt, bool isRetry) { ResponseHandler("OK"); return Task.FromResult(""); }
+        public override Task<string> Summarize(string s, string u, string purpose) => Task.FromResult("OK");
+    }
+
+    private static async Task CheckBlockedRoutingAsync()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var host = (global::VPetLLM.VPetLLM)RuntimeHelpers.GetUninitializedObject(typeof(global::VPetLLM.VPetLLM));
+        host.Settings = (Setting)RuntimeHelpers.GetUninitializedObject(typeof(Setting));
+        var free = new Setting.FreeNodeSetting { Priority = 9, EnableVision = true };
+        var alternate = new Setting.OpenAINodeSetting { Priority = 1 };
+        host.Settings.EnableFallback = true;
+        host.Settings.Free = new() { FreeNodes = [free] };
+        host.Settings.OpenAI = new();
+        host.Settings.AddChannel(alternate);
+        var route = (RoutedChatCore)RuntimeHelpers.GetUninitializedObject(typeof(RoutedChatCore));
+        typeof(ChatCoreBase).GetField("<Settings>k__BackingField", flags)!.SetValue(route, host.Settings);
+        typeof(RoutedChatCore).GetField("_workerLock", flags)!.SetValue(route, new object());
+        var workers = new ConditionalWeakTable<Setting.ChannelNodeBase, ChatCoreBase>();
+        workers.Add(alternate, new Alternate());
+        typeof(RoutedChatCore).GetField("_workers", flags)!.SetValue(route, workers);
+        var errors = new List<string>();
+        var replies = new List<string>();
+        route.SetErrorHandler(errors.Add);
+        route.SetResponseHandler(replies.Add);
+        host.ChatCore = route;
+        var instance = typeof(global::VPetLLM.VPetLLM).GetProperty("Instance")!;
+        instance.SetValue(null, host);
+        ChatDispatcher.MarkHostReady();
+        try
+        {
+            foreach (var source in new[] { ChatPriority.Plugin, ChatPriority.Interaction, ChatPriority.System, ChatPriority.User })
+                await ChatDispatcher.SubmitAsync("test", source, newRound: true).WaitAsync(TimeSpan.FromSeconds(3));
+            await route.ChatWithImages("image", [new byte[] { 42 }]);
+            if (errors.Count != 2 || errors.Any(e => !e.Contains("UTC+8")) || replies.Count != 0 ||
+                route.LastChannel != null || workers.TryGetValue(free, out _) || free.Stats.RequestCount != 0)
+                throw new Exception("exhausted Free triggered dispatch, automatic notice or fallback");
+            alternate.Priority = 15;
+            await ChatDispatcher.SubmitAsync("test", ChatPriority.User, newRound: true).WaitAsync(TimeSpan.FromSeconds(3));
+            if (errors.Count != 2 || replies.Single() != "OK" || route.LastChannel != alternate)
+                throw new Exception("exhausted Free affected another primary channel");
+        }
+        finally { instance.SetValue(null, null); }
     }
 
     private static void CheckRequests()
@@ -205,6 +379,97 @@ internal static class ProtocolChecks
             if (!JToken.DeepEquals(withTools, legacy) || Serialize() != original)
                 throw new Exception($"{style}/{effort} tools or fallback changed");
         }
+    }
+
+    private static void CheckChannelSwitch()
+    {
+        var settings = (Setting)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Setting));
+        var free = new Setting.FreeNodeSetting { Id = 13, Priority = 14, MaxTokens = 2048, EnableStreaming = false };
+        var legacy = new Setting.ChatVPetNodeSetting { Id = 15, Enabled = false };
+        settings.ChatVPetNodes = [legacy];
+        settings.Free = new() { FreeNodes = [free] };
+        foreach (var fallback in new[] { false, true })
+        {
+            settings.EnableFallback = fallback;
+            var cv = QuickSetupService.ApplyChannel(settings, QuickSetupService.BuildDraft(settings,
+                Setting.ChannelKind.ChatVPet, null, "http://127.0.0.1:8080/v1", null, "chatvpet"));
+            settings.SyncPrimaryProvider();
+            if (settings.Provider != Setting.LLMType.ChatVPet || ChannelRouter.Plan(settings, "Chat").Single() != cv ||
+                cv == legacy || legacy.Enabled || !legacy.UsePlugin) throw new Exception("direct/legacy channel mix-up");
+            cv.Stats.FailureCount++;
+            var restored = QuickSetupService.ApplyChannel(settings, QuickSetupService.BuildDraft(settings,
+                Setting.ChannelKind.Free, null, null, null, null));
+            settings.SyncPrimaryProvider();
+            if (restored != free || settings.Provider != Setting.LLMType.Free || free.MaxTokens != 2048 ||
+                free.EnableStreaming || free.Stats.FailureCount != 0 || settings.ChatVPetNodes.Count != 2 ||
+                ChannelRouter.Plan(settings, "Chat").Single() != free) throw new Exception("switch back to Free failed");
+            if (!fallback) settings.Free.FreeNodes.Insert(0, new Setting.FreeNodeSetting { Id = 17, Mode = Setting.ChannelMode.CompressionOnly });
+        }
+        Console.WriteLine("Free -> ChatVPet failure -> original Free, with and without fallback, passed");
+    }
+
+    private static async Task CheckFreeProbeAsync()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var worker = (FreeChatCore)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(FreeChatCore));
+        var settings = (Setting)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Setting));
+        typeof(ChatCoreBase).GetField("<Settings>k__BackingField", flags)!.SetValue(worker, settings);
+        var attempt = typeof(FreeChatCore).GetMethod("TryChatWithNativeToolsAsync", flags)!;
+        var request = Core.GetType("VPetLLM.Core.Providers.Chat.ChatRequest")!;
+        var data = new { model = "local", stream = false, messages = new[] { new { role = "user", content = "hello" } } };
+        var body = Activator.CreateInstance(request, data, Setting.ThinkingEffort.Default, ReasoningApiStyle.OpenAIChat)!;
+        var tools = (NativeToolSession)Activator.CreateInstance(typeof(NativeToolSession), flags, null,
+            [new[] { new NativeToolDefinition { Name = "weather" } }, null], null)!;
+        async Task Check(int status, int? seconds, bool fallback, bool started = false, bool retry = false, bool cancel = false,
+            bool quotaExhausted = false)
+        {
+            int calls = 0;
+            async Task<HttpResponseMessage> Send(HttpContent content, CancellationToken token)
+            {
+                var payload = JObject.Parse(await content.ReadAsStringAsync(token));
+                if (payload["tools"] == null) throw new Exception("missing probe tools");
+                if (++calls == 1 && started) return new(HttpStatusCode.OK) { Content = new StringContent("""
+                    {"choices":[{"message":{"tool_calls":[{"id":"x","function":{"name":"unregistered","arguments":"{}"}}]}}]}
+                    """) };
+                var r = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent("""
+                    {"error":{"message":"openai_error","type":"bad_response_status_code","param":"","code":"bad_response_status_code"}}
+                    """) };
+                if (seconds.HasValue) r.Headers.RetryAfter = new(TimeSpan.FromSeconds(seconds.Value));
+                return r;
+            }
+            Func<HttpContent, CancellationToken, Task<HttpResponseMessage>> send = Send;
+            var task = (Task)attempt.Invoke(worker, [body, tools, send, true, !retry])!;
+            if (cancel) InterruptManager.Interrupt();
+            try { await task.WaitAsync(TimeSpan.FromSeconds(4)); }
+            catch (OperationCanceledException) when (cancel) { InterruptManager.BeginSession(); return; }
+            catch (Exception ex) when (quotaExhausted && calls == 1 && ex.GetType().Name == "FreeQuotaExceededException") { return; }
+            var result = task.GetType().GetProperty("Result")!.GetValue(task)!;
+            if (cancel || quotaExhausted || calls != (started ? 2 : 1) || (bool)result.GetType().GetField("FallBack")!.GetValue(result)! != fallback ||
+                (bool)result.GetType().GetField("Completed")!.GetValue(result)! ||
+                (string)request.GetMethod("Serialize")!.Invoke(body, null)! != JsonConvert.SerializeObject(data))
+                throw new Exception($"unexpected Free probe result {status}/{seconds}/{started}/{retry}");
+        }
+        FreeToolCapability.ApplyCloudConfig(null);
+        FreeToolCapability.Reset();
+        await Check(503, null, true);
+        await Check(503, 4, false);
+        await Check(503, 0, false, retry: true);
+        await Check(429, null, false);
+        await Check(401, null, false);
+        await Check(503, 0, false, started: true);
+        await Check(503, 2, false, cancel: true);
+        if (!FreeToolCapability.IsProbing()) throw new Exception("503 poisoned capability cache");
+        FreeToolCapability.MarkSupported();
+        await Check(503, 0, false);
+        FreeToolCapability.Reset();
+        Console.WriteLine("Free tool probe 503 recovery, retry cap, 401/429, after tool, cancellation and verdict passed");
+        await CheckFreeQuotaAsync();
+        await Check(200, null, false, started: true, quotaExhausted: true);
+        var errors = new List<string>();
+        worker.SetErrorHandler(errors.Add);
+        if (await worker.Chat("blocked") != "" || await worker.ChatWithImages("blocked", [new byte[] { 1 }]) != "" ||
+            errors.Count != 2 || errors.Any(e => !e.Contains("UTC+8"))) throw new Exception("Free preflight skipped");
+        Console.WriteLine("Free worker preflight and exhausted tool response stopped without another call");
     }
 
     private static void CheckEstimates()

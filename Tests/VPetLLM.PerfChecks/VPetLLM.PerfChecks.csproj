@@ -16,6 +16,8 @@
   <ItemGroup Condition="'$(UseAvaloniaHost)' == 'true'">
     <!-- The MOD omits the Avalonia runtime because the host provides it. Standalone tests need it. -->
     <PackageReference Include="Avalonia" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Headless" Version="12.1.1" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="12.1.1" />
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.1" />
     <HostAssembly Include="VPet-Simulator.MutiPlatform;VPet-Simulator.Unified;VPet_Simulator.Core.Base;VPet_Simulator.Core.MutiPlatform;LinePutScript;LinePutScript.Localization;Tmds.DBus.Protocol" />
     <Reference Include="@(HostAssembly)">

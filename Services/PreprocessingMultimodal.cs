@@ -1,4 +1,4 @@
-﻿using VPetLLM.Utils.Localization;
+using VPetLLM.Utils.Localization;
 
 namespace VPetLLM.Services
 {
@@ -73,6 +73,11 @@ namespace VPetLLM.Services
             string? lastError = null;
             foreach (var channel in plan)
             {
+                if (channel is Setting.FreeNodeSetting && FreeChatQuota.Exhausted)
+                {
+                    if (channel == plan[0]) return FreeQuotaFailure();
+                    continue;
+                }
                 var providerType = Setting.FamilyOf(channel.Kind).ToString();
                 try
                 {
@@ -90,16 +95,23 @@ namespace VPetLLM.Services
                     Logger.Log($"PreprocessingMultimodal: 渠道 #{channel.Id} {channel.Name} 分析失败: {ex.Message}");
                     lastError = $"渠道 {channel.Name} 分析失败: {ex.Message}";
                 }
+                // 首次收到日限额时也不要把截图转交另一家服务。
+                if (channel == plan[0] && channel is Setting.FreeNodeSetting && FreeChatQuota.Exhausted)
+                    return FreeQuotaFailure();
             }
 
             return PreprocessingResult.CreateFailure(lastError ?? "图片分析失败");
         }
+
+        private PreprocessingResult FreeQuotaFailure() =>
+            PreprocessingResult.CreateFailure(FreeChatQuota.Message(_settings.Language));
 
         /// <summary>
         /// 使用 Free 渠道分析图片
         /// </summary>
         private async Task<PreprocessingResult> AnalyzeWithFree(byte[] imageData, string prompt)
         {
+            if (FreeChatQuota.Exhausted) return FreeQuotaFailure();
             try
             {
                 // 检查 Free 渠道是否启用视觉（前置多模态需要 Free 渠道具有视觉能力来分析图片）
@@ -118,6 +130,7 @@ namespace VPetLLM.Services
 
                 if (string.IsNullOrWhiteSpace(description))
                 {
+                    if (FreeChatQuota.Exhausted) return FreeQuotaFailure();
                     var errorMessage = LanguageHelper.Get("Screenshot.Validation.FreeChannelEmptyResponse", _settings.Language)
                         ?? "Free 渠道返回空描述";
                     return PreprocessingResult.CreateFailure(errorMessage);
@@ -127,6 +140,7 @@ namespace VPetLLM.Services
             }
             catch (Exception ex)
             {
+                if (FreeChatQuota.Exhausted) return FreeQuotaFailure();
                 Logger.Log($"PreprocessingMultimodal: Free 渠道分析失败: {ex.Message}");
                 var errorPrefix = LanguageHelper.Get("Screenshot.Validation.FreeChannelAnalysisFailed", _settings.Language)
                     ?? "Free 渠道分析失败";
