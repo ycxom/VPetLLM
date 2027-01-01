@@ -16,6 +16,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
     {
         private readonly VPetLLM _plugin;
         private GlobalHotkey? _voiceInputHotkey;
+        internal GlobalHotkey? Hotkey => _voiceInputHotkey;
         private winVoiceInput? _currentVoiceInputWindow;
         private VoiceInputState _currentState = VoiceInputState.Idle;
         private const int VOICE_INPUT_HOTKEY_ID = 9001;
@@ -174,6 +175,11 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
                         LogWarning($"Invalid hotkey key: {keyName}");
                         return null;
                     }
+                    if (HostHotkeys.FindConflict(_plugin.MW, modifiers, key) is { } conflict)
+                    {
+                        LogWarning($"Skipping voice input hotkey {modifierNames}+{keyName} reserved by VPet ({conflict.Action})");
+                        return null;
+                    }
 
 #if VPET_AVALONIA
                     var mainWindow = _plugin.MW;
@@ -194,6 +200,7 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
                 });
                 if (attempt is not { } pending) return;
 
+                if (!pending.Registration.IsCompleted) _plugin.RefreshHotkeyStatus();
                 bool registered = await pending.Registration;
                 var notification = await UiDispatcher.InvokeAsync<Task>(() =>
                 {
@@ -217,6 +224,10 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
             catch (Exception ex)
             {
                 LogError("Error initializing voice input hotkey", ex);
+            }
+            finally
+            {
+                _plugin.RefreshHotkeyStatus();
             }
         }
 
@@ -393,7 +404,15 @@ namespace VPetLLM.Infrastructure.Services.ApplicationServices
         /// <summary>
         /// 更新快捷键
         /// </summary>
-        public Task UpdateHotkeyAsync() => InitializeHotkeyAsync();
+        public Task UpdateHotkeyAsync()
+        {
+            // 服务创建时拿到的是设置快照，界面修改的则是插件当前的 ASR 设置。
+            var settings = _plugin.Settings.ASR;
+            _configuration.IsEnabled = settings.IsEnabled;
+            _configuration.HotkeyModifiers = settings.HotkeyModifiers;
+            _configuration.HotkeyKey = settings.HotkeyKey;
+            return InitializeHotkeyAsync();
+        }
 
         /// <summary>
         /// 显示语音输入窗口

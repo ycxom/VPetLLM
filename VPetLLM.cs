@@ -2457,6 +2457,20 @@ namespace VPetLLM
             return _screenshotService.RequestUserCaptureAsync(reason, timeoutSeconds);
         }
 
+        internal GlobalHotkey? VoiceHotkey => _voiceInputService?.Hotkey;
+        internal GlobalHotkey? ScreenshotHotkey => (_screenshotService as Services.ScreenshotService)?.Hotkey;
+
+        internal void RefreshHotkeyStatus()
+        {
+            if (SettingWindow is null && SimpleSettingWindow is null && OnboardingWindow is null) return;
+            _ = UiDispatcher.InvokeAsync(() =>
+            {
+                SettingWindow?.RefreshHotkeyStatus();
+                SimpleSettingWindow?.RefreshHotkeyStatus();
+                OnboardingWindow?.RefreshHotkeyStatus();
+            });
+        }
+
         /// <summary>
         /// 更新截图快捷键
         /// </summary>

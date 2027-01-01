@@ -19,6 +19,7 @@ namespace VPetLLM.Services
         // 处理类型（原生/前置多模态/OCR）的分发统一走它，与 SeeScreenHandler 同一份实现
         private readonly ScreenshotAnalyzer _analyzer;
         private GlobalHotkey? _screenshotHotkey;
+        internal GlobalHotkey? Hotkey => _screenshotHotkey;
         private UI.Windows.winScreenshotCapture? _captureWindow;
         private ScreenshotState _currentState = ScreenshotState.Idle;
         private byte[]? _currentImage;
@@ -93,6 +94,11 @@ namespace VPetLLM.Services
                         Logger.Log($"Invalid hotkey key: {keyName}");
                         return null;
                     }
+                    if (HostHotkeys.FindConflict(_plugin.MW, modifiers, key) is { } conflict)
+                    {
+                        Logger.Log($"Skipping screenshot hotkey {modifierNames}+{keyName} reserved by VPet ({conflict.Action})");
+                        return null;
+                    }
 
 #if VPET_AVALONIA
                     var mainWindow = _plugin.MW;
@@ -113,6 +119,7 @@ namespace VPetLLM.Services
                 });
                 if (attempt is not { } pending) return;
 
+                if (!pending.Registration.IsCompleted) _plugin.RefreshHotkeyStatus();
                 bool registered = await pending.Registration;
                 UiDispatcher.Invoke(() =>
                 {
@@ -130,6 +137,10 @@ namespace VPetLLM.Services
             catch (Exception ex)
             {
                 Logger.Log($"Error initializing screenshot hotkey: {ex.Message}");
+            }
+            finally
+            {
+                _plugin.RefreshHotkeyStatus();
             }
         }
 

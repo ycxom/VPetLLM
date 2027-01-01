@@ -172,25 +172,49 @@ namespace VPetLLM.Utils.Common
         /// <param name="parameters">命令标记之间的原始参数文本</param>
         /// <returns>要说的文本；取不到返回空字符串</returns>
         public static string ExtractSayText(string parameters)
+            => ParseSayParameters(parameters)?.Text ?? string.Empty;
+
+        /// <summary>解析带引号的台词及可选的说话动画、身体动画。兼容 talk 中的 say(...)。</summary>
+        public static (string Text, string? Animation, string? BodyAnimation)? ParseSayParameters(string parameters)
         {
-            if (string.IsNullOrEmpty(parameters))
-                return string.Empty;
-
-            // 解析 say("text", animation) 格式
-            var match = Regex.Match(parameters, @"say\s*\(\s*""([^""]*)""\s*(?:,\s*([^)]*))?\s*\)");
-            if (match.Success)
+            var args = parameters.AsSpan().Trim();
+            if (args.StartsWith("say", StringComparison.OrdinalIgnoreCase))
             {
-                return match.Groups[1].Value;
+                var call = args[3..].TrimStart();
+                if (call.Length >= 2 && call[0] == '(' && call[^1] == ')')
+                    args = call[1..^1].Trim();
             }
 
-            // 解析简单的 "text" 格式
-            match = Regex.Match(parameters, @"""([^""]*)""");
-            if (match.Success)
-            {
-                return match.Groups[1].Value;
-            }
+            // 只将外层弯引号视为半角双引号。正文可能含 I’m、嵌套引语，或由
+            // SanitizeForSayMarker 转成的 ”，不能先对整段文本做 Replace。
+            const string quotes = "\"“”‘’";
+            if (args.Length < 2 || !quotes.Contains(args[0])) return null;
+            var original = args;
 
-            return string.Empty;
+            // 从右侧最多拆出两个动画参数。遇到正文里的逗号时，后半段会包含
+            // 台词的结束引号，不是独立的动画参数。
+            string? speech = null, body = null;
+            for (int i = 0; i < 2; i++)
+            {
+                var comma = args.LastIndexOfAny(',', '，');
+                if (comma < 0) break;
+                var name = args[(comma + 1)..].Trim();
+                if (name.Length >= 2 && quotes.Contains(name[0]) && quotes.Contains(name[^1]))
+                    name = name[1..^1].Trim();
+                if (name.ContainsAny(quotes)) break;
+                body = speech;
+                speech = name.IsEmpty ? null : name.ToString();
+                args = args[..comma].TrimEnd();
+            }
+            if (args.Length >= 2 && quotes.Contains(args[^1]))
+                return (args[1..^1].ToString(), speech, body);
+
+            // 多余参数或句末标点不应让整句漏读，也不能把无法确认的参数当作动作执行。
+            var end = original.LastIndexOfAny(quotes);
+            if (end <= 0) return null;
+            var tail = original[(end + 1)..].TrimStart();
+            if (!tail.IsEmpty && !",，。.!！?？;；".Contains(tail[0])) return null;
+            return (original[1..end].ToString(), null, null);
         }
 
         /// <summary>

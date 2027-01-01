@@ -39,6 +39,9 @@ namespace VPetLLM.Core.Providers.Chat
 
         internal object? ChatVPetForQuota() => ChatVPetBackend.FindForQuota(MainWindow);
 
+        internal Task RefreshFreeQuotaAsync(Setting.FreeNodeSetting node, CancellationToken token) =>
+            ((FreeChatCore)GetWorker(node)).RefreshQuotaAsync(token);
+
         public RoutedChatCore(Setting settings, IMainWindow mainWindow, ActionProcessor actionProcessor)
             : base(settings, mainWindow, actionProcessor)
         {

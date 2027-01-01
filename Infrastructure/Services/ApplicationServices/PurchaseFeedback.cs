@@ -9,6 +9,26 @@ internal static class PurchaseFeedback
 {
     private static bool Chinese(string language) => language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
 
+    public static string Order(string language, string name, bool store, int requested, int bought, double spent, string reason)
+    {
+        bool zh = Chinese(language);
+        string action = store ? (zh ? "入库" : "stored") : (zh ? "立即使用" : "used immediately");
+        string note = reason switch
+        {
+            "invalid" => zh ? "参数或价格无效。" : "Invalid parameters or price. ",
+            "disabled" => zh ? "存档或数值功能不可用。" : "Save or game functions unavailable. ",
+            "unavailable" => zh ? "商品不可用或需要用户确认。" : "Item unavailable or requires user confirmation. ",
+            "limit" => zh ? "已达数量上限。" : "Quantity limit reached. ",
+            "funds" => zh ? "余额不足。" : "Insufficient funds. ",
+            "error" => zh ? "宿主结算中断。" : "Host interrupted the purchase. ",
+            _ => ""
+        };
+        string amount = spent.ToString("F2", CultureInfo.InvariantCulture);
+        return zh
+            ? $"你的订单「{Data(name)}」请求{requested}件，成交并{action}{bought}件，实际扣款${amount}。{note}不要重复下单。"
+            : $"Your order for 「{Data(name)}」 requested {requested}, bought and {action} {bought}, charged ${amount}. {note}Do not reorder.";
+    }
+
     public static string Build(IReadOnlyList<PurchaseItem> items, string language, double health,
         double mood, double money, double satiety, double hydration)
     {

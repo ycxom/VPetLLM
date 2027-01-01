@@ -124,9 +124,7 @@ namespace VPetLLM.UI.Windows
                     ? T("QuickSetup.ContinueAnyway", "仍然继续")
                     : T("QuickSetup.Next", "下一步");
 
-            var hotkey = $"{_plugin.Settings.ASR.HotkeyModifiers}+{_plugin.Settings.ASR.HotkeyKey}";
-            Tb_VoiceInputHint.Text = string.Format(T("QuickSetup.VoiceInputHint", "按一下 {0} 开始说话，再按一下结束。"), hotkey);
-            Tb_GuideVoice.Text = string.Format(T("QuickSetup.GuideVoice", "语音输入：按一下 {0} 开始说话，再按一下结束。"), hotkey);
+            RefreshHotkeyStatus();
 #if VPET_AVALONIA
             Tb_GuideVoice.IsVisible = Cb_VoiceInput.IsChecked == true;
 #else
@@ -139,6 +137,12 @@ namespace VPetLLM.UI.Windows
             Tb_ReadAloudHint.Text = ttsPlugin
                 ? T("QuickSetup.ReadAloudByPlugin", "检测到 VPetTTS 插件，朗读由它负责，请在它的设置里修改。")
                 : T("QuickSetup.ReadAloudHint", "回复会转成语音播放。");
+        }
+
+        internal void RefreshHotkeyStatus()
+        {
+            Tb_VoiceInputHint.Text = HotkeyFeedback.VoiceHint(_plugin, T("QuickSetup.VoiceInputHint", "按一下 {0} 开始说话，再按一下结束。"));
+            Tb_GuideVoice.Text = HotkeyFeedback.VoiceHint(_plugin, T("QuickSetup.GuideVoice", "语音输入：按一下 {0} 开始说话，再按一下结束。"));
         }
 
         private void OnChannelSelectionChanged()

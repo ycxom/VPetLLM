@@ -21,8 +21,44 @@ internal static class ProtocolChecks
     private static readonly Assembly Core = typeof(ChatCoreBase).Assembly;
     private static readonly MethodInfo Read = Core.GetType("VPetLLM.Core.Providers.Chat.ChatStream")!.GetMethod("ReadAsync")!;
 
+    private static void CheckSayQuotes()
+    {
+        foreach (var (open, close) in new[] { ('"', '"'), ('“', '”'), ('‘', '’'), ('"', '”'), ('‘', '"') })
+        {
+            var quoted = $"{open}好{close}";
+            var simple = CommandFormatParser.ExtractSayText(quoted);
+            var wrapped = CommandFormatParser.ExtractSayText($"say({quoted}, happy)");
+            var multiline = CommandFormatParser.ExtractSayText($"{open}好\n呀{close}, happy, touch_head");
+            if (simple != "好" || wrapped != "好" || multiline != "好\n呀")
+                throw new Exception($"Say {open}{close} lengths: simple={simple.Length}, wrapped={wrapped.Length}, multiline={multiline.Length}");
+            if (CommandFormatParser.ParseSayParameters($"say({quoted}, happy, touch_head)") != ("好", "happy", "touch_head") ||
+                CommandFormatParser.ParseSayParameters($"{quoted}, “happy”, \"touch_head\"") != ("好", "happy", "touch_head") ||
+                CommandFormatParser.ParseSayParameters($"{quoted}, , touch_body") != ("好", null, "touch_body"))
+                throw new Exception("Bubble text and animation parameters must stay separate");
+        }
+        const string reply = "<|say_begin|>“早上好”, happy, touch_head<|say_end|>"
+            + "<|talk_begin|>‘第一行\n第二行’<|talk_end|>";
+        var texts = CommandFormatParser.ExtractAllSayTexts(reply);
+        if (!texts.SequenceEqual(new[] { "早上好", "第一行\n第二行" }))
+            throw new Exception($"TTS preload expected 2 smart-quoted lines, got {texts.Count}");
+        if (CommandFormatParser.ParseSayParameters("“早安”，happy，touch_head") != ("早安", "happy", "touch_head") ||
+            CommandFormatParser.ExtractSayText("\"早安\", happy, touch_head, extra") != "早安" ||
+            CommandFormatParser.ExtractSayText("‘早安’。") != "早安")
+            throw new Exception("Unusual punctuation or extra parameters suppressed speech");
+        foreach (var line in new[] { "他说“好”, 然后走了", "I’m here", "她说‘早点睡’", SmartMessageProcessor.SanitizeForSayMarker("他说 \"hi\", 然后走了") })
+            if (CommandFormatParser.ExtractSayText($"\"{line}\", happy") != line ||
+                CommandFormatParser.ExtractSayText($"“{line}”, happy") != line)
+                throw new Exception("Quotes inside say text were changed or truncated");
+        if (CommandFormatParser.ExtractSayText("I’m here, don’t worry") != "" ||
+            CommandFormatParser.ExtractSayText("“未闭合") != "" ||
+            CommandFormatParser.ExtractSayText("“I’m here") != "")
+            throw new Exception("Unquoted or incomplete text must not trigger TTS preload");
+        Console.WriteLine("say/talk: OK (TTS preload, bubble animations, mixed quotes, nested text, multiline)");
+    }
+
     public static async Task<int> RunAsync()
     {
+        CheckSayQuotes();
         InterruptManager.BeginSession();
         CheckRequests();
         CheckEstimates();
@@ -242,14 +278,16 @@ internal static class ProtocolChecks
         var read = quota.GetMethod("ReadResponseAsync", BindingFlags.Static | BindingFlags.NonPublic)!
             .CreateDelegate<Func<ulong, HttpResponseMessage, CancellationToken, Task<bool>>>();
         decimal? Left() => (decimal?)quota.GetProperty("Remaining")!.GetValue(null);
+        long? Limit() => (long?)quota.GetProperty("Limit")!.GetValue(null);
+        if (Limit() != null || Left() != null) throw new Exception("unsynced Free quota must be unknown");
         var offset = TimeSpan.FromHours(8);
         long Midnight() => new DateTimeOffset(DateTimeOffset.UtcNow.ToOffset(offset).Date.AddDays(1), offset).ToUnixTimeSeconds();
-        async Task<bool> Reply(int status, string? left, string body = "{}", ulong account = 0, long? reset = null)
+        async Task<bool> Reply(int status, string? left, string body = "{}", ulong account = 0, long? reset = null, string limit = "5000000")
         {
             using var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body) };
             if (left != null)
             {
-                response.Headers.Add("X-VPet-Quota-Limit", "5000000");
+                response.Headers.Add("X-VPet-Quota-Limit", limit);
                 response.Headers.Add("X-VPet-Quota-Remaining", left);
                 response.Headers.Add("X-VPet-Quota-Reset", (reset ?? Midnight()).ToString());
             }
@@ -266,13 +304,13 @@ internal static class ProtocolChecks
             long reset = Math.Min(Midnight(), DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 2);
             if (await Reply(200, "-0.25", reset: reset) || Left() != -0.25m) throw new Exception("last answer dropped");
             await expiry.Task.WaitAsync(TimeSpan.FromSeconds(4));
-            if (await Reply(429, "0", daily, reset: reset) || Left() != null) throw new Exception("stale 429 relocked quota");
+            if (await Reply(429, "0", daily, reset: reset) || Left() != null || Limit() != null) throw new Exception("stale 429 relocked quota");
         }
         finally { changed.RemoveEventHandler(null, notify); }
 
         if (await Reply(429, null, """{"error":{"code":"free_tps_limit"}}""") || Left() != null ||
             !await Reply(429, null, daily, account: 77) || Left() != null ||
-            await Reply(429, null, """{"error":{"code":"free_daily_token_limit","remaining_tokens":1}}""") || Left() != 1 ||
+            await Reply(429, null, """{"error":{"code":"free_daily_token_limit","remaining_tokens":1}}""") || Left() != 1 || Limit() != null ||
             await Reply(429, "0.75", """{"error":{"code":"free_tps_limit"}}""") || Left() != 0.75m)
             throw new Exception("TPS, legacy daily balance or account isolation");
         string frames = $$$"""
@@ -286,6 +324,15 @@ internal static class ProtocolChecks
         if (Left() != -0.25m || await Reply(200, "100") || Left() != -0.25m || !await Reply(429, "-0.25"))
             throw new Exception("SSE balance or stale same-day response");
         await CheckBlockedRoutingAsync();
+        var refresh = quota.GetMethod("ReadFrame", BindingFlags.Static | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<ulong, System.Text.Json.JsonElement, bool>>();
+        using var data = System.Text.Json.JsonDocument.Parse($$$"""{"limit":10000000,"remaining":4999999.75,"reset":{{{Midnight()}}}}""");
+        if (!refresh(0, data.RootElement) || Limit() != 10_000_000 || Left() != 4999999.75m ||
+            await Reply(200, "42") || Limit() != 10_000_000 ||
+            !await Reply(429, "-0.25", limit: "5000000") || Limit() != 5_000_000 || Left() != -.25m ||
+            await Reply(200, "123456.75", limit: "5123457") || Limit() != 5_123_457 || Left() != 123456.75m ||
+            !await Reply(429, "0", limit: "5123457") || Left() != 0)
+            throw new Exception("same-day Free quota change, refresh or stale balance");
         Console.WriteLine("Free quota headers, legacy 429, TPS, SSE, expiry, account isolation and dispatch passed");
     }
 

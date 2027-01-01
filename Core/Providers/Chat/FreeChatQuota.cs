@@ -7,11 +7,10 @@ namespace VPetLLM.Core.Providers.Chat;
 // 同一 Steam 账号的所有 Free 节点共用结算结果。请求发出时取账号，迟到的响应不能写入新账号。
 internal static class FreeChatQuota
 {
-    internal sealed record Balance(long Limit, decimal Remaining, DateTimeOffset ResetAt);
+    internal sealed record Balance(long? Limit, decimal? Remaining, DateTimeOffset ResetAt);
     private static readonly Dictionary<ulong, Balance> Accounts = new();
     private static readonly System.Threading.Timer Expiry = new(_ => Expire());
     private static readonly TimeSpan Offset = TimeSpan.FromHours(8);
-    private const long DefaultLimit = 5_000_000;
 
     internal static ulong Account => VPetLLM.Instance?.MW?.SteamID ?? 0;
     internal static Balance? Current
@@ -26,10 +25,10 @@ internal static class FreeChatQuota
     }
 
     public static decimal? Remaining => Current?.Remaining;
-    public static long Limit => Current?.Limit ?? DefaultLimit;
-    public static DateTimeOffset? ResetAt => Current?.ResetAt;
+    public static long? Limit => Current?.Limit;
     public static event Action? Changed;
-    internal static bool Exhausted => Remaining <= 0;
+    // 只有旧网关明确拒绝每日用量时才会保存没有数值的记录。
+    internal static bool Exhausted => Current is { Remaining: null or <= 0 };
 
     internal static string Message(string? language) =>
         language?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) != false
@@ -59,40 +58,47 @@ internal static class FreeChatQuota
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("error", out var error) ||
                 error.ValueKind != JsonValueKind.Object || !error.TryGetProperty("code", out var code) ||
                 code.ValueKind != JsonValueKind.String || !code.ValueEquals("free_daily_token_limit"u8)) return false;
-            limit = error.TryGetProperty("daily_tokens", out var daily) && daily.ValueKind == JsonValueKind.Number &&
-                daily.TryGetInt64(out var n) && n > 0 ? n : DefaultLimit;
-            remaining = 0;
-            if (error.TryGetProperty("remaining_tokens", out var left) &&
-                (left.ValueKind != JsonValueKind.Number || !left.TryGetDecimal(out remaining))) return false;
+            long? legacyLimit = error.TryGetProperty("daily_tokens", out var daily) && daily.ValueKind == JsonValueKind.Number &&
+                daily.TryGetInt64(out var n) && n > 0 ? n : null;
+            decimal? legacyLeft = null;
+            if (error.TryGetProperty("remaining_tokens", out var left))
+            {
+                if (left.ValueKind != JsonValueKind.Number || !left.TryGetDecimal(out remaining)) return false;
+                legacyLeft = remaining;
+            }
             reset = Midnight().ToUnixTimeSeconds();
             if (error.TryGetProperty("reset_at", out var at) && at.ValueKind == JsonValueKind.Number &&
                 at.TryGetInt64(out var timestamp)) reset = timestamp;
-            return Update(account, limit, remaining, reset) && remaining <= 0;
+            return Update(account, legacyLimit, legacyLeft, reset) && legacyLeft is null or <= 0;
         }
         catch (System.Text.Json.JsonException) { return false; }
     }
 
-    internal static void ReadFrame(ulong account, JsonElement quota)
+    internal static bool ReadFrame(ulong account, JsonElement quota)
     {
-        if (quota.ValueKind == JsonValueKind.Object &&
+        return quota.ValueKind == JsonValueKind.Object &&
             quota.TryGetProperty("limit", out var limit) && limit.ValueKind == JsonValueKind.Number && limit.TryGetInt64(out var n) &&
             quota.TryGetProperty("remaining", out var left) && left.ValueKind == JsonValueKind.Number && left.TryGetDecimal(out var remaining) &&
-            quota.TryGetProperty("reset", out var reset) && reset.ValueKind == JsonValueKind.Number && reset.TryGetInt64(out var unix))
+            quota.TryGetProperty("reset", out var reset) && reset.ValueKind == JsonValueKind.Number && reset.TryGetInt64(out var unix) &&
             Update(account, n, remaining, unix);
     }
 
     private static DateTimeOffset Midnight() => new(DateTimeOffset.UtcNow.ToOffset(Offset).Date.AddDays(1), Offset);
 
-    private static bool Update(ulong account, long limit, decimal remaining, long reset)
+    private static bool Update(ulong account, long? limit, decimal? remaining, long reset)
     {
         if (limit <= 0 || remaining > limit || reset <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||
             reset > Midnight().ToUnixTimeSeconds()) return false;
         var next = new Balance(limit, remaining, DateTimeOffset.FromUnixTimeSeconds(reset).ToOffset(Offset));
         lock (Accounts)
         {
-            // 结算响应可能乱序。相同计费日不能用较早的正余额重新开启已耗尽的渠道。
-            if (Accounts.TryGetValue(account, out var old) && (old.ResetAt > next.ResetAt ||
-                old.ResetAt == next.ResetAt && (old == next || old.Remaining <= 0 && remaining > old.Remaining))) return true;
+            // 同日已结算用量不会因调整上限而减少。丢弃迟到的旧用量，允许提额恢复。
+            if (Accounts.TryGetValue(account, out var old))
+            {
+                if (old.ResetAt > next.ResetAt || old == next) return true;
+                if (old.ResetAt == next.ResetAt && (old.Limit - old.Remaining > limit - remaining ||
+                    old.Limit == limit && old.Remaining <= 0 && remaining > old.Remaining)) return true;
+            }
             Accounts[account] = next;
             ScheduleExpiry();
         }

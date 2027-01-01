@@ -67,8 +67,8 @@ namespace VPetLLM.UI.Windows
 #else
             Tb_ReadAloudHint.Visibility = ttsPlugin ? Visibility.Visible : Visibility.Collapsed;
 #endif
-            Tb_VoiceInputHint.Text = string.Format(T("QuickSetup.VoiceInputHint", "按一下 {0} 开始说话，再按一下结束。"),
-                $"{settings.ASR.HotkeyModifiers}+{settings.ASR.HotkeyKey}");
+            RefreshHotkeyStatus();
+            Activated += (_, _) => RefreshHotkeyStatus();
 
             RefreshOverview();
             RefreshPluginSummary();
@@ -85,6 +85,9 @@ namespace VPetLLM.UI.Windows
 #endif
             Closed += (_, _) => _plugin.SimpleSettingWindow = null;
         }
+
+        internal void RefreshHotkeyStatus() => Tb_VoiceInputHint.Text = HotkeyFeedback.VoiceHint(_plugin,
+            T("QuickSetup.VoiceInputHint", "按一下 {0} 开始说话，再按一下结束。"));
 
         private void RefreshOverview()
         {

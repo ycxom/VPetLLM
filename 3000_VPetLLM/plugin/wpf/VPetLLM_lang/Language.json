@@ -2481,16 +2481,114 @@
       "jp": "デフォルトに戻す"
     },
     "DefaultHotkey": {
-      "en": "Default hotkey: Win + Alt + V",
-      "zh-hans": "默认快捷键: Win + Alt + V",
-      "zh-hant": "默認快捷鍵: Win + Alt + V",
-      "jp": "デフォルトホットキー: Win + Alt + V"
+      "en": "Default hotkey: Ctrl + Alt + V",
+      "zh-hans": "默认快捷键: Ctrl + Alt + V",
+      "zh-hant": "預設快速鍵: Ctrl + Alt + V",
+      "jp": "デフォルトホットキー: Ctrl + Alt + V"
     },
     "HotkeyResetSuccess": {
-      "en": "Hotkey has been reset to default: Win + Alt + V",
-      "zh-hans": "快捷键已还原为默认值: Win + Alt + V",
-      "zh-hant": "快捷鍵已還原為默認值: Win + Alt + V",
-      "jp": "ホットキーがデフォルトにリセットされました: Win + Alt + V"
+      "en": "Hotkey reset to Ctrl + Alt + V.",
+      "zh-hans": "快捷键已还原为 Ctrl + Alt + V。",
+      "zh-hant": "快速鍵已還原為 Ctrl + Alt + V。",
+      "jp": "ホットキーを Ctrl + Alt + V に戻しました。"
+    }
+  },
+  "HotkeyStatus": {
+    "Disabled": {
+      "en": "Feature off. Hotkey not registered.",
+      "zh-hans": "功能已关闭，快捷键未注册。",
+      "zh-hant": "功能已關閉，快速鍵尚未註冊。",
+      "jp": "機能がオフのため、ホットキーは未登録です。"
+    },
+    "Pending": {
+      "en": "Waiting for the system to approve the hotkey…",
+      "zh-hans": "正在等待系统确认快捷键…",
+      "zh-hant": "正在等候系統確認快速鍵…",
+      "jp": "システムによるホットキーの承認を待っています…"
+    },
+    "Registered": {
+      "en": "Hotkey registered.",
+      "zh-hans": "快捷键已注册。",
+      "zh-hant": "快速鍵已註冊。",
+      "jp": "ホットキーは登録済みです。"
+    },
+    "Inactive": {
+      "en": "Hotkey not registered.",
+      "zh-hans": "快捷键未注册。",
+      "zh-hant": "快速鍵尚未註冊。",
+      "jp": "ホットキーは未登録です。"
+    },
+    "Conflict": {
+      "en": "VPet uses this shortcut for “{0}”. Choose another combination.",
+      "zh-hans": "与 VPet 的“{0}”冲突，请换一个组合键。",
+      "zh-hant": "與 VPet 的「{0}」衝突，請改用其他組合鍵。",
+      "jp": "VPet の「{0}」と競合しています。別のキーの組み合わせを選んでください。"
+    },
+    "Failed": {
+      "en": "Hotkey not registered. Check system permissions or try another combination.",
+      "zh-hans": "快捷键未注册。请检查系统权限或换一个组合键。",
+      "zh-hant": "快速鍵尚未註冊。請檢查系統權限或改用其他組合鍵。",
+      "jp": "ホットキーは未登録です。システムの権限を確認するか、別のキーの組み合わせを試してください。"
+    },
+    "reset": {
+      "en": "Reset position and state",
+      "zh-hans": "重置位置与状态",
+      "zh-hant": "重設位置與狀態",
+      "jp": "位置と状態をリセット"
+    },
+    "topmost": {
+      "en": "Always on top",
+      "zh-hans": "置于顶层",
+      "zh-hant": "保持在最上層",
+      "jp": "常に手前に表示"
+    },
+    "hitthrough": {
+      "en": "Click-through",
+      "zh-hans": "鼠标穿透",
+      "zh-hant": "滑鼠穿透",
+      "jp": "クリック透過"
+    },
+    "hide": {
+      "en": "Show or hide pet",
+      "zh-hans": "隐藏或显示桌宠",
+      "zh-hant": "隱藏或顯示桌寵",
+      "jp": "ペットの表示切り替え"
+    },
+    "move": {
+      "en": "Toggle pet movement",
+      "zh-hans": "开关桌宠移动",
+      "zh-hant": "切換桌寵移動",
+      "jp": "ペットの移動切り替え"
+    },
+    "work": {
+      "en": "Open work panel",
+      "zh-hans": "打开工作面板",
+      "zh-hant": "開啟工作面板",
+      "jp": "仕事パネルを開く"
+    },
+    "mute": {
+      "en": "Mute or unmute",
+      "zh-hans": "静音或恢复声音",
+      "zh-hant": "靜音或恢復聲音",
+      "jp": "ミュート切り替え"
+    },
+    "talk": {
+      "en": "Open chat",
+      "zh-hans": "唤出聊天框",
+      "zh-hant": "開啟聊天視窗",
+      "jp": "チャットを開く"
+    },
+    "feed": {
+      "en": "Open shop favorites",
+      "zh-hans": "打开更好买（收藏）",
+      "zh-hant": "開啟更好買（收藏）",
+      "jp": "ショップのお気に入りを開く"
+    },
+    "inventory": {
+      "en": "Open inventory",
+      "zh-hans": "打开仓库",
+      "zh-hant": "開啟倉庫",
+      "jp": "倉庫を開く"
     }
   },
   "VoiceInput": {
@@ -4431,11 +4529,13 @@
       "Limit": { "en": "Limit", "zh-hans": "上限", "zh-hant": "上限", "jp": "上限" },
       "Used": { "en": "Used", "zh-hans": "已用", "zh-hant": "已用", "jp": "使用済み" },
       "Reset": { "en": "Resets", "zh-hans": "重置", "zh-hant": "重設", "jp": "リセット" },
-      "Free": {
-        "en": "Free updates after each chat and resets at midnight (UTC+8). Cached input counts at one quarter of the regular rate.",
-        "zh-hans": "Free 余额随对话自动更新，每日 00:00（UTC+8）重置。缓存命中按四分之一计费。",
-        "zh-hant": "Free 餘額隨對話自動更新，每日 00:00（UTC+8）重設。快取命中按四分之一計費。",
-        "jp": "Free の残高は会話後に更新され、毎日 0 時（UTC+8）にリセットされます。キャッシュにヒットした入力は通常の 4 分の 1 として計算されます。"
+      "RefreshFree": { "en": "Refresh quota", "zh-hans": "刷新额度", "zh-hant": "重新整理額度", "jp": "残量を更新" },
+      "FreeFailed": { "en": "Could not refresh the quota. Try again later.", "zh-hans": "未能获取最新额度，请稍后重试。", "zh-hant": "無法取得最新額度，請稍後再試。", "jp": "最新の残量を取得できませんでした。しばらくしてから再試行してください。" },
+      "FreeSource": {
+        "en": "The server provides the Free balance and limit. Both update after each chat.",
+        "zh-hans": "Free 余额和上限由服务器提供，对话后自动更新。",
+        "zh-hant": "Free 餘額和上限由伺服器提供，對話後自動更新。",
+        "jp": "Free の残量と上限はサーバーから取得し、会話後に自動更新されます。"
       },
       "Local": { "en": "Channel usage on this device", "zh-hans": "本机该渠道累计用量", "zh-hant": "本機此管道累計用量", "jp": "この端末での累計使用量" },
       "FirstKey": { "en": "Only the first key in this channel will be checked.", "zh-hans": "此渠道有多个密钥，只查询第一把。", "zh-hant": "此管道有多個金鑰，只查詢第一把。", "jp": "複数のキーがあるため、最初のキーだけを照会します。" },
@@ -5201,11 +5301,12 @@
       }
     },
     "Free": {
-      "Unknown": {
-        "en": "Free balance unknown until you chat (daily limit of {0} tokens)",
-        "zh-hans": "Free 今日剩余未知，对话后更新（每日上限 {0} tokens）",
-        "zh-hant": "Free 今日剩餘額度未知，對話後更新（每日上限 {0} tokens）",
-        "jp": "Free の残量はチャット後に表示されます（1 日の上限 {0} トークン）"
+      "Depleted": { "en": "Free quota used up for today", "zh-hans": "Free 今日额度已用尽", "zh-hant": "Free 今日額度已用盡", "jp": "Free の本日の上限に達しました" },
+      "Pending": {
+        "en": "Free quota not synced yet. Refresh it in the quota window.",
+        "zh-hans": "Free 额度尚未同步，可在额度查询中刷新",
+        "zh-hant": "Free 額度尚未同步，可在額度查詢中重新整理",
+        "jp": "Free の残量は未取得です。残量照会画面で更新できます。"
       },
       "Remaining": {
         "en": "Free · {0} / {1} tokens left today",

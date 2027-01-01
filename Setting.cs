@@ -2166,10 +2166,13 @@ namespace VPetLLM
 
         public class ASRSetting
         {
+            internal const string DefaultHotkeyModifiers = "Ctrl+Alt";
+            internal const string DefaultHotkeyKey = "V";
+
             public bool IsEnabled { get; set; } = false;
             public string Provider { get; set; } = "OpenAI";
-            public string HotkeyModifiers { get; set; } = "Win+Alt";
-            public string HotkeyKey { get; set; } = "V";
+            public string HotkeyModifiers { get; set; } = DefaultHotkeyModifiers;
+            public string HotkeyKey { get; set; } = DefaultHotkeyKey;
             public string Language { get; set; } = "zh";
             public bool AutoSend { get; set; } = true;
             public bool ShowTranscriptionWindow { get; set; } = true;

@@ -25,6 +25,7 @@ namespace VPetLLM.UI.Windows;
 internal sealed class winChannelQuota : Window
 {
     private readonly Setting settings;
+    private readonly RoutedChatCore? chat;
     private readonly object? plugin;
     private readonly ComboBox channels = new() { HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 34 };
     private readonly ComboBox paths = new() { HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 34 };
@@ -60,6 +61,7 @@ internal sealed class winChannelQuota : Window
     internal winChannelQuota(Setting settings, RoutedChatCore? core, Setting.ChannelNodeBase? selected)
     {
         this.settings = settings;
+        chat = core ?? VPetLLM.Instance?.ChatCore as RoutedChatCore;
         plugin = core != null ? core.ChatVPetForQuota() : ChatVPetBackend.FindForQuota(VPetLLM.Instance?.MW);
         Title = T("Title", "额度查询");
         Width = 500; Height = 520; MinWidth = 340; MinHeight = 340;
@@ -94,7 +96,7 @@ internal sealed class winChannelQuota : Window
         remote.Children.Add(paths);
         query.Margin = new Thickness(0, 12, 0, 6);
         query.Content = T("Query", "查询服务商");
-        remote.Children.Add(query);
+        panel.Children.Add(query);
         panel.Children.Add(status);
         var nodes = settings.EnumerateChannels();
         selected ??= QuickSetupService.GetPrimaryChannel(settings);
@@ -126,7 +128,7 @@ internal sealed class winChannelQuota : Window
 
     private void OnFreeChanged()
     {
-        void Refresh() { if (Selected is Setting.FreeNodeSetting) LoadSource(); }
+        void Refresh() { if (Selected is Setting.FreeNodeSetting) RenderFree(); }
 #if VPET_AVALONIA
         Dispatcher.UIThread.Post(Refresh);
 #else
@@ -151,6 +153,12 @@ internal sealed class winChannelQuota : Window
         detail.Text = string.Join("   ·   ", lines);
     }
 
+    private void RenderFree()
+    {
+        var current = FreeChatQuota.Current;
+        Render(new(current?.Remaining, "tokens", current?.Limit, Reset: current?.ResetAt));
+    }
+
     private void LoadSource()
     {
         Cancel();
@@ -159,6 +167,7 @@ internal sealed class winChannelQuota : Window
         Render(null);
         usage.Text = status.Text = endpointLabel.Text = "";
         query.IsEnabled = false;
+        query.Content = T("Query", "查询服务商");
 #if VPET_AVALONIA
         remote.IsVisible = false;
 #else
@@ -167,9 +176,10 @@ internal sealed class winChannelQuota : Window
         if (Selected is not { } node) return;
         if (node is Setting.FreeNodeSetting)
         {
-            var current = FreeChatQuota.Current;
-            Render(new(current?.Remaining, "tokens", current?.Limit ?? FreeChatQuota.Limit, Reset: current?.ResetAt));
-            status.Text = T("Free", "Free 余额随对话自动更新，每日 00:00（UTC+8）重置。缓存命中按四分之一计费。");
+            RenderFree();
+            query.Content = T("RefreshFree", "刷新额度");
+            query.IsEnabled = chat != null;
+            status.Text = T("FreeSource", "Free 余额和上限由服务器提供，对话后自动更新。");
             return;
         }
         if (IsPlugin(node))
@@ -215,17 +225,28 @@ internal sealed class winChannelQuota : Window
 
     private async Task QueryAsync()
     {
-        if (pending != null || Selected is not { } node || endpoint == null || paths.SelectedItem is not string path) return;
+        if (pending != null || Selected is not { } node) return;
+        var path = paths.SelectedItem as string;
+        if (node is Setting.FreeNodeSetting ? chat == null : endpoint == null || path == null) return;
         using var request = new CancellationTokenSource();
         pending = request;
         query.IsEnabled = false;
-        Render(null);
+        if (node is not Setting.FreeNodeSetting) Render(null);
         status.Text = T("Loading", "正在查询…");
         try
         {
+            if (node is Setting.FreeNodeSetting free)
+            {
+                request.CancelAfter(TimeSpan.FromSeconds(15));
+                await chat!.RefreshFreeQuotaAsync(free, request.Token);
+                if (pending != request) return;
+                RenderFree();
+                status.Text = T("Updated", "服务商返回") + $"  {DateTime.Now:T}";
+                return;
+            }
             var result = IsPlugin(node)
-                ? await ChatVPetBackend.QueryQuotaAsync(plugin!, endpoint, path, request.Token)
-                : await ChannelQuota.QueryAsync(settings, node, endpoint, path, request.Token);
+                ? await ChatVPetBackend.QueryQuotaAsync(plugin!, endpoint!, path!, request.Token)
+                : await ChannelQuota.QueryAsync(settings, node, endpoint!, path!, request.Token);
             if (pending != request) return;
             Render(result);
             status.Text = result == null ? T("Unsupported", "该接口未返回可识别的额度，请查看服务商后台。")
@@ -236,6 +257,7 @@ internal sealed class winChannelQuota : Window
             status.Text = ex switch
             {
                 OperationCanceledException => T("Timeout", "查询超时，请稍后重试。"),
+                _ when node is Setting.FreeNodeSetting => T("FreeFailed", "未能获取最新额度，请稍后重试。"),
                 System.Text.Json.JsonException => T("Unsupported", "该接口未返回可识别的额度，请查看服务商后台。"),
                 _ => (ex is HttpRequestException { StatusCode: { } code } ? $"HTTP {(int)code}  " : "") +
                     T("Failed", "查询失败，请检查接口、密钥权限和网络。")

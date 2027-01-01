@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using VPetLLM.Utils.Audio;
 using VPetLLM.Core.TTS;
 
@@ -690,9 +689,7 @@ namespace VPetLLM.Handlers.Core
         /// <summary>
         /// 把一段自由文本包成 say 片段，走和模型自己写 &lt;|say_begin|&gt; 完全相同的通路。
         ///
-        /// 必须带引号：ExtractSayText 只认 <c>"文本"</c>，不带引号会取出空串，
-        /// 结果是动画播了但 TTS 没声音。SanitizeForSayMarker 已经把内部的半角引号
-        /// 换掉了，所以这里只会有唯一一对引号，不存在歧义。
+        /// 必须给台词加上外层引号，否则 TTS 预加载会取到空串。
         ///
         /// 刻意**不写动画名**：SayHandler 收到 null 动画时不做临时状态切换，
         /// 直接用 Save.Mode（桌宠当前心情）去查 say 动画 —— 正好是我们要的兜底。
@@ -719,12 +716,7 @@ namespace VPetLLM.Handlers.Core
         /// <summary>
         /// 把一段自由文本变成能安全放进 say 标记里的内容。
         ///
-        /// 刻意**不加引号**：SayHandler 的解析是 <c>"文本", 动画</c>，只有以引号开头才会
-        /// 走那条带动画名的分支；不带引号时它直接把整段当文本，动画取默认值 —— 正是我们要的。
-        ///
-        /// 但文本自己带半角引号就危险了：<c>他说 "hi", 然后走了</c> 会被正则匹配成
-        /// 文本=hi、动画=然后走了，消息当场被截断。所以把半角双引号换成全角，
-        /// 顺手去掉可能撞上标记语法的 <c>&lt;|</c> / <c>|&gt;</c>。
+        /// 仅处理正文内的引号和指令标记，外层引号由调用方添加。
         /// </summary>
         public static string SanitizeForSayMarker(string text)
         {
@@ -1376,7 +1368,7 @@ namespace VPetLLM.Handlers.Core
             string actualText = text;
             if (text.Contains("[:talk(") || text.Contains("[:say("))
             {
-                actualText = ExtractTextFromTalkCommand(text);
+                actualText = CommandFormatParser.ExtractAllSayTexts(text).FirstOrDefault() ?? string.Empty;
                 Logger.LogVerbose($"SmartMessageProcessor: 从talk指令中提取文本: '{actualText}'");
             }
 
@@ -1413,30 +1405,6 @@ namespace VPetLLM.Handlers.Core
                     await WaitForExternalTTSCompleteAsync(actualText).ConfigureAwait(false);
                 }
             }
-        }
-
-        /// <summary>
-        /// 从talk指令中提取文本内容 (只支持新格式)
-        /// </summary>
-        private string ExtractTextFromTalkCommand(string input)
-        {
-            // 新格式: <|talk_begin|> say("text", emotion) <|talk_end|>
-            var newTalkPattern = @"<\|\s*talk\s*_begin\s*\|>\s*say\(""([^""]+)"",\s*\w+\)\s*<\|\s*talk\s*_end\s*\|>";
-            var match = Regex.Match(input, newTalkPattern);
-            if (match.Success && match.Groups.Count > 1)
-            {
-                return match.Groups[1].Value;
-            }
-
-            // 新格式: <|say_begin|> "text", emotion <|say_end|>
-            var newSayPattern = @"<\|\s*say\s*_begin\s*\|>\s*""([^""]+)"",\s*\w+\s*<\|\s*say\s*_end\s*\|>";
-            match = Regex.Match(input, newSayPattern);
-            if (match.Success && match.Groups.Count > 1)
-            {
-                return match.Groups[1].Value;
-            }
-
-            return string.Empty;
         }
 
         /// <summary>

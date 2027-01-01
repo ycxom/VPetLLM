@@ -8,5 +8,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\VPetLLM.csproj" AdditionalProperties="SkipPluginCopy=true" />
+    <PackageReference Condition="'$(UseUnifiedWpfHost)' == 'true'" Include="VPet-Simulator.Unified" Version="[1.0.1]" />
   </ItemGroup>
 </Project>

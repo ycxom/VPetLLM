@@ -59,8 +59,12 @@ namespace VPetLLM.Handlers.Core
         /// 获取音频文件（由 SmartMessageProcessor 调用）
         /// 等待下载完成或立即启动下载
         /// </summary>
-        public Task<string?> GetAudioAsync(string text, int index) =>
-            GetOrDownloadAsync(text, index, limitWaitForExisting: true);
+        public async Task<string?> GetAudioAsync(string text, int index)
+        {
+            var path = await GetOrDownloadAsync(text, index, limitWaitForExisting: true).ConfigureAwait(false);
+            // 下载期间切换静音时也由消息处理器走完整的无语音气泡和动画流程。
+            return path is not null && !_ttsService.IsHostMuted() ? path : null;
+        }
 
         /// <summary>
         /// 通知开始播放（触发下一个音频预下载）
@@ -130,7 +134,7 @@ namespace VPetLLM.Handlers.Core
         /// </summary>
         private Task<string?> GetOrDownloadAsync(string text, int index, bool limitWaitForExisting = false)
         {
-            if (string.IsNullOrWhiteSpace(text)) return Task.FromResult<string?>(null);
+            if (string.IsNullOrWhiteSpace(text) || _ttsService.IsHostMuted()) return Task.FromResult<string?>(null);
 
             // 两个字典仅属于当前处理器，服务实例固定，直接用原文作键即可。
             TaskCompletionSource<string?> completion;

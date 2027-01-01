@@ -13,6 +13,7 @@ namespace VPetLLM.Utils.Audio
         private readonly object _playbackLock = new object();
         private Task _playbackTail = Task.CompletedTask;
         private int _playbackGeneration;
+        internal Func<bool> IsHostMuted { get; init; } = HostVoicePlayer.IsMuted;
 
         private volatile bool _isServiceUnavailable;
 
@@ -213,7 +214,7 @@ namespace VPetLLM.Utils.Audio
                 return null;
             }
 
-            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text) || IsHostMuted())
             {
                 return null;
             }
@@ -332,12 +333,13 @@ namespace VPetLLM.Utils.Audio
                 return false;
             }
 
-            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text) || IsHostMuted())
             {
                 return false;
             }
 
             await WaitForCurrentPlaybackAsync();
+            if (IsHostMuted()) return false;
 
             try
             {
@@ -420,12 +422,13 @@ namespace VPetLLM.Utils.Audio
                 return Task.CompletedTask;
             }
 
-            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text) || IsHostMuted())
             {
                 return Task.CompletedTask;
             }
 
             await WaitForCurrentPlaybackAsync();
+            if (IsHostMuted()) return Task.CompletedTask;
 
             try
             {
@@ -508,7 +511,7 @@ namespace VPetLLM.Utils.Audio
                 return false;
             }
 
-            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text) || IsHostMuted())
             {
                 return false;
             }
@@ -606,7 +609,7 @@ namespace VPetLLM.Utils.Audio
                 await previous.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
                 if (generation != Volatile.Read(ref _playbackGeneration) || cancellationToken.IsCancellationRequested) return;
                 var player = _mediaPlayer;
-                if (player is null) return;
+                if (player is null || IsHostMuted()) return;
 
                 // 设置音量和增益（直接传递给 mpv）
                 var tts = TtsSettings;
@@ -824,7 +827,7 @@ namespace VPetLLM.Utils.Audio
                 return null;
             }
 
-            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text))
+            if (!TtsSettings.IsEnabled || string.IsNullOrWhiteSpace(text) || IsHostMuted())
             {
                 return null;
             }

@@ -24,6 +24,8 @@ namespace VPetLLM.Utils.Audio
 
         private readonly IMainWindow _mainWindow;
         private volatile bool _stopRequested;
+        private volatile bool _playingClip;
+        private double _volume = 1;
 
         public HostVoicePlayer(IMainWindow mainWindow)
         {
@@ -33,6 +35,18 @@ namespace VPetLLM.Utils.Audio
         public string Name => "VPet 内置播放器";
 
         public bool IsPlaying => _mainWindow?.Main?.PlayingVoice == true;
+
+        // 静音热键只改当前音量，不改 Set.VoiceVolume。WPF 的 getter 会同步切到 UI 线程，
+        // 调用时不能持有播放锁，否则 UI 线程上的 Stop 会与之互相等待。
+        internal static bool IsMuted()
+        {
+            try
+            {
+                return VPetLLM.Instance?.MW?.Main?.PlayVoiceVolume <= 0;
+            }
+            catch (OperationCanceledException) { return true; } // 宿主正在退出
+            catch (InvalidOperationException) { return true; }
+        }
 
         /// <summary>
         /// 播放音频文件并等待播放完成（阻塞语义与 MpvPlayer 一致，保证分段串行）。
@@ -51,17 +65,30 @@ namespace VPetLLM.Utils.Audio
             }
 
             _stopRequested = false;
-#if VPET_AVALONIA
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            bool StartOnUIThread()
             {
+                // 检查和设置在同一个 UI 回调内完成，热键不可能在二者之间插入。
+                var volume = Volatile.Read(ref _volume);
+                if (_stopRequested || volume <= 0 || main.PlayVoiceVolume <= 0) return false;
+#if VPET_AVALONIA
                 if (main.VoicePlayer is null)
                     throw new InvalidOperationException("VPet 宿主没有注册语音播放器");
-                main.PlayVoice(Path.GetFullPath(filePath));
-            });
-#else
-            var uri = new Uri(Path.GetFullPath(filePath));
-            await Application.Current.Dispatcher.InvokeAsync(() => main.PlayVoice(uri));
 #endif
+                main.PlayVoiceVolume = volume;
+#if VPET_AVALONIA
+                main.PlayVoice(Path.GetFullPath(filePath));
+#else
+                main.PlayVoice(new Uri(Path.GetFullPath(filePath)));
+#endif
+                _playingClip = true;
+                return true;
+            }
+#if VPET_AVALONIA
+            var started = await Dispatcher.UIThread.InvokeAsync(StartOnUIThread);
+#else
+            var started = await Application.Current.Dispatcher.InvokeAsync(StartOnUIThread);
+#endif
+            if (!started) return;
 
             // PlayVoice 首行同步置 PlayingVoice=true，Clock_Completed 置回 false。
             // 轮询等待播放结束；MessageBar 在此期间自动保持说话动画。
@@ -74,6 +101,7 @@ namespace VPetLLM.Utils.Audio
                 elapsed += PollIntervalMs;
             }
 
+            _playingClip = false;
             if (elapsed >= MaxPlaybackMs)
             {
                 Logger.Log($"HostVoicePlayer: 播放等待达到安全上限 {MaxPlaybackMs}ms，停止等待");
@@ -86,6 +114,7 @@ namespace VPetLLM.Utils.Audio
         public void Stop()
         {
             _stopRequested = true;
+            _playingClip = false;
 
             var main = _mainWindow?.Main;
             if (main is null) return;
@@ -114,15 +143,22 @@ namespace VPetLLM.Utils.Audio
 
         public void SetVolume(double volume)
         {
-            try
+            // 播放前只记下本段音量，真正开始时再与宿主静音状态一起检查。
+            Volatile.Write(ref _volume, Math.Clamp(volume, 0, 100) / 100.0);
+            if (!_playingClip) return;
+            void UpdateOnUIThread()
             {
-                // 宿主音量属性内部已做 Dispatcher 调度
-                _mainWindow.Main.PlayVoiceVolume = Math.Clamp(volume, 0, 100) / 100.0;
+                if (!_playingClip || !IsPlaying) return;
+                var level = Volatile.Read(ref _volume);
+                // 插件滑块拉到 0 只停止本段，不能把宿主永久设成静音。
+                if (level <= 0) Stop();
+                else if (_mainWindow.Main.PlayVoiceVolume > 0) _mainWindow.Main.PlayVoiceVolume = level;
             }
-            catch (Exception ex)
-            {
-                Logger.Log($"HostVoicePlayer: 设置音量失败: {ex.Message}");
-            }
+#if VPET_AVALONIA
+            Dispatcher.UIThread.Invoke(UpdateOnUIThread);
+#else
+            Application.Current.Dispatcher.Invoke(UpdateOnUIThread);
+#endif
         }
 
         public void SetGain(double gainDb)

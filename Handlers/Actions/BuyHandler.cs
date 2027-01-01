@@ -1,4 +1,6 @@
+using System.Reflection;
 using VPet_Simulator.Windows.Interface;
+using VPetLLM.Infrastructure.Services.ApplicationServices;
 
 namespace VPetLLM.Handlers.Actions
 {
@@ -17,7 +19,9 @@ namespace VPetLLM.Handlers.Actions
         private const string FriendGiftSource = "friendgift";
 
         // 物品搜索服务（延迟初始化）
-        private static FoodSearchService _foodSearchService;
+        private FoodSearchService? _foodSearchService;
+        private CancellationToken _round;
+        private readonly HashSet<(string Name, bool Store)> _orders = new();
 
         /// <summary>
         /// 获取或创建物品搜索服务
@@ -33,69 +37,137 @@ namespace VPetLLM.Handlers.Actions
 
         public async Task Execute(string itemName, IMainWindow mainWindow)
         {
-            // 检查是否为默认插件
-            if (VPetLLM.Instance?.IsVPetLLMDefaultPlugin() != true)
-            {
-                Logger.Log("BuyHandler: VPetLLM不是默认插件，忽略购买请求");
-                return;
-            }
-
-            Logger.Log($"BuyHandler: 开始处理购买请求 - 物品: {itemName}");
-
+            var round = InterruptManager.Token;
             try
             {
-                // 使用智能搜索服务查找物品
-                var searchService = GetFoodSearchService(mainWindow);
-                var food = searchService.SearchFood(itemName);
-
-                if (food is null)
+                string? receipt = null;
+                Food? used = null;
+                // 在同一段 UI 调度内检查余额、结算并通知。动画和回执都在结算之后，不能重试扣款。
+                await mainWindow.Dispatcher.InvokeAsync(() =>
                 {
-                    Logger.Log($"BuyHandler: 物品未找到: {itemName}");
-                    return;
-                }
-
-                // 检查物品是否可用
-                if (!food.CanUse)
+                    var plugin = VPetLLM.Instance;
+                    if (plugin?.IsVPetLLMDefaultPlugin() != true || !plugin.Settings.EnableAction || !plugin.Settings.EnableBuy
+                        || round != InterruptManager.Token || round.IsCancellationRequested || InterruptManager.IsInterrupted) return;
+                    receipt = Purchase(mainWindow, itemName, plugin.Settings.PromptLanguage, round, out used);
+                });
+                if (receipt is not null)
                 {
-                    Logger.Log($"BuyHandler: 物品不可用: {itemName}");
-                    return;
+                    Logger.Log($"BuyHandler: {receipt}");
+                    if (VPetLLM.Instance?.Settings.EnableBuyFeedback == true && round == InterruptManager.Token)
+                        ResultAggregator.Enqueue($"[System.BuyFeedback: \"{receipt}\"]");
                 }
-
-                // 直接使用 Food.ItemType 属性
-                string itemType = food.ItemType;
-
-                // 钱不够就别买。宿主商店（winBetterBuy）也是先查钱再扣，这里保持一致；
-                // 放在动画之前，免得播完购买动画却什么也没发生。
-                var save = mainWindow.Core?.Save;
-                if (save is null)
-                {
-                    Logger.Log("BuyHandler: 存档不可用，取消购买");
-                    return;
-                }
-                if (save.Money < food.Price)
-                {
-                    Logger.Log($"BuyHandler: 金钱不足，取消购买 - {food.Name} 需要 ${food.Price:F2}，当前 ${save.Money:F2}");
-                    return;
-                }
-
-                // 播放购买动画
-                await PlayBuyAnimationAsync(mainWindow, food, itemType);
-
-                // 扣钱 + 当场使用。这两步要合起来看：宿主的 TakeItem 是"吃掉/用掉"而不是入库
-                // （入库是 ItemsAdd，那是礼包/邮件系统的路径），所以 buy 的语义就是
-                // "买来立刻用掉"，买完不会出现在物品栏里。见 winBetterBuy 的同一组调用。
-                save.Money -= food.Price;
-                mainWindow.TakeItem(food);
-
-                // 直接调用 IMainWindow.TakeItemHandle 方法
-                mainWindow.TakeItemHandle(food, 1, VPetLLMSource);
-
-                Logger.Log($"BuyHandler: 购买完成 - {food.Name} (type: {itemType}), 花费 ${food.Price:F2}, 剩余金钱: ${save.Money:F2}");
+                if (used is not null) await PlayBuyAnimationAsync(mainWindow, used, used.ItemType);
             }
             catch (Exception ex)
             {
                 Logger.Log($"BuyHandler: 购买处理异常: {ex.Message}");
             }
+        }
+
+        internal string? Purchase(IMainWindow host, string command, string language, CancellationToken round, out Food? used)
+        {
+            used = null;
+            var order = BuyOrder.Parse(command);
+            var food = order is { } request ? GetFoodSearchService(host).SearchFood(request.Name) : null;
+            // 回执续聊沿用当前令牌。按匹配后的商品防止模型换个别名重复下单。
+            if (_round != round)
+            {
+                _orders.Clear();
+                _round = round;
+            }
+            if (round.CanBeCanceled && !_orders.Add((food?.Name ?? "", order?.Store == true))) return null;
+
+            var save = host.Core?.Save;
+            int bought = 0;
+            double spent = 0;
+            string Receipt(string reason) => PurchaseFeedback.Order(language, food?.Name ?? order?.Name ?? "",
+                order?.Store == true, order?.Quantity ?? 0, bought, spent, reason);
+            if (order is not { } purchase) return Receipt("invalid");
+            if (save is null || host.Set?.EnableFunction != true) return Receipt("disabled");
+            if (food is null || !food.CanUse || (host.HashCheck && food.IsOverLoad()) || !InSeason(host, food))
+                return Receipt("unavailable");
+            double price = food.Price;
+            if (!double.IsFinite(price) || price < 0 || !double.IsFinite(save.Money)) return Receipt("invalid");
+#if VPET_AVALONIA
+            const bool separateLimits = false;
+#else
+            bool separateLimits = host.version >= 11088;
+#endif
+            int limit = purchase.Limit(save.StrengthMax, separateLimits);
+            string reason = limit < purchase.Quantity ? "limit" : "";
+            try
+            {
+                // 数值以 double 保存，按十进制计算余额，避免 0.30 买不到三件 0.10 的商品。
+                decimal unit = (decimal)price;
+                if (price > 0 && unit == 0) return Receipt("invalid");
+                if (purchase.Store)
+                {
+                    var current = host.Items.FirstOrDefault(i => i.Name == food.Name);
+                    int capacity = int.MaxValue - Math.Max(0, current?.Count ?? 0);
+                    if (capacity < limit) { limit = capacity; reason = "limit"; }
+                    if (limit == 0) return Receipt(reason);
+                    decimal balance = (decimal)save.Money;
+                    if (balance < unit) return Receipt("funds");
+                    int count = unit * limit <= balance ? limit : (int)(balance / unit);
+                    if (count < limit) reason = "funds";
+                    var item = food.Clone();
+                    item.Count = count;
+                    host.ItemsAdd(item);
+                    bought = count;
+                    spent = (double)(unit * count);
+                    save.Money = (double)(balance - unit * count);
+                }
+                else
+                {
+                    while (bought < limit)
+                    {
+                        // TakeItem 会触发宿主事件，下一件必须重新检查当前余额。AI 不使用商店赊账。
+                        decimal remaining = (decimal)save.Money - unit;
+                        if (remaining < 0) { reason = "funds"; break; }
+                        save.Money = (double)remaining;
+                        try { host.TakeItem(food); }
+                        catch { save.Money += price; throw; }
+                        bought++;
+                        spent += price;
+                        used = food;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"BuyHandler: 宿主结算中断: {ex.Message}");
+                reason = "error";
+            }
+            if (bought > 0)
+            {
+                // 来源仍为 vpetllm，PurchaseService 会忽略此事件，避免回执重复。
+                try { host.TakeItemHandle(food, bought, VPetLLMSource); }
+                catch (Exception ex) { Logger.Log($"BuyHandler: 成交通知异常: {ex.Message}"); }
+                if (purchase.Store) RefreshInventory(host);
+            }
+            return Receipt(reason);
+        }
+
+        private static bool InSeason(IMainWindow host, Food food)
+        {
+            // WPF 的旧引用没有 Holiday，运行时沿用宿主的节日判定。
+            var holiday = typeof(Food).GetProperty("Holiday")?.GetValue(food);
+            if (holiday is null || Convert.ToInt32(holiday) == 0) return true;
+            var check = typeof(Photo.UnlockCondition).GetMethod("GetHolidayCheck");
+            return check?.Invoke(null, [holiday, 30, host.GameSavesData]) is true;
+        }
+
+        private static void RefreshInventory(IMainWindow host)
+        {
+            // winInventory 不在 IMainWindow 上，旧版 Avalonia 的 UpdateList 是私有方法。
+            try
+            {
+                var window = host.GetType().GetProperty("winInventory")?.GetValue(host);
+                if (window?.GetType().GetProperty("IsVisible")?.GetValue(window) is not true) return;
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                window.GetType().GetMethod("UpdateList", flags, [typeof(bool)])?.Invoke(window, [false]);
+            }
+            catch (Exception ex) { Logger.Log($"BuyHandler: 刷新仓库失败: {ex.Message}"); }
         }
 
         /// <summary>
@@ -209,7 +281,7 @@ namespace VPetLLM.Handlers.Actions
                     {
                         // 根据物品类型选择动画
                         string graphName;
-                        if (itemType == "Food")
+                        if (itemType == "Food" || itemType.StartsWith("Food_", StringComparison.Ordinal))
                         {
                             // 食物类型使用原生的 GetGraph 方法
                             graphName = food.GetGraph();

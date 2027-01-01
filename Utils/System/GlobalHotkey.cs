@@ -52,6 +52,13 @@ namespace VPetLLM.Utils.System
             false;
 #endif
 
+        internal bool IsPending =>
+#if VPET_AVALONIA
+            _desktopRegistration is WaylandGlobalHotkey wayland && !wayland.Registration.IsCompleted;
+#else
+            false;
+#endif
+
         internal bool HasCurrentWaylandRegistration(uint modifiers, uint key) =>
 #if VPET_AVALONIA
             _desktopRegistration is WaylandGlobalHotkey wayland && wayland.IsCurrent(modifiers, key);
@@ -234,11 +241,11 @@ namespace VPetLLM.Utils.System
         public static uint ParseModifiers(string modifiersString)
         {
             uint modifiers = 0;
-            var parts = modifiersString.Split('+');
+            var parts = (modifiersString ?? "").Split('+');
 
             foreach (var part in parts)
             {
-                var trimmed = part.Trim().ToLower();
+                var trimmed = part.Trim().ToLowerInvariant();
                 switch (trimmed)
                 {
                     case "alt":

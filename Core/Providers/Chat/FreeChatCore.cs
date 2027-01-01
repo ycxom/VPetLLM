@@ -208,6 +208,24 @@ namespace VPetLLM.Core.Providers.Chat
             }
         }
 
+        // 额度用尽后仍可手动刷新。只访问 Free 网关，不经过推理、重试或备用渠道。
+        internal async Task RefreshQuotaAsync(CancellationToken token)
+        {
+            if (!await EnsureConfigLoadedAsync().WaitAsync(token).ConfigureAwait(false))
+                throw new InvalidOperationException("Free configuration unavailable");
+            var account = FreeChatQuota.Account;
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(_apiUrl), "/v1/free/quota"))
+            {
+                Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+            };
+            using var response = await SecureCommunicationBridge.SendAsync(_httpClient, request, cancellationToken: token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            using var data = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
+            token.ThrowIfCancellationRequested();
+            if (account != FreeChatQuota.Account || !FreeChatQuota.ReadFrame(account, data.RootElement))
+                throw new InvalidDataException("Invalid Free quota response");
+        }
+
         private async Task<HttpResponseMessage> SendSignedAsync(
             HttpRequestMessage request,
             HttpCompletionOption completionOption,

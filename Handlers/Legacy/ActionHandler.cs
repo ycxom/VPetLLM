@@ -368,7 +368,6 @@ namespace VPetLLM.Handlers.Legacy
                         case "move":
                             Logger.Log("ActionHandler: Executing native VPet move");
                             if (VPetLLM.Instance?.Settings?.EnableMove == true
-                                && mainWindow.Set?.AllowMove == true
                                 && VPetHostAdapter.TryDisplayToMove(mainWindow))
                             {
                                 actionTriggered = true;

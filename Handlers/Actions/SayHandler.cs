@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 #if VPET_AVALONIA
 using Main = VPet_Simulator.Core.MutiPlatform.Display.Main;
 using IGraph = VPet_Simulator.Core.MutiPlatform.Graph.IAvaloniaGraph;
@@ -43,25 +42,8 @@ namespace VPetLLM.Handlers.Actions
             {
                 // 多人模式可替换宿主的 MessageBar。
                 BubbleTimerDispatcher.Attach(mainWindow.Main.MsgBar);
-                string text;
-                string animation = null;
-                string bodyAnimation = null;
-
-                // Singleline：让 . 也匹配换行。回复本来就可能是多行的（列表、分段），
-                // 不加的话多行 say 整条匹配不上，会退回 text = value —— 连同外层引号
-                // 一起显示到气泡里。而 TTS 那侧走的是 [^"]* 字符类、本来就吃换行，
-                // 于是出现"念的是对的、显示的多了一对引号"这种别扭的不一致。
-                var match = new Regex("\"(.*?)\"(?:,\\s*([^,]*))?(?:,\\s*(.*))?", RegexOptions.Singleline).Match(value);
-                if (match.Success)
-                {
-                    text = match.Groups[1].Value;
-                    animation = match.Groups[2].Success && !string.IsNullOrEmpty(match.Groups[2].Value) ? match.Groups[2].Value.Trim() : null;
-                    bodyAnimation = match.Groups[3].Success && !string.IsNullOrEmpty(match.Groups[3].Value) ? match.Groups[3].Value.Trim() : null;
-                }
-                else
-                {
-                    text = value;
-                }
+                // 和 TTS 预加载使用同一份台词。无引号的普通气泡仍按原文显示。
+                var (text, animation, bodyAnimation) = CommandFormatParser.ParseSayParameters(value) ?? (value, null, null);
 
                 // 使用动画协调器检查闪烁风险
                 if (AnimationHelper.IsInitialized && AnimationHelper.IsFlickerRisk())
@@ -133,7 +115,6 @@ namespace VPetLLM.Handlers.Actions
                             // A Move graph alone does not initialize VPet's move timer.
                             // Always use the native move entry point and honor both settings.
                             if (VPetLLM.Instance?.Settings?.EnableMove == true
-                                && mainWindow.Set?.AllowMove == true
                                 && VPetHostAdapter.TryDisplayToMove(mainWindow))
                             {
                                 actionTriggered = true;

@@ -754,8 +754,8 @@
                                                 <Button Grid.Column="1" x:Name="Button_ASR_CaptureHotkey" Content="{utils:Localize KeyPath=ASR.CaptureHotkey, Default=捕获快捷键}" Margin="8,0,0,0" Padding="12,6" Click="Button_ASR_CaptureHotkey_Click" Classes="ModernButton" />
                                                 <Button Grid.Column="2" x:Name="Button_ASR_ResetHotkey" Content="{utils:Localize KeyPath=ASR.ResetHotkey, Default=还原默认}" Margin="8,0,0,0" Padding="12,6" Click="Button_ASR_ResetHotkey_Click" Classes="ModernButton" />
                                             </Grid>
-                                            <TextBlock Text="{utils:Localize KeyPath=ASR.HotkeyDescription, Default=点击捕获按钮后，按下您想要的快捷键组合}" Margin="0,0,0,8" Classes="DescriptionText" />
-                                            <TextBlock Text="{utils:Localize KeyPath=ASR.DefaultHotkey, Default=默认快捷键 Win + Alt + V}" Foreground="#666666" FontSize="11" Margin="0,0,0,16" Classes="DescriptionText" />
+                                            <TextBlock x:Name="TextBlock_ASR_HotkeyStatus" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                            <TextBlock Text="{utils:Localize KeyPath=ASR.DefaultHotkey, Default=默认快捷键 Ctrl + Alt + V}" Margin="0,0,0,16" Classes="DescriptionText" />
 
                                             <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,0">
                                                 <Button x:Name="Button_ASR_Test" Content="{utils:Localize KeyPath=ASR.TestButton, Default=测试语音输入}" Click="Button_ASR_Test_Click" Classes="ModernButton" />
@@ -897,8 +897,8 @@
                                         <Button Grid.Column="1" x:Name="Button_Screenshot_Main_CaptureHotkey" Content="{utils:Localize KeyPath=Screenshot.CaptureHotkey, Default=捕获快捷键}" Margin="8,0,0,0" Padding="12,6" Click="Button_Screenshot_CaptureHotkey_Click" Classes="ModernButton" />
                                         <Button Grid.Column="2" x:Name="Button_Screenshot_Main_ResetHotkey" Content="{utils:Localize KeyPath=Screenshot.ResetHotkey, Default=还原默认}" Margin="8,0,0,0" Padding="12,6" Click="Button_Screenshot_ResetHotkey_Click" Classes="ModernButton" />
                                     </Grid>
-                                    <TextBlock Text="{utils:Localize KeyPath=Screenshot.HotkeyDescription, Default=点击捕获按钮后，按下您想要的快捷键组合}" Margin="0,0,0,8" Classes="DescriptionText" />
-                                    <TextBlock Text="{utils:Localize KeyPath=Screenshot.DefaultHotkey, Default=默认快捷键 Win + Alt + S}" Foreground="#666666" FontSize="11" Margin="0,0,0,16" Classes="DescriptionText" />
+                                    <TextBlock x:Name="TextBlock_Screenshot_HotkeyStatus" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <TextBlock Text="{utils:Localize KeyPath=Screenshot.DefaultHotkey, Default=默认快捷键 Win + Alt + S}" Margin="0,0,0,16" Classes="DescriptionText" />
 
                                     <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,0">
                                         <Button x:Name="Button_Screenshot_Main_Test" Content="{utils:Localize KeyPath=Screenshot.TestButton, Default=测试截图}" Click="Button_Screenshot_Test_Click" Classes="ModernButton" />

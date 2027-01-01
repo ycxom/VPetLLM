@@ -163,7 +163,10 @@ namespace VPetLLM.Handlers.Actions
                 if (kv.Key is null || !kv.Key.StartsWith("buy_", StringComparison.Ordinal))
                     continue;
 
-                var count = SafeInt(stats, kv.Key);
+                int count;
+                try { count = kv.Value?.GetInteger() ?? 0; }
+                catch (FormatException) { continue; }
+                catch (OverflowException) { continue; }
                 if (count > 0)
                     result.Add((kv.Key.Substring(4), count));
             }
@@ -172,10 +175,7 @@ namespace VPetLLM.Handlers.Actions
         }
 
         /// <summary>
-        /// Statistics.Data 是裸 SortedDictionary，VPet 会在购买和逻辑帧里并发写它
-        /// （MainWindow 的 Statistics["buy_"+name]++ 等）。直接遍历会撞上"集合已修改"，
-        /// 所以先取快照；快照本身也可能在拷贝途中被改，失败就重试，仍不行就放弃这一段
-        /// —— 少一条"买得最多"远好过让整个工具抛异常。
+        /// 与新版宿主 Statistics.Set 共用字典锁，只在锁内复制。旧版写入不加锁，仍需重试。
         /// </summary>
         private static KeyValuePair<string, SetObject>[] SnapshotData(Statistics stats)
         {
@@ -183,7 +183,8 @@ namespace VPetLLM.Handlers.Actions
             {
                 try
                 {
-                    return stats.Data.ToArray();
+                    var data = stats.Data;
+                    lock (data) return data.ToArray();
                 }
                 catch (InvalidOperationException) { }
                 catch (ArgumentException) { }

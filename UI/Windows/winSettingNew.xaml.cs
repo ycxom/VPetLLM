@@ -242,6 +242,7 @@ namespace VPetLLM.UI.Windows
             InitializeTouchFeedbackSettings();
             _plugin.SettingWindow = this;
             Closed += Window_Closed;
+            Activated += (_, _) => RefreshHotkeyStatus();
 
             _plugin.TTSServiceAvailabilityChanged += OnTTSServiceAvailabilityChanged;
 
@@ -442,6 +443,7 @@ namespace VPetLLM.UI.Windows
 
             // ASR settings
             ((CheckBox)this.FindName("CheckBox_ASR_IsEnabled")).Click += Control_Click;
+            ((CheckBox)this.FindName("CheckBox_Screenshot_Main_IsEnabled")).Click += Control_Click;
             ((ComboBox)this.FindName("ComboBox_ASR_Provider")).SelectionChanged += Control_SelectionChanged;
             // 快捷键现在通过捕获功能设置，不需要绑定TextChanged事件
             ((ComboBox)this.FindName("ComboBox_ASR_RecordingDevice")).SelectionChanged += Control_SelectionChanged;
@@ -2961,6 +2963,7 @@ namespace VPetLLM.UI.Windows
         private void UpdateUIForLanguage()
         {
             var langCode = _plugin.Settings.Language;
+            RefreshHotkeyStatus();
 
             if (FindName("Tab_LLM") is TabItem tabLLM) tabLLM.Header = LanguageHelper.Get("LLM_Settings.Tab", langCode);
             if (FindName("Tab_Language") is TabItem tabLanguage) tabLanguage.Header = LanguageHelper.Get("Language.Tab", langCode);
@@ -5083,9 +5086,8 @@ namespace VPetLLM.UI.Windows
             {
                 Logger.Log("ASR: Resetting hotkey to default...");
 
-                // 还原为默认快捷键: Win + Alt + V
-                _plugin.Settings.ASR.HotkeyModifiers = "Win+Alt";
-                _plugin.Settings.ASR.HotkeyKey = "V";
+                _plugin.Settings.ASR.HotkeyModifiers = Setting.ASRSetting.DefaultHotkeyModifiers;
+                _plugin.Settings.ASR.HotkeyKey = Setting.ASRSetting.DefaultHotkeyKey;
 
                 // 保存设置
                 SaveSettings();
@@ -5093,19 +5095,7 @@ namespace VPetLLM.UI.Windows
                 // 更新显示
                 UpdateHotkeyDisplay();
 
-                Logger.Log("ASR: Hotkey reset to default (Win+Alt+V)");
-
-#if VPET_AVALONIA
-                _plugin.Host.ShowMessage(
-                    LanguageHelper.Get("ASR.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + V",
-                    LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功");
-#else
-                MessageBox.Show(
-                    LanguageHelper.Get("ASR.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + V",
-                    LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-#endif
+                Logger.Log("ASR: Hotkey reset to default");
             }
             catch (Exception ex)
             {
@@ -5116,6 +5106,16 @@ namespace VPetLLM.UI.Windows
                 MessageBox.Show($"还原快捷键失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
 #endif
             }
+        }
+
+        internal void RefreshHotkeyStatus()
+        {
+            var voice = _plugin.Settings.ASR;
+            var screenshot = _plugin.Settings.Screenshot;
+            if (voice is not null && FindName("TextBlock_ASR_HotkeyStatus") is TextBlock voiceStatus)
+                voiceStatus.Text = HotkeyFeedback.Describe(_plugin, voice.IsEnabled, voice.HotkeyModifiers, voice.HotkeyKey, _plugin.VoiceHotkey);
+            if (screenshot is not null && FindName("TextBlock_Screenshot_HotkeyStatus") is TextBlock screenshotStatus)
+                screenshotStatus.Text = HotkeyFeedback.Describe(_plugin, screenshot.IsEnabled, screenshot.HotkeyModifiers, screenshot.HotkeyKey, _plugin.ScreenshotHotkey);
         }
 
         private void UpdateHotkeyDisplay()
@@ -5254,9 +5254,6 @@ namespace VPetLLM.UI.Windows
                     SaveSettings();
                     UpdateScreenshotHotkeyDisplay();
 
-                    // 更新快捷键注册
-                    _plugin.UpdateScreenshotHotkey();
-
                     Logger.Log("Screenshot: Hotkey saved successfully");
                 }
                 else
@@ -5287,22 +5284,7 @@ namespace VPetLLM.UI.Windows
                 SaveSettings();
                 UpdateScreenshotHotkeyDisplay();
 
-                // 更新快捷键注册
-                _plugin.UpdateScreenshotHotkey();
-
                 Logger.Log("Screenshot: Hotkey reset to default (Win+Alt+S)");
-
-#if VPET_AVALONIA
-                _plugin.Host.ShowMessage(
-                    LanguageHelper.Get("Screenshot.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + S",
-                    LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功");
-#else
-                MessageBox.Show(
-                    LanguageHelper.Get("Screenshot.HotkeyResetSuccess", _plugin.Settings.Language) ?? "快捷键已还原为默认值: Win + Alt + S",
-                    LanguageHelper.Get("Success", _plugin.Settings.Language) ?? "成功",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-#endif
             }
             catch (Exception ex)
             {

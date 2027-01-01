@@ -1372,13 +1372,10 @@
                                                 Padding="12,6"
                                                 Style="{StaticResource ModernButton}"/>
                                             </Grid>
-                                            <TextBlock Text="{utils:Localize KeyPath=ASR.HotkeyDescription, Default=点击捕获按钮后，按下您想要的快捷键组合}"
+                                            <TextBlock x:Name="TextBlock_ASR_HotkeyStatus" TextWrapping="Wrap"
+                                                AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8"/>
+                                            <TextBlock Text="{utils:Localize KeyPath=ASR.DefaultHotkey, Default=默认快捷键 Ctrl + Alt + V}"
                                             Style="{StaticResource DescriptionText}"
-                                            Margin="0,0,0,8"/>
-                                            <TextBlock Text="{utils:Localize KeyPath=ASR.DefaultHotkey, Default=默认快捷键 Win + Alt + V}"
-                                            Style="{StaticResource DescriptionText}"
-                                            Foreground="#666666"
-                                            FontSize="11"
                                             Margin="0,0,0,16"/>
 
                                             <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,0">
@@ -1650,13 +1647,10 @@
                                                 Padding="12,6"
                                                 Style="{StaticResource ModernButton}"/>
                                     </Grid>
-                                    <TextBlock Text="{utils:Localize KeyPath=Screenshot.HotkeyDescription, Default=点击捕获按钮后，按下您想要的快捷键组合}"
-                                            Style="{StaticResource DescriptionText}"
-                                            Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="TextBlock_Screenshot_HotkeyStatus" TextWrapping="Wrap"
+                                            AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8"/>
                                     <TextBlock Text="{utils:Localize KeyPath=Screenshot.DefaultHotkey, Default=默认快捷键 Win + Alt + S}"
                                             Style="{StaticResource DescriptionText}"
-                                            Foreground="#666666"
-                                            FontSize="11"
                                             Margin="0,0,0,16"/>
 
                                     <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,0">

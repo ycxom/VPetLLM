@@ -12,6 +12,7 @@ namespace VPetLLM.Utils.Audio
         private Process? _process;
         private readonly object _lock = new object();
         private bool _isPlaying = false;
+        private int _stopGeneration;
         private readonly string _mpvExePath;
         private double _volume = 100.0;
         private double _gain = 0.0;
@@ -151,10 +152,10 @@ namespace VPetLLM.Utils.Audio
 
             try
             {
-                lock (_lock)
-                {
-                    _isPlaying = true;
-                }
+                // 也有直接从气泡播放文件的调用方。先退出调用方的播放锁再读宿主音量。
+                var generation = Volatile.Read(ref _stopGeneration);
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                if (HostVoicePlayer.IsMuted()) return;
 
                 Logger.Log($"mpv: 开始播放: {filePath}");
 
@@ -185,45 +186,67 @@ namespace VPetLLM.Utils.Audio
                     CreateNoWindow = true
                 };
 
-                _process = new Process { StartInfo = startInfo };
-                _process.Start();
-
-                // 挂进 Job：宿主进程无论怎么没的（VPet 退出走的是 Environment.Exit，
-                // 插件清理根本跑不到），系统都会把 mpv 一起收走
-                global::VPetLLM.Utils.System.ChildProcessTracker.Track(_process);
-
-                // 等待进程结束
-                await _process.WaitForExitAsync();
-
-                Logger.Log($"mpv: 播放完成: {filePath}");
-
+                using var process = new Process { StartInfo = startInfo };
                 lock (_lock)
                 {
-                    _isPlaying = false;
+                    if (_stopGeneration != generation) return;
+                    process.Start();
+                    _process = process;
+                    _isPlaying = true;
                 }
+
+                try
+                {
+                    // 挂进 Job：宿主进程退出时系统会一起收走 mpv。
+                    global::VPetLLM.Utils.System.ChildProcessTracker.Track(process);
+                    await WaitForPlaybackAsync(process.WaitForExitAsync(), HostVoicePlayer.IsMuted, () => process.Kill())
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    lock (_lock)
+                    {
+                        if (_process == process)
+                        {
+                            _process = null;
+                            _isPlaying = false;
+                        }
+                    }
+                }
+
+                Logger.Log($"mpv: 播放完成: {filePath}");
             }
             catch (Exception ex)
             {
                 Logger.Log($"mpv 播放错误: {ex.Message}");
-                lock (_lock)
-                {
-                    _isPlaying = false;
-                }
             }
+        }
+
+        // mpv 在独立进程中，无法直接跟随宿主音量。只在这一段播放期间检查，
+        // 静音只终止当前进程，等待其真正退出后再释放动画占位和播放队列。
+        internal static async Task WaitForPlaybackAsync(Task exited, Func<bool> isMuted, Action stop)
+        {
+            while (!exited.IsCompleted && await Task.WhenAny(exited, Task.Delay(100)).ConfigureAwait(false) != exited)
+            {
+                if (!isMuted() || exited.IsCompleted) continue;
+                stop();
+                break;
+            }
+            await exited.ConfigureAwait(false);
         }
 
         public void Stop()
         {
             try
             {
-                if (_process is not null && !_process.HasExited)
-                {
-                    _process.Kill();
-                    _process.WaitForExit(1000);
-                }
-
                 lock (_lock)
                 {
+                    _stopGeneration++;
+                    if (_process is not null && !_process.HasExited)
+                    {
+                        _process.Kill();
+                        _process.WaitForExit(1000);
+                    }
                     _isPlaying = false;
                 }
 
@@ -252,8 +275,6 @@ namespace VPetLLM.Utils.Audio
             try
             {
                 Stop();
-                _process?.Dispose();
-                _process = null;
 
                 Logger.Log("mpv: 资源已释放");
             }

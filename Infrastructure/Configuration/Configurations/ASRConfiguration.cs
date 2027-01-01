@@ -20,12 +20,12 @@ namespace VPetLLM.Infrastructure.Configuration.Configurations
         /// <summary>
         /// 热键修饰符
         /// </summary>
-        public string HotkeyModifiers { get; set; } = "Win+Alt";
+        public string HotkeyModifiers { get; set; } = Setting.ASRSetting.DefaultHotkeyModifiers;
 
         /// <summary>
         /// 热键按键
         /// </summary>
-        public string HotkeyKey { get; set; } = "V";
+        public string HotkeyKey { get; set; } = Setting.ASRSetting.DefaultHotkeyKey;
 
         /// <summary>
         /// 语言
@@ -158,8 +158,8 @@ namespace VPetLLM.Infrastructure.Configuration.Configurations
         {
             IsEnabled = false;
             Provider = "OpenAI";
-            HotkeyModifiers = "Win+Alt";
-            HotkeyKey = "V";
+            HotkeyModifiers = Setting.ASRSetting.DefaultHotkeyModifiers;
+            HotkeyKey = Setting.ASRSetting.DefaultHotkeyKey;
             Language = "zh";
             AutoSend = true;
             ShowTranscriptionWindow = true;

@@ -79,7 +79,7 @@ namespace VPetLLM.Handlers.Actions
                 return false;
             }
 
-            if (mainWindow.Set?.AllowMove != true)
+            if (!VPetHostAdapter.IsMovementEnabled(mainWindow))
             {
                 Logger.Log("MoveHandler: VPet host movement is disabled; ignoring move request");
                 return false;

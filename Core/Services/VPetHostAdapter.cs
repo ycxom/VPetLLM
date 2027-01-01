@@ -31,6 +31,7 @@ namespace VPetLLM.Core.Services
         private static FieldInfo _petGridField;
         private static FieldInfo _petGrid2Field;
         private static FieldInfo _loopTimesField;
+        private static FieldInfo _smartMoveField;
         private static MethodInfo _displayToMoveMethod;
         private static PropertyInfo _displayNomalProperty;
 
@@ -55,6 +56,7 @@ namespace VPetLLM.Core.Services
                 _petGridField = type.GetField("PetGrid", any);
                 _petGrid2Field = type.GetField("PetGrid2", any);
                 _loopTimesField = type.GetField("looptimes", any);
+                _smartMoveField = type.GetField("SmartMove", any);
                 _displayToMoveMethod = type.GetMethod("DisplayToMove", BindingFlags.Public | BindingFlags.Instance);
                 _displayNomalProperty = type.GetProperty("DisplayNomal");
 
@@ -64,6 +66,7 @@ namespace VPetLLM.Core.Services
                 if (_petGridCrlfField is null) missing.Add("petgridcrlf");
                 if (_petGridField is null || _petGrid2Field is null) missing.Add("PetGrid/PetGrid2");
                 if (_loopTimesField is null) missing.Add("looptimes");
+                if (_smartMoveField is null) missing.Add("SmartMove");
                 if (_displayToMoveMethod is null) missing.Add("DisplayToMove");
                 if (missing.Count > 0)
                     Logger.Log($"VPetHostAdapter: Main({type.Name}) 缺少成员: {string.Join(", ", missing)}，相关功能将降级");
@@ -194,11 +197,25 @@ namespace VPetLLM.Core.Services
         }
 
         /// <summary>
+        /// 11088 的热键暂停只改变运行状态，不写回 AllowMove。智能移动超时时
+        /// MoveTimerSmartMove 也会变为 false，但仍保留 SmartMove，此时允许手动定位。
+        /// </summary>
+        internal static bool IsMovementEnabled(IMainWindow mainWindow)
+        {
+            var main = mainWindow?.Main;
+            if (main is null || mainWindow.Set?.AllowMove != true) return false;
+            if (main.MoveTimerSmartMove) return true;
+            EnsureStateAccessor(main);
+            // 旧宿主没有该字段时沿用 AllowMove 的判定。
+            return _smartMoveField?.GetValue(main) is not false;
+        }
+
+        /// <summary>
         /// 调用 Main.DisplayToMove()（触发随机移动动画）。
         /// </summary>
         public static bool TryDisplayToMove(IMainWindow mainWindow)
         {
-            if (mainWindow?.Main is null || !CanPositionWindow(mainWindow)) return false;
+            if (!IsMovementEnabled(mainWindow) || !CanPositionWindow(mainWindow)) return false;
             EnsureStateAccessor(mainWindow.Main);
             if (_displayToMoveMethod is null) return false;
 

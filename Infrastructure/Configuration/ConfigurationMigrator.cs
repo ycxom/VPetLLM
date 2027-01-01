@@ -361,8 +361,8 @@ namespace VPetLLM.Infrastructure.Configuration
                 config.RecordingDeviceNumber = GetIntValue(asrToken, "RecordingDeviceNumber", 0);
 
                 // 迁移热键设置
-                config.HotkeyModifiers = GetStringValue(asrToken, "HotkeyModifiers", "Win+Alt");
-                config.HotkeyKey = GetStringValue(asrToken, "HotkeyKey", "V");
+                config.HotkeyModifiers = GetStringValue(asrToken, "HotkeyModifiers", config.HotkeyModifiers);
+                config.HotkeyKey = GetStringValue(asrToken, "HotkeyKey", config.HotkeyKey);
 
                 // 迁移提供商设置
                 MigrateASRProviderSettings(asrToken, config);
